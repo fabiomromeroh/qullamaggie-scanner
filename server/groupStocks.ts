@@ -6,6 +6,7 @@
  * to the snapshot. The default makes no screener request.
  * Scored payloads are cached 12 minutes per (slug, period, snapshot time).
  */
+import { attachThemes } from './themeMembers.ts'
 import type { GroupPeriod, GroupStocksResponse, TradingIdea } from '../src/types/index.ts'
 import { periodOrder } from '../src/lib/groupPeriod.ts'
 import { rankLeaderPool } from '../src/lib/memberPerf.ts'
@@ -107,7 +108,7 @@ async function buildFromScreenerPage(
     source: 'finviz',
     fetchedAt: new Date().toISOString(),
     stale: page.stale,
-    ideas,
+    ideas: attachThemes(ideas),
     failed,
     finvizPerf,
     perfByTicker: finvizPerf,
@@ -205,7 +206,7 @@ async function buildFromSnapshot(
     source: 'snapshot',
     fetchedAt: new Date().toISOString(),
     stale: false,
-    ideas,
+    ideas: attachThemes(ideas),
     failed,
     finvizPerf: perfByTicker,
     perfByTicker,

@@ -34,7 +34,7 @@ export class FinvizScreenerBlocked extends Error {
 type MemberRow = { ticker: string; company: string }
 
 /** Extract the bracket-balanced JSON value starting at `start` ('{' or '['). */
-function balancedJson(text: string, start: number): string | null {
+export function balancedJson(text: string, start: number): string | null {
   const open = text[start]
   if (open !== '{' && open !== '[') return null
   let depth = 0

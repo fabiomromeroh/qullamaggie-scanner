@@ -4,6 +4,7 @@ import {
   passesLiquidityFilters,
   type LiquidityFilters,
 } from './liquidityFilters'
+import { passesThemeFilters, type ThemeFilters } from './themeFilters'
 import {
   readJsonFrom,
   removeKeyFrom,
@@ -119,6 +120,9 @@ export interface FilterableIdea {
   /** pending/unchecked are not a catalyst yet; the Has-catalyst chip excludes them. */
   catalystStatus?: 'checked' | 'pending' | 'unchecked' | 'error'
   characteristics?: readonly string[]
+  /** Finviz Theme / Sub-theme slugs. Missing means untagged. */
+  themes?: readonly string[]
+  subthemes?: readonly string[]
 }
 
 export interface PassesFiltersOptions {
@@ -132,6 +136,11 @@ export interface PassesFiltersOptions {
    * IdeaFilters). Scanner and group view pass the live shared state.
    */
   liquidity?: LiquidityFilters
+  /**
+   * Shared Theme / Sub-theme choice ("has this theme"). Omitted or both Any → no gate.
+   * An untagged row fails while a theme filter is on.
+   */
+  themeFilters?: ThemeFilters
 }
 
 export interface DashboardFilterState {
@@ -563,6 +572,7 @@ export function passesFilters(
   if (options.liquidity && !passesLiquidityFilters(liquidityRowFromIdea(idea), options.liquidity)) {
     return false
   }
+  if (options.themeFilters && !passesThemeFilters(idea, options.themeFilters)) return false
   const pct = typeof idea.pctFrom52wHigh === 'number' ? idea.pctFrom52wHigh : 0
   const distance = Math.abs(Math.min(0, pct))
   // Near highs: null is Any (no filter). A print above the high has distance 0.

@@ -7,6 +7,7 @@ import type { TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
+import { ThemeBadges } from './ThemeBadges'
 
 const DailyChartPanel = lazy(() => import('./DailyChartPanel'))
 
@@ -195,6 +196,7 @@ export function SplitDetailSheet({
                 ) : null}
               </div>
               <div className="truncate text-xs text-terminal-muted">{idea.name}</div>
+              <ThemeBadges themes={idea.themes} subthemes={idea.subthemes} />
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <button

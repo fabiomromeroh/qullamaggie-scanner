@@ -246,6 +246,10 @@ export interface TradingIdea {
   name: string
   groupId: string
   groupName: string
+  /** Finviz Theme slugs from the theme snapshot (server-attached). Absent when untagged. */
+  themes?: string[]
+  /** Finviz Sub-theme slugs from the theme snapshot (server-attached). Absent when untagged. */
+  subthemes?: string[]
   price: number
   dayPct: number
   /**

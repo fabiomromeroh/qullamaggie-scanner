@@ -3,11 +3,14 @@
  *   GET /api/pulse/etfs?list=group|sectors|equal|country  ETF performance rows (Yahoo daily bars)
  *   GET /api/pulse/tape                                     index ETFs + top gainers/losers
  *   GET /api/pulse/group-members/:slug                       membership-snapshot members + quotes
+ *   GET /api/pulse/themes/catalog                            Finviz Theme / Sub-theme catalog from the snapshot
+ *   GET /api/pulse/themes/ticker/:symbol                     one ticker's theme / sub-theme slugs
  * Groups themselves come from the scanner's GET /api/groups (Finviz), not from here.
  */
 import { ETF_LISTS, isEtfListId, TAPE_INDEXES, type EtfListId } from '../src/lib/etfLists.ts'
 import { computePerfRow, pickMovers, type MoverInput, type PerfRow } from '../src/lib/perfWindows.ts'
 import { loadMembershipSnapshot } from './groupMembers.ts'
+import { attachThemes, loadThemeSnapshot, themeCatalog, themesForTicker } from './themeMembers.ts'
 import { enrichMembersWithLiquidity } from './memberDollarVolume.ts'
 import { membershipUniverse, sendJson } from './pulseShared.ts'
 import { getBreadthQuotes, maybeRefreshBreadth } from './breadthJob.ts'
@@ -144,6 +147,9 @@ export function getTape(): Promise<TapeResponse> {
 
 export interface GroupMemberRow {
   ticker: string
+  /** Finviz Theme / Sub-theme slugs from the theme snapshot. Absent when untagged or the file is missing. */
+  themes?: string[]
+  subthemes?: string[]
   company?: string
   price?: number
   changePct?: number
@@ -255,7 +261,7 @@ export async function getGroupMembers(slug: string): Promise<{
     name: group.name,
     generatedAt: loaded.snapshot.generatedAt,
     filters: loaded.snapshot.filters,
-    members: enriched.members,
+    members: attachThemes(enriched.members),
     totalMembers: enriched.totalMembers,
     quotesSource,
     ...(quotesError ? { quotesError } : {}),
@@ -266,12 +272,19 @@ export interface EtfHolding {
   symbol?: string
   name?: string
   weightPct: number
+  themes?: string[]
+  subthemes?: string[]
 }
 
 const holdingsMemo = ttlMemo<{ symbol: string; holdings: EtfHolding[] }>(6 * 60 * 60 * 1000)
 
 /** Top holdings from Yahoo quoteSummary `topHoldings` (usually top 10). */
-export function getEtfHoldings(symbol: string): Promise<{ symbol: string; holdings: EtfHolding[] }> {
+export async function getEtfHoldings(symbol: string): Promise<{ symbol: string; holdings: EtfHolding[] }> {
+  const base = await getEtfHoldingsBase(symbol)
+  return { ...base, holdings: attachThemes(base.holdings) }
+}
+
+function getEtfHoldingsBase(symbol: string): Promise<{ symbol: string; holdings: EtfHolding[] }> {
   return holdingsMemo(symbol, async () => {
     const summary = await getQuoteSummary(symbol, ['topHoldings'])
     const raw = (summary.topHoldings as { holdings?: Array<Record<string, unknown>> } | undefined)?.holdings ?? []
@@ -321,6 +334,19 @@ export function createPulseMiddleware() {
       const h = pathname.match(/^\/api\/pulse\/holdings\/([A-Z0-9.^=-]{1,12})$/i)
       if (h) {
         sendJson(res, 200, await getEtfHoldings(h[1]!.toUpperCase()))
+        return
+      }
+      if (pathname === '/api/pulse/themes/catalog') {
+        const loaded = loadThemeSnapshot()
+        if (!loaded.ok) sendJson(res, 404, { error: loaded.error })
+        else sendJson(res, 200, themeCatalog(loaded.snapshot))
+        return
+      }
+      const th = pathname.match(/^\/api\/pulse\/themes\/ticker\/([A-Z0-9.^=-]{1,12})$/i)
+      if (th) {
+        const loaded = loadThemeSnapshot()
+        if (!loaded.ok) sendJson(res, 404, { error: loaded.error })
+        else sendJson(res, 200, { ticker: th[1]!.toUpperCase(), ...themesForTicker(loaded.snapshot, th[1]!) })
         return
       }
       if (pathname === '/api/pulse/capabilities') {

@@ -15,6 +15,8 @@ import {
 import { DEFAULT_GROUP_PERIOD, GROUP_PERIODS, isGroupPeriod, isGroupSlug } from '../lib/groupPeriod'
 import { selectGroupViewRows } from '../lib/groupView'
 import { resetLiquidityFilters, useLiquidityFilters } from '../lib/liquidityFilters'
+import { useEffectiveThemeFilters } from '../lib/themeCatalog'
+import { resetThemeFilters } from '../lib/themeFilters'
 import { stageSortRank } from '../lib/setupStage'
 import type {
   DashboardData,
@@ -97,6 +99,7 @@ export function useDashboard() {
 
   const userWatchlist = useUserWatchlist()
   const { filters: liquidity } = useLiquidityFilters()
+  const themeFilters = useEffectiveThemeFilters()
   const { payload: groupsPayload, loading: groupsFetchLoading } = useGroups()
   const pollStartedAt = useRef<number | null>(null)
   const periodRef = useRef<GroupPeriod>(period)
@@ -365,8 +368,8 @@ export function useDashboard() {
 
   const groupRows = useMemo(() => {
     if (!groupView?.ideas) return null
-    return selectGroupViewRows(groupView.ideas, filters, groupView.finvizPerf, liquidity)
-  }, [groupView, filters, liquidity])
+    return selectGroupViewRows(groupView.ideas, filters, groupView.finvizPerf, liquidity, themeFilters)
+  }, [groupView, filters, liquidity, themeFilters])
 
   const poolTickers = useMemo(() => {
     const set = new Set<string>()
@@ -385,8 +388,8 @@ export function useDashboard() {
     const downtrend = data?.marketRegime?.stDirection === 'Downtrend'
     const groupSource = groupsMeta?.source ?? null
     const filterOpts = groupView
-      ? { groupView: true as const, liquidity }
-      : { groupSource, groups: groupsView, liquidity }
+      ? { groupView: true as const, liquidity, themeFilters }
+      : { groupSource, groups: groupsView, liquidity, themeFilters }
     const rows = groupView
       ? (groupRows?.rows ?? [])
       : !data
@@ -418,7 +421,7 @@ export function useDashboard() {
       ...rows,
       { ...extra, outsideScan: true, searchOverride: override },
     ]
-  }, [data, filters, groupsMeta, groupsView, groupView, groupRows, tickerLookup.idea, liquidity])
+  }, [data, filters, groupsMeta, groupsView, groupView, groupRows, tickerLookup.idea, liquidity, themeFilters])
 
   const selectedIdea = useMemo(() => {
     if (!selectedTicker) return null
@@ -501,6 +504,7 @@ export function useDashboard() {
     setScanFilters(result.scan)
     setGroupFilters(result.group)
     resetLiquidityFilters()
+    resetThemeFilters()
   }, [scanFilters, groupFilters])
 
   const resetGroup = useCallback(() => {

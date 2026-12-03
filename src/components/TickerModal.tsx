@@ -12,6 +12,7 @@ import {
 import { TickerModalContext, useTickerModal, type TickerModalTarget } from '../lib/tickerModalContext'
 import { IntradayChart, type IntradayInterval } from './IntradayChart'
 import { TickerNews } from './TickerNews'
+import { TickerThemeBadges } from './ThemeBadges'
 
 const DailyChartPanel = lazy(() => import('./DailyChartPanel'))
 
@@ -390,6 +391,7 @@ export function TickerDetail({ target, onClose }: { target: TickerModalTarget; o
         ) : null}
         {name ? <span className="max-w-96 truncate text-xs text-terminal-muted">{name}</span> : null}
         <MarketCapBadge marketCap={marketCap} />
+        <TickerThemeBadges ticker={target.ticker} />
         <span className="text-[11px] text-terminal-dim">
           $Vol <span className="font-mono text-terminal-fg">{summary?.dollarVolume20 != null ? `$${fmtCompact(summary.dollarVolume20)}` : '—'}</span>
         </span>
