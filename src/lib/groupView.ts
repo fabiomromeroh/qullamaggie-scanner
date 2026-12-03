@@ -1,6 +1,7 @@
 import type { EarningsStatus, IdeaFilters, SetupStage, SetupType } from '../types'
 import { selectVisibleIdeas } from './ideaFilters'
 import type { LiquidityFilters } from './liquidityFilters'
+import type { ThemeFilters } from './themeFilters'
 
 /**
  * Rows for a Finviz group drill-down.
@@ -92,8 +93,9 @@ export function selectGroupViewRows<T extends GroupViewRow>(
   filters: IdeaFilters,
   perfByTicker: Readonly<Record<string, number | null>> | null | undefined,
   liquidity?: LiquidityFilters,
+  themeFilters?: ThemeFilters,
 ): GroupViewSelection<T> {
-  const rows = selectVisibleIdeas(ideas, filters, { groupView: true, liquidity })
+  const rows = selectVisibleIdeas(ideas, filters, { groupView: true, liquidity, themeFilters })
   rows.sort((a, b) => compareByPeriodPerf(a, b, perfByTicker))
   return {
     rows,

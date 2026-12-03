@@ -13,7 +13,10 @@ import {
 } from '../lib/ideaFilters'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
 import { stageLabel } from '../lib/setupStage'
+import { useEffectiveThemeFilters } from '../lib/themeCatalog'
+import { countActiveThemeFilters } from '../lib/themeFilters'
 import { LiquidityFilterBar } from './LiquidityFilterBar'
+import { ThemeFilterSelects } from './ThemeFilterSelects'
 import { MetricTip } from './MetricTip'
 
 const FILTERS_EXPAND_KEY = 'qm-filters-expanded'
@@ -123,9 +126,10 @@ export function FiltersBar({
   lookupStatus = null,
 }: Props) {
   const [expanded, setExpanded] = useState(readExpandedPreference)
+  const themeFilters = useEffectiveThemeFilters()
   const activeCount = useMemo(
-    () => countActiveFilters(filters, baseline),
-    [filters, baseline],
+    () => countActiveFilters(filters, baseline) + countActiveThemeFilters(themeFilters),
+    [filters, baseline, themeFilters],
   )
 
   useEffect(() => {
@@ -225,6 +229,10 @@ export function FiltersBar({
             Clear group
           </button>
         ) : null}
+      </FilterGroup>
+
+      <FilterGroup label="Theme">
+        <ThemeFilterSelects />
       </FilterGroup>
 
       <FilterGroup label="Numeric">

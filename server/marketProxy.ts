@@ -8,6 +8,7 @@
  *
  * In-memory snapshot cache (default 10 min) keeps broad scans Finnhub free-tier friendly.
  */
+import { attachThemes } from './themeMembers.ts'
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { resolvePrevClose } from '../src/lib/prevClose.ts'
@@ -1133,7 +1134,7 @@ if (url.pathname === '/api/market/dashboard') {
         res.end(
           JSON.stringify({
             ...dashboard,
-            ideas: merged.ideas,
+            ideas: attachThemes(merged.ideas),
             catalystMeta: merged.meta,
             stage1Source: meta?.stage1Source,
             leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,

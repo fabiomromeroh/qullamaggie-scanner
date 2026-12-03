@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "build:server": "esbuild server/prod.ts --bundle --platform=node --format=esm --outfile=server/prod.mjs",
     "build:groups": "mkdir -p node_modules/.tmp && esbuild scripts/buildGroupMembers.ts --bundle --platform=node --format=esm --outfile=node_modules/.tmp/buildGroupMembers.mjs && node node_modules/.tmp/buildGroupMembers.mjs",
+    "build:themes": "mkdir -p node_modules/.tmp && esbuild scripts/buildThemeMembers.ts --bundle --platform=node --format=esm --outfile=node_modules/.tmp/buildThemeMembers.mjs && node node_modules/.tmp/buildThemeMembers.mjs",
     "start": "node server/prod.mjs",
     "build:breadth": "mkdir -p node_modules/.tmp && esbuild scripts/buildBreadth.ts --bundle --platform=node --format=esm --outfile=node_modules/.tmp/buildBreadth.mjs && node node_modules/.tmp/buildBreadth.mjs",
     "lint": "oxlint",

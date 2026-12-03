@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
 import { membershipFilterFootnote } from '../../lib/membershipFootnote'
 import { useLiquidityFilters, passesLiquidityFilters } from '../../lib/liquidityFilters'
+import { useEffectiveThemeFilters } from '../../lib/themeCatalog'
+import { passesThemeFilters, themeFiltersActive } from '../../lib/themeFilters'
 import { fmtCompact, fmtPct, fmtPrice, pctClass } from '../../lib/pulseFormat'
 import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import type { GroupsResponse, IndustryGroup } from '../../types'
@@ -17,6 +19,8 @@ interface MembersResponse {
   members: {
     ticker: string
     company?: string
+    themes?: string[]
+    subthemes?: string[]
     price?: number
     changePct?: number
     volume?: number
@@ -39,6 +43,7 @@ function UnknownMark() {
 function GroupMembers({ group }: { group: IndustryGroup }) {
   const slug = group.slug ?? group.id
   const { filters } = useLiquidityFilters()
+  const themeFilters = useEffectiveThemeFilters()
   const { data, error, loading } = useJson<MembersResponse>(`/api/pulse/group-members/${encodeURIComponent(slug)}`)
   const visible = useMemo(() => {
     if (!data) return []
@@ -49,8 +54,9 @@ function GroupMembers({ group }: { group: IndustryGroup }) {
           filters,
         ),
       )
+      .filter((m) => passesThemeFilters(m, themeFilters))
       .sort((a, b) => (b.changePct ?? -1e9) - (a.changePct ?? -1e9))
-  }, [data, filters])
+  }, [data, filters, themeFilters])
   const list = useMemo(() => normalizeTickerList(visible.map((m) => m.ticker)), [visible])
   const names = useMemo(
     () => tickerNamesMap(visible.map((m) => ({ ticker: m.ticker, name: m.company }))),
@@ -63,7 +69,8 @@ function GroupMembers({ group }: { group: IndustryGroup }) {
   return (
     <div>
       <div className="mb-1 text-[10px] text-terminal-dim">
-        {membershipFilterFootnote({ shown: visible.length, total, filters })} · Finviz snapshot{' '}
+        {membershipFilterFootnote({ shown: visible.length, total, filters })}
+        {themeFiltersActive(themeFilters) ? ' · Theme filter on' : ''} · Finviz snapshot{' '}
         {data.generatedAt.slice(0, 10)} (size floor only) · {data.quotesSource ?? 'Yahoo quotes'}
         {data.quotesError ? <span className="text-terminal-red"> · quotes unavailable: {data.quotesError}</span> : null}
       </div>

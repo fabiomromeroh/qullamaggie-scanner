@@ -3,6 +3,7 @@
  * leading-groups scan universe. Does not touch the scan cache, caps, or
  * Stage-1 membership.
  */
+import { attachThemes } from './themeMembers.ts'
 import type { TradingIdea } from '../src/types/index.ts'
 import { IDEA_LOOKUP_TTL_MS } from '../src/lib/ideaLookup.ts'
 import { mergeCatalystIntoIdeas } from './catalystService.ts'
@@ -149,6 +150,7 @@ export async function getIdeaForSymbol(
       idea = raw
     }
     idea = applyGroupLabel(idea, label)
+    idea = attachThemes([idea])[0] ?? idea
     return {
       ok: true,
       idea,

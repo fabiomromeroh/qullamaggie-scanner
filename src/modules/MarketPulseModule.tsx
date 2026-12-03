@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DockedTickerPanel } from '../components/DockedTickerPanel'
 import { LiquidityFilterBar } from '../components/LiquidityFilterBar'
+import { ThemeFilterSelects } from '../components/ThemeFilterSelects'
 import { EtfTable } from '../components/pulse/EtfTable'
 import { ThemeTracker } from '../components/pulse/ThemeTracker'
 import { TickerTape } from '../components/pulse/TickerTape'
@@ -148,7 +149,10 @@ export function MarketPulseModule() {
               dockOpen ? 'w-0 min-w-full [contain:inline-size]' : ''
             }`}
           >
-            <LiquidityFilterBar />
+            <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
+              <LiquidityFilterBar />
+              <ThemeFilterSelects />
+            </div>
           </div>
           <div className={dockOpen ? 'w-0 min-w-full shrink-0 [contain:inline-size]' : undefined}>
             <TickerTape />
