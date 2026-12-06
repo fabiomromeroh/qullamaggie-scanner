@@ -19,7 +19,7 @@ import {
   type CatalystNewsInput,
   type NewsFeed,
 } from '../src/lib/catalyst.ts'
-import { applyQualityFlags, deriveCharacteristics } from '../src/lib/metrics.ts'
+import { deriveCharacteristics } from '../src/lib/metrics.ts'
 import { createJobQueue, maxInAnyWindow, TokenBucket } from './requestBudget.ts'
 import {
   fetchFinnhubCompanyNews,
@@ -67,11 +67,11 @@ interface CacheEntry {
 export interface CatalystIdeaRef {
   ticker: string
   name?: string
-  setupStage?: string
+  tightConsolidation?: boolean
+  aboveSma200?: boolean
+  aboveSma50?: boolean
   rvol?: number
   dayPct?: number
-  isA?: boolean
-  isAPlus?: boolean
   earningsDate?: string | null
 }
 
@@ -111,21 +111,17 @@ function symbolKey(symbol: string): string {
 }
 
 export function isCatalystCandidate(idea: CatalystIdeaRef): boolean {
-  if (idea.setupStage === 'coiled' || idea.setupStage === 'triggering') return true
+  if (idea.aboveSma200 !== true || idea.aboveSma50 !== true) return false
+  if (idea.tightConsolidation) return true
   if ((idea.rvol ?? 0) >= CATALYST_FETCH.rvolMin) return true
-  if (Math.abs(idea.dayPct ?? 0) >= CATALYST_FETCH.absDayPctMin) return true
-  // Constructive A names need a lookup or they can never become A+.
-  if (idea.isA) return true
-  return Boolean(idea.isAPlus)
+  return Math.abs(idea.dayPct ?? 0) >= CATALYST_FETCH.absDayPctMin
 }
 
 function priorityRank(idea: CatalystIdeaRef): number {
-  if (idea.setupStage === 'triggering') return 0
-  if (idea.setupStage === 'coiled') return 1
-  return 2
+  return idea.tightConsolidation ? 0 : 1
 }
 
-/** triggering, then coiled, then everyone else; higher RVOL first inside a rank. */
+/** Tight consolidation first, then everyone else; higher RVOL first inside a rank. */
 export function selectCatalystCandidates<T extends CatalystIdeaRef>(
   ideas: readonly T[],
   options: { includeAll?: boolean; cap?: number } = {},
@@ -231,9 +227,6 @@ function applyEvaluation(idea: TradingIdea, evaluation: CatalystEvaluation): Tra
     aboveSma200: idea.aboveSma200,
     pctFrom52wHigh: idea.pctFrom52wHigh,
     catalyst: headline,
-    surfer10: idea.surfer10,
-    surfer20: idea.surfer20,
-    surfer50: idea.surfer50,
   })
   return {
     ...idea,
@@ -253,10 +246,6 @@ function applyEvaluation(idea: TradingIdea, evaluation: CatalystEvaluation): Tra
   }
 }
 
-function withQuality(idea: TradingIdea): TradingIdea {
-  return applyQualityFlags(idea)
-}
-
 export function mergeCatalystIntoIdeas(
   ideas: TradingIdea[],
   now: number = nowMs(),
@@ -270,18 +259,18 @@ export function mergeCatalystIntoIdeas(
     const entry = freshEntry(idea.ticker, now)
     if (entry?.status === 'checked' && entry.evaluation) {
       checked += 1
-      return withQuality(applyEvaluation(idea, entry.evaluation))
+      return applyEvaluation(idea, entry.evaluation)
     }
     if (entry?.status === 'error') {
       failed += 1
-      return withQuality(blankCatalyst(idea, 'error'))
+      return blankCatalyst(idea, 'error')
     }
     if (isCatalystCandidate(idea)) {
       pending += 1
-      return withQuality(blankCatalyst(idea, 'pending'))
+      return blankCatalyst(idea, 'pending')
     }
     unchecked += 1
-    return withQuality(blankCatalyst(idea, 'unchecked'))
+    return blankCatalyst(idea, 'unchecked')
   })
   return {
     ideas: next,

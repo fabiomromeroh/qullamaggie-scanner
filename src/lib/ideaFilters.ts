@@ -19,8 +19,6 @@ import {
   type EarningsStatus,
   type IdeaFilters,
   type IndustryGroup,
-  type SetupStage,
-  type SetupType,
   type TradingIdea,
 } from '../types'
 
@@ -29,14 +27,16 @@ export const ABOVE_200_DMA_LABEL = '> 200 SMA'
 
 /**
  * Stored normal-scan filters.
- * v5 (`qm.scanFilters.v5`) drops Surfer, Stage, Setup type, and Show all setups.
- * Those keys are ignored on load, so an older blob cannot hide rows.
+ * v6 (`qm.scanFilters.v6`) drops the A / A+ / A++ chips. Those keys, and the
+ * already-retired Surfer, Stage, Setup type, and Show all setups keys, are
+ * ignored on load so an older blob cannot hide rows.
  * v4 adds `minAdrPct`: a blob older than v4 always gets the default (3), even
  * if it carried some other value. From v4 on, an explicit null (Any) or preset
  * is kept.
  */
-export const FILTERS_STORAGE_VERSION = 5
-export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v5'
+export const FILTERS_STORAGE_VERSION = 6
+export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v6'
+export const FILTERS_STORAGE_V5_KEY = 'qm.scanFilters.v5'
 export const FILTERS_STORAGE_V4_KEY = 'qm.scanFilters.v4'
 export const FILTERS_STORAGE_V3_KEY = 'qm.scanFilters.v3'
 /** Stored blobs below this version take DEFAULT_FILTERS.minAdrPct. */
@@ -49,11 +49,11 @@ export const SEARCH_POOL_NOTE =
 
 /**
  * Hover text for the Above 200 DMA chip.
- * The second sentence is the normal-scan payload limit (Stage 1.5 drops
- * below-200 names before they are scored).
+ * The scan scores names below the average and keeps them in the payload.
+ * The chip (default on) hides them in the table.
  */
 export const ABOVE_200_DMA_TOOLTIP =
-  'Price above the 200-day SMA — below-200 names are not valid setups. normal scan prefilters below-200 names server-side; toggle off only reveals names present in the payload, group view includes them.'
+  'Price above the 200-day SMA. Default on, so the table hides names at or under that average. Turn it off to show them. Group view includes them and this chip hides them until it is turned off.'
 
 /** Group banner control: most permissive group filters, including below-200 names. */
 export const SHOW_ALL_GROUP_LABEL = 'Show all (incl. below 200 DMA)'
@@ -71,17 +71,10 @@ export interface FilterableIdea {
   price?: number
   /** 20-day average share volume when known. Else derived from $vol / price. */
   avgVolume?: number
-  setupStage: SetupStage
   aboveSma200?: boolean
   aboveSma50: boolean
   aboveSma10: boolean
   aboveSma20: boolean
-  /**
-   * Strict ride flags. Display only. `passesFilters` does not hide on these.
-   */
-  surfer10?: boolean
-  surfer20?: boolean
-  surfer50?: boolean
   tightConsolidation?: boolean
   rvol: number
   /** Average dollar volume. Missing is kept when a floor is set. */
@@ -96,12 +89,6 @@ export interface FilterableIdea {
   extensionAdr50?: number | null
   /** ADR% (20-session average daily range). Missing/non-finite is kept when a minimum is set. */
   adrPct?: number
-  setupType: SetupType
-  /** Missing is treated as false when the A chip is on. */
-  isA?: boolean
-  isAPlus: boolean
-  /** Missing is treated as false when the A++ chip is on. A+ still includes these rows. */
-  isAPlusPlus?: boolean
   earningsStatus: EarningsStatus
   catalyst: string | null
   /** Present on merged payloads. Undefined falls back to a non-null `catalyst` string. */
@@ -149,9 +136,6 @@ export function cloneIdeaFilters(filters: IdeaFilters): IdeaFilters {
     maxPctFromHigh: filters.maxPctFromHigh ?? null,
     maxExtensionAdr50: filters.maxExtensionAdr50 ?? null,
     minAdrPct: filters.minAdrPct ?? null,
-    requireA: Boolean(filters.requireA),
-    requireAPlus: Boolean(filters.requireAPlus),
-    requireAPlusPlus: Boolean(filters.requireAPlusPlus),
     hasCatalyst: filters.hasCatalyst,
     requireAbove200: requireAbove200On(filters),
     requireSma50: filters.requireSma50,
@@ -181,9 +165,6 @@ export function showAllGroupFilters(): IdeaFilters {
     maxPctFromHigh: null,
     maxExtensionAdr50: null,
     minAdrPct: null,
-    requireA: false,
-    requireAPlus: false,
-    requireAPlusPlus: false,
     hasCatalyst: false,
     search: '',
     groupId: null,
@@ -224,9 +205,6 @@ export function countActiveFilters(
   if (Boolean(filters.requireTight) !== Boolean(baseline.requireTight)) n += 1
   if (requireAbove200On(filters) !== requireAbove200On(baseline)) n += 1
   if (!sameMembers(filters.earningsStatuses, baseline.earningsStatuses)) n += 1
-  if (Boolean(filters.requireA) !== Boolean(baseline.requireA)) n += 1
-  if (Boolean(filters.requireAPlus) !== Boolean(baseline.requireAPlus)) n += 1
-  if (Boolean(filters.requireAPlusPlus) !== Boolean(baseline.requireAPlusPlus)) n += 1
   if (Boolean(filters.hasCatalyst) !== Boolean(baseline.hasCatalyst)) n += 1
   return n
 }
@@ -300,9 +278,10 @@ function storedFiltersVersion(src: Record<string, unknown>): number {
  * `requireAbove200` and fills that field with true. Explicit `false` is kept.
  * Invalid shapes fall back field-by-field and do not throw.
  *
+ * Grade chips (`requireA`, `requireAPlus`, `requireAPlusPlus`, `aPlusOnly`),
  * Surfer (`requireSurfer10` / `20` / `50`), `stages`, `setupTypes`, and
  * `showAllSetups` are ignored. They are not copied onto the result, so a
- * saved coiled+triggering list or a Range Breakout-only list cannot hide rows.
+ * saved A+ chip or a coiled-only list cannot hide rows.
  */
 export function migrateStoredFilters(raw: unknown): IdeaFilters {
   const base = cloneIdeaFilters(DEFAULT_FILTERS)
@@ -318,16 +297,6 @@ export function migrateStoredFilters(raw: unknown): IdeaFilters {
       version < MIN_ADR_PCT_SINCE
         ? base.minAdrPct
         : pickNumOrNull(src.minAdrPct, base.minAdrPct),
-    requireA: pickBool(src.requireA, base.requireA),
-    // A stored aPlusOnly: true (the old single chip) becomes requireAPlus
-    // when the new field is absent. An explicit requireAPlus boolean wins.
-    requireAPlus:
-      typeof src.requireAPlus === 'boolean'
-        ? src.requireAPlus
-        : src.aPlusOnly === true
-          ? true
-          : base.requireAPlus,
-    requireAPlusPlus: pickBool(src.requireAPlusPlus, base.requireAPlusPlus),
     hasCatalyst: pickBool(src.hasCatalyst, base.hasCatalyst),
     requireAbove200: src.requireAbove200 === false ? false : true,
     requireSma50: pickBool(src.requireSma50, base.requireSma50),
@@ -373,12 +342,20 @@ function promoteStoredFilters(
   return migrated
 }
 
-/** Normal-scan filters from `qm.scanFilters.v5`, else v4, else v3, else v2, else a one-time v1 migration, else defaults. */
+/** Normal-scan filters from `qm.scanFilters.v6`, else v5, else v4, else v3, else v2, else a one-time v1 migration, else defaults. */
 export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters {
   const kv = resolveStore(store)
   if (!kv) return cloneIdeaFilters(DEFAULT_FILTERS)
   if (kv.getItem(FILTERS_STORAGE_KEY) != null) {
     return migrateStoredFilters(readJsonFrom(kv, FILTERS_STORAGE_KEY))
+  }
+  if (kv.getItem(FILTERS_STORAGE_V5_KEY) != null) {
+    return promoteStoredFilters(
+      kv,
+      readJsonFrom(kv, FILTERS_STORAGE_V5_KEY),
+      5,
+      FILTERS_STORAGE_V5_KEY,
+    )
   }
   if (kv.getItem(FILTERS_STORAGE_V4_KEY) != null) {
     return promoteStoredFilters(
@@ -413,7 +390,7 @@ export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters
   )
 }
 
-/** Write the current normal-scan filters as v5. Retired surfer, stage, and setup keys are dropped. */
+/** Write the current normal-scan filters as v6. Retired grade, surfer, stage, and setup keys are dropped. */
 export function saveStoredScanFilters(filters: IdeaFilters, store?: KeyValueStore | null): void {
   const kv = resolveStore(store)
   if (!kv) return
@@ -460,7 +437,7 @@ export function searchQuery(filters: { search?: string } | null | undefined): st
 
 /**
  * Ticker prefix or exact (case-insensitive), plus the existing haystack
- * includes() over ticker, name, group name, setup stage, and tags.
+ * includes() over ticker, name, group name, and tags.
  */
 export function ideaMatchesSearch(idea: FilterableIdea, search: string): boolean {
   const q = search.trim().toLowerCase()
@@ -468,7 +445,7 @@ export function ideaMatchesSearch(idea: FilterableIdea, search: string): boolean
   const ticker = idea.ticker.toLowerCase()
   if (ticker === q || ticker.startsWith(q)) return true
   const hay =
-    `${idea.ticker} ${idea.name} ${idea.groupName} ${idea.setupStage} ${(idea.characteristics ?? []).join(' ')}`.toLowerCase()
+    `${idea.ticker} ${idea.name} ${idea.groupName} ${(idea.characteristics ?? []).join(' ')}`.toLowerCase()
   return hay.includes(q)
 }
 
@@ -506,10 +483,9 @@ export function applySearchOverride<T extends FilterableIdea>(
 /**
  * Shared predicate for the scanner table and group drill-down.
  * Every filter value is applied as written. `groupView` skips only `groupId`.
- * Surfer badges, setup stage, and setup type are not gates.
- * Above 200 DMA replaces the old normal-scan hard gate (`requireAbove200`
- * missing means on). Group view does not exempt below-200 names from the
- * other gates; its baseline is just more permissive.
+ * Above 200 DMA is a client chip (`requireAbove200`). A missing value means on.
+ * Group view does not exempt below-200 names from the other gates; its baseline
+ * is just more permissive.
  */
 export function passesFilters(
   idea: FilterableIdea,
@@ -558,14 +534,6 @@ export function passesFilters(
   if (typeof f.minAdrPct === 'number' && Number.isFinite(f.minAdrPct)) {
     const adr = idea.adrPct
     if (typeof adr === 'number' && Number.isFinite(adr) && adr < f.minAdrPct) return false
-  }
-  // Quality chips are a union. All off skips the gate. A+ implies A, and
-  // A++ implies A+, so the wider chip already includes the stricter tier.
-  if (f.requireA || f.requireAPlus || f.requireAPlusPlus) {
-    const keepA = f.requireA && idea.isA === true
-    const keepPlus = f.requireAPlus && idea.isAPlus === true
-    const keepPlusPlus = f.requireAPlusPlus && idea.isAPlusPlus === true
-    if (!keepA && !keepPlus && !keepPlusPlus) return false
   }
   if (f.earningsStatuses?.length && !f.earningsStatuses.includes(idea.earningsStatus)) return false
   if (f.hasCatalyst && !ideaHasCatalyst(idea)) return false

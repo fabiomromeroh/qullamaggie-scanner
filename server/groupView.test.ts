@@ -79,15 +79,12 @@ function row(ticker: string, extra: Partial<GroupViewRow> = {}): GroupViewRow {
     ticker,
     name: ticker,
     groupName: 'Semiconductors',
-    setupStage: 'watching',
     aboveSma200: true,
     aboveSma50: true,
     aboveSma10: true,
     aboveSma20: true,
     rvol: 1,
     pctFrom52wHigh: -1,
-    setupType: 'Continuation',
-    isAPlus: false,
     earningsStatus: 'clear',
     catalyst: null,
     characteristics: [],
@@ -95,7 +92,7 @@ function row(ticker: string, extra: Partial<GroupViewRow> = {}): GroupViewRow {
   }
 }
 
-function scannerIdea(partial: Partial<TradingIdea>): TradingIdea {
+function scannerIdea(partial: Partial<TradingIdea> & Record<string, unknown>): TradingIdea {
   return {
     ticker: 'AAA',
     name: 'Aaa Corp',
@@ -105,15 +102,9 @@ function scannerIdea(partial: Partial<TradingIdea>): TradingIdea {
     aboveSma50: true,
     aboveSma10: true,
     aboveSma20: true,
-    surfer10: false,
-    surfer20: false,
-    surfer50: false,
     tightConsolidation: false,
-    setupStage: 'coiled',
     rvol: 2,
     pctFrom52wHigh: -1,
-    setupType: 'Range Breakout',
-    isAPlus: false,
     earningsStatus: 'clear',
     catalyst: null,
     characteristics: [],
@@ -183,10 +174,9 @@ test('group view applies a value equal to the scanner default and a non-default'
     fixture.finvizPerf,
   )
   assert.equal(stale.rows.length, 18)
-  assert.ok(stale.rows.some((idea) => idea.ticker === 'AMD' && idea.setupStage === 'watching'))
+  assert.ok(stale.rows.some((idea) => idea.ticker === 'AMD'))
   assert.ok(stale.rows.some((idea) => idea.ticker === 'NVDA'))
-  assert.ok(stale.rows.some((idea) => idea.setupType === 'Continuation'))
-  assert.ok(stale.rows.some((idea) => idea.ticker === 'QRVO' && idea.setupType === 'Range Breakout'))
+  assert.ok(stale.rows.some((idea) => idea.ticker === 'QRVO'))
   assert.equal(stale.hiddenCount, 2)
 
   // Require 50 SMA equals the scanner default (true). With Above 200 DMA off,
@@ -259,24 +249,9 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
     GROUP_VIEW_DEFAULT_FILTERS,
     fixture.finvizPerf,
   )
-  assert.ok(labelsStay.rows.some((idea) => idea.ticker === 'QRVO' && idea.setupType === 'Range Breakout'))
-  assert.ok(labelsStay.rows.some((idea) => idea.setupType === 'Continuation' && idea.setupStage === 'watching'))
+  assert.ok(labelsStay.rows.some((idea) => idea.ticker === 'QRVO'))
+  assert.ok(labelsStay.rows.some((idea) => idea.ticker === 'AMD'))
   assert.equal(labelsStay.rows.length, 18)
-
-  const aPlus = selectGroupViewRows(
-    fixture.ideas,
-    { ...GROUP_VIEW_DEFAULT_FILTERS, requireAPlus: true },
-    fixture.finvizPerf,
-  )
-  assert.ok(aPlus.rows.some((idea) => idea.ticker === 'QRVO'))
-  assert.ok(!aPlus.rows.some((idea) => idea.ticker === 'SWKS'))
-  assert.ok(aPlus.rows.every((idea) => idea.isAPlus))
-  const notAPlus = selectGroupViewRows(
-    fixture.ideas,
-    { ...GROUP_VIEW_DEFAULT_FILTERS, requireAPlus: false },
-    fixture.finvizPerf,
-  )
-  assert.ok(notAPlus.rows.some((idea) => idea.ticker === 'SWKS'))
 
   const clearOnly = selectGroupViewRows(
     fixture.ideas,
@@ -335,8 +310,8 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
 
   const strict10 = selectGroupViewRows(
     [
-      scannerIdea({ ticker: 'YES10', surfer10: true }),
-      scannerIdea({ ticker: 'NO10', surfer10: false, setupStage: 'watching', setupType: 'Continuation' }),
+      scannerIdea({ ticker: 'YES10' }),
+      scannerIdea({ ticker: 'NO10' }),
     ],
     { ...GROUP_VIEW_DEFAULT_FILTERS, requireSurfer10: true } as IdeaFilters,
     { YES10: 2, NO10: 1 },
@@ -344,8 +319,8 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
   assert.deepEqual(tickers(strict10.rows), ['YES10', 'NO10'])
   const strict20 = selectGroupViewRows(
     [
-      scannerIdea({ ticker: 'YES20', surfer20: true }),
-      scannerIdea({ ticker: 'NO20', surfer20: false }),
+      scannerIdea({ ticker: 'YES20' }),
+      scannerIdea({ ticker: 'NO20' }),
     ],
     { ...GROUP_VIEW_DEFAULT_FILTERS, requireSurfer20: true } as IdeaFilters,
     { YES20: 2, NO20: 1 },
@@ -353,8 +328,8 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
   assert.deepEqual(tickers(strict20.rows), ['YES20', 'NO20'])
   const strict50 = selectGroupViewRows(
     [
-      scannerIdea({ ticker: 'YES50', surfer50: true }),
-      scannerIdea({ ticker: 'NO50', surfer50: false }),
+      scannerIdea({ ticker: 'YES50' }),
+      scannerIdea({ ticker: 'NO50' }),
     ],
     { ...GROUP_VIEW_DEFAULT_FILTERS, requireSurfer50: true } as IdeaFilters,
     { YES50: 2, NO50: 1 },
@@ -371,7 +346,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
   assert.deepEqual(tickers(tightOn.rows), ['TIGHT'])
   const strictOff = selectGroupViewRows(
     [
-      scannerIdea({ ticker: 'NO10', surfer10: false, tightConsolidation: false }),
+      scannerIdea({ ticker: 'NO10', tightConsolidation: false }),
     ],
     {
       ...GROUP_VIEW_DEFAULT_FILTERS,
@@ -409,7 +384,7 @@ test('normal scanner defaults still hide below-200 and below-50, and keep watchi
   const groups = [{ id: 'semiconductors', name: 'Semiconductors', rsRank: 1, description: 'Semiconductors' }]
   assert.equal(
     passesFilters(
-      scannerIdea({ aboveSma200: false, aboveSma50: true, setupStage: 'coiled' }),
+      scannerIdea({ aboveSma200: false, aboveSma50: true }),
       DEFAULT_FILTERS,
     ),
     false,
@@ -419,9 +394,6 @@ test('normal scanner defaults still hide below-200 and below-50, and keep watchi
       scannerIdea({
         aboveSma200: true,
         aboveSma50: true,
-        setupStage: 'watching',
-        setupType: 'Continuation',
-        surfer10: false,
       }),
       DEFAULT_FILTERS,
     ),
@@ -429,21 +401,21 @@ test('normal scanner defaults still hide below-200 and below-50, and keep watchi
   )
   assert.equal(
     passesFilters(
-      scannerIdea({ aboveSma200: true, aboveSma50: false, setupStage: 'coiled' }),
+      scannerIdea({ aboveSma200: true, aboveSma50: false }),
       DEFAULT_FILTERS,
     ),
     false,
   )
   assert.equal(
     passesFilters(
-      scannerIdea({ aboveSma200: true, aboveSma50: true, setupStage: 'coiled' }),
+      scannerIdea({ aboveSma200: true, aboveSma50: true }),
       DEFAULT_FILTERS,
     ),
     true,
   )
   assert.equal(
     passesFilters(
-      scannerIdea({ groupId: 'other', groupName: 'Other', setupStage: 'coiled' }),
+      scannerIdea({ groupId: 'other', groupName: 'Other' }),
       { ...DEFAULT_FILTERS, groupId: 'semiconductors' },
       { groupSource: 'fallback', groups },
     ),
@@ -451,7 +423,7 @@ test('normal scanner defaults still hide below-200 and below-50, and keep watchi
   )
   assert.equal(
     passesFilters(
-      scannerIdea({ groupId: 'semiconductors', groupName: 'Semiconductors', setupStage: 'coiled' }),
+      scannerIdea({ groupId: 'semiconductors', groupName: 'Semiconductors' }),
       { ...DEFAULT_FILTERS, groupId: 'semiconductors' },
       { groupView: true, groupSource: 'fallback', groups },
     ),
@@ -512,6 +484,5 @@ test('scanner defaults in group view keep watching and Continuation and still hi
   const selected = selectGroupViewRows(fixture.ideas, filters, fixture.finvizPerf)
   assert.deepEqual(tickers(selected.rows), [...ABOVE_200_ORDER])
   assert.equal(selected.hiddenCount, 2)
-  assert.ok(selected.rows.some((idea) => idea.ticker === 'AMD' && idea.setupStage === 'watching'))
-  assert.ok(selected.rows.some((idea) => idea.setupType === 'Continuation'))
+  assert.ok(selected.rows.some((idea) => idea.ticker === 'AMD'))
 })

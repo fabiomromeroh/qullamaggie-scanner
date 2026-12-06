@@ -7,9 +7,6 @@ import {
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
 import type { TradingIdea } from '../types'
 import { formatIdeaGroupRank, type IdeaGroupRank } from '../lib/groupPeriod'
-import { RANGE_BREAKOUT_CONFIG } from '../lib/metrics'
-import { RANGE_BASE_CONFIG } from '../lib/rangeBase'
-import { stageLabel } from '../lib/setupStage'
 import { TIGHT_CONFIG } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { MetricTip } from './MetricTip'
@@ -164,119 +161,6 @@ function TightDetailSection({ idea }: { idea: TradingIdea }) {
   )
 }
 
-function gateCardClass(ok: boolean): string {
-  const tone = ok ? 'border-terminal-green/40' : 'border-terminal-red/40'
-  return `block rounded border ${tone} bg-terminal-bg px-2 py-2`
-}
-
-function gateStatusClass(ok: boolean): string {
-  return ok ? 'text-terminal-green' : 'text-terminal-red'
-}
-
-function gateBody(label: string, value: string, ok: boolean): ReactNode {
-  return (
-    <>
-      <div className="text-[9px] uppercase tracking-wide text-terminal-dim">{label}</div>
-      <div className={`mt-0.5 font-mono text-xs ${gateStatusClass(ok)}`}>{value}</div>
-      <div className={`text-[10px] ${gateStatusClass(ok)}`}>{ok ? 'pass' : 'fail'}</div>
-    </>
-  )
-}
-
-function RangeBreakoutGatesSection({ idea }: { idea: TradingIdea }) {
-  const d = idea.rangeBreakoutDetail
-  if (!d) return null
-  const c = RANGE_BREAKOUT_CONFIG
-  const adrOk = d.adrPct >= c.adrMinPct
-  const aboveOk = d.aboveSma50 === true
-  const priorOk = d.priorRunPct >= c.priorLegMinPct
-  const rangeOk = d.rangeOverAdr != null && d.rangeOverAdr <= c.rangeOverAdrMax
-  const lowsOk = d.hasHigherLows === true
-  const ruleLabel =
-    d.higherLowsRule === 'half' ? 'half-window' : d.higherLowsRule === 'swing' ? 'swing lows' : 'neither'
-  const headline = d.passed
-    ? idea.setupType === 'Episodic Pivot'
-      ? 'All five gates pass. Episodic Pivot is checked first, so the label stays Episodic Pivot.'
-      : 'All five gates pass.'
-    : 'Not every gate passes.'
-  return (
-    <section>
-      <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
-        <MetricTip id="setupRangeBreakout">Range Breakout gates</MetricTip>
-      </h3>
-      <p className="mb-2 text-[11px] text-terminal-dim">{headline}</p>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-        <MetricTip id="rangeBreakoutAdr" extra={`≥ ${c.adrMinPct}`} className={gateCardClass(adrOk)}>
-          {gateBody('ADR%', `${d.adrPct.toFixed(1)}%`, adrOk)}
-        </MetricTip>
-        <MetricTip
-          id="rangeBreakoutAbove50"
-          extra="price above the 50-day SMA"
-          className={gateCardClass(aboveOk)}
-        >
-          {gateBody('Above 50 SMA', d.aboveSma50 ? 'yes' : 'no', aboveOk)}
-        </MetricTip>
-        <MetricTip
-          id="rangeBreakoutPriorLeg"
-          extra={`≥ ${c.priorLegMinPct}% via priorRunPct`}
-          className={gateCardClass(priorOk)}
-        >
-          {gateBody('Prior leg%', fmtPct(d.priorRunPct, 0), priorOk)}
-        </MetricTip>
-        <MetricTip
-          id="rangeBreakoutRangeAdr"
-          extra={`≤ ${c.rangeOverAdrMax} over ${c.recentRangeSessions} sessions`}
-          className={gateCardClass(rangeOk)}
-        >
-          {gateBody('Range/ADR', d.rangeOverAdr == null ? '—' : d.rangeOverAdr.toFixed(2), rangeOk)}
-        </MetricTip>
-        <MetricTip id="rangeBreakoutHigherLows" extra={ruleLabel} className={gateCardClass(lowsOk)}>
-          {gateBody('Higher lows', lowsOk ? `yes · ${ruleLabel}` : 'no', lowsOk)}
-        </MetricTip>
-      </div>
-    </section>
-  )
-}
-
-function RangeBaseSection({ idea }: { idea: TradingIdea }) {
-  const d = idea.rangeBaseDetail
-  if (!d) return null
-  const c = RANGE_BASE_CONFIG
-  const compressionOk = d.compression != null && d.compression <= c.compressionMax
-  const containmentOk = d.containment >= c.containmentMin
-  const lengthOk = d.lengthSessions >= c.minSessions
-  const aboveOk = d.above50Frac >= c.above50Min
-  return (
-    <section className="border-b border-terminal-border px-4 py-3">
-      <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
-        <MetricTip id="rangeBase" extra={d.failedReasons.length ? d.failedReasons.join(', ') : 'core gates passed'}>
-          Range base
-        </MetricTip>
-      </h3>
-      <p className="mb-2 text-[11px] text-terminal-dim">
-        {d.ok ? 'Passes' : 'Does not pass'} · score {d.score.toFixed(2)} · {d.lengthSessions} sessions
-      </p>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-        <MetricTip id="rangeBase" extra={`≤ ${c.compressionMax} over ${c.recentSessions} sessions`} className={gateCardClass(compressionOk)}>
-          {gateBody('Compression', d.compression == null ? '—' : d.compression.toFixed(2), compressionOk)}
-        </MetricTip>
-        <MetricTip id="rangeBase" extra={`≥ ${c.containmentMin} of the newer half`} className={gateCardClass(containmentOk)}>
-          {gateBody('Containment', d.containment.toFixed(2), containmentOk)}
-        </MetricTip>
-        <MetricTip id="rangeBase" extra={`≥ ${c.minSessions} sessions · length score ${d.lengthScore.toFixed(2)}`} className={gateCardClass(lengthOk)}>
-          {gateBody('Length', String(d.lengthSessions), lengthOk)}
-        </MetricTip>
-        <MetricTip id="rangeBase" extra={`≥ ${c.above50Min} of closes above SMA${c.smaPeriod}`} className={gateCardClass(aboveOk)}>
-          {gateBody('Above 50', d.above50Frac.toFixed(2), aboveOk)}
-        </MetricTip>
-        <MetricTip id="rangeBase" extra={c.higherLowsHardFail ? 'required' : `bonus ${c.higherLowsBonus}`} className={gateCardClass(d.higherLows || !c.higherLowsHardFail)}>
-          {gateBody('Higher lows', d.higherLows ? 'yes' : 'no', d.higherLows || !c.higherLowsHardFail)}
-        </MetricTip>
-      </div>
-    </section>
-  )
-}
-
 export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, groupRank }: Props) {
   return (
     <div className="flex flex-col bg-terminal-panel">
@@ -294,27 +178,6 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
               >
                 AVOID EARNINGS
               </MetricTip>
-            ) : idea.isAPlusPlus ? (
-              <MetricTip
-                id="aPlusPlus"
-                className="rounded bg-terminal-a-plus-plus px-1.5 py-0.5 text-[10px] font-bold text-terminal-bg ring-1 ring-white/80"
-              >
-                A++
-              </MetricTip>
-            ) : idea.isAPlus ? (
-              <MetricTip
-                id="aPlus"
-                className="rounded bg-terminal-a-plus px-1.5 py-0.5 text-[10px] font-bold text-terminal-bg"
-              >
-                A+
-              </MetricTip>
-            ) : idea.isA ? (
-              <MetricTip
-                id="qualityA"
-                className="rounded border border-terminal-a-plus/40 bg-terminal-a-plus/15 px-1.5 py-0.5 text-[10px] font-bold text-terminal-a-plus"
-              >
-                A
-              </MetricTip>
             ) : null}
             <MetricTip
               id="kyleScore"
@@ -322,24 +185,6 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
               className="rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] font-mono text-terminal-amber"
             >
               ★ {idea.kyleScore}
-            </MetricTip>
-            <MetricTip
-              id={
-                idea.setupStage === 'triggering'
-                  ? 'stageTriggering'
-                  : idea.setupStage === 'coiled'
-                    ? 'stageCoiled'
-                    : 'stageWatching'
-              }
-              className={`rounded border px-1.5 py-0.5 text-[10px] ${
-                idea.setupStage === 'triggering'
-                  ? 'border-terminal-amber/40 bg-terminal-amber-dim text-terminal-amber'
-                  : idea.setupStage === 'coiled'
-                    ? 'border-terminal-purple/40 bg-terminal-purple/10 text-terminal-purple'
-                    : 'border-terminal-border text-terminal-muted'
-              }`}
-            >
-              {stageLabel(idea.setupStage)}
             </MetricTip>
             {idea.aboveSma200 ? (
               <MetricTip
@@ -435,19 +280,13 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
               <MetricTip
                 key={t}
                 id={
-                  t === '10MA Surfer'
-                    ? 'surfer10'
-                    : t === '20MA Surfer'
-                      ? 'surfer20'
-                      : t === '50MA Surfer'
-                        ? 'surfer50'
-                        : t === 'near ATH'
-                          ? 'nearAth'
-                          : t === 'Earnings'
-                            ? 'charEarnings'
-                            : t === 'GAP'
-                              ? 'charGap'
-                              : 'belowSma200'
+                  t === 'near ATH'
+                    ? 'nearAth'
+                    : t === 'Earnings'
+                      ? 'charEarnings'
+                      : t === 'GAP'
+                        ? 'charGap'
+                        : 'belowSma200'
                 }
                 className="rounded border border-terminal-purple/30 bg-terminal-purple/10 px-1.5 py-0.5 text-[10px] text-terminal-purple"
               >
@@ -471,19 +310,6 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
           <MetricCell id="perf1m" label="1M" value={fmtPct(idea.perf1M, 0)} />
           <MetricCell id="perf3m" label="3M" value={fmtPct(idea.perf3M, 0)} />
           <MetricCell id="perf6m" label="6M" value={fmtPct(idea.perf6M, 0)} />
-          <MetricTip
-            id={
-              idea.setupType === 'Range Breakout'
-                ? 'setupRangeBreakout'
-                : idea.setupType === 'Episodic Pivot'
-                  ? 'setupEpisodicPivot'
-                  : 'setupContinuation'
-            }
-            className="block rounded border border-terminal-border bg-terminal-bg px-2 py-2"
-          >
-            <div className="text-[9px] uppercase tracking-wide text-terminal-dim">Setup</div>
-            <div className="mt-0.5 truncate font-mono text-xs text-terminal-fg">{idea.setupType}</div>
-          </MetricTip>
           <MetricCell id="pctAboveSma200" label="vs 200 SMA" value={fmtPct(idea.pctAboveSma200)} />
           <MetricCell id="pctAboveSma50" label="vs 50 SMA" value={fmtPct(idea.pctAboveSma50)} />
           <MetricCell
@@ -500,8 +326,6 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
         </div>
 
         <TightDetailSection idea={idea} />
-        <RangeBreakoutGatesSection idea={idea} />
-        <RangeBaseSection idea={idea} />
 
         <section>
           <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
@@ -581,15 +405,6 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
               <p className="mt-1 text-terminal-dim">No important headline inside the 48h window.</p>
             )}
           </div>
-        </section>
-
-        <section>
-          <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
-            <MetricTip id="whyQualifies">Why it qualifies</MetricTip>
-          </h3>
-          <p className="text-sm leading-relaxed text-terminal-muted">
-            <MetricTip id="whyQualifies">{idea.whyQualifies}</MetricTip>
-          </p>
         </section>
 
         <section>

@@ -232,15 +232,10 @@ function idea(partial: Partial<TradingIdea>): TradingIdea {
     pctAboveSma200: 10,
     pctAboveSma50: 8,
     extensionAdr50: 1,
-    setupType: 'Range Breakout',
     catalyst: null,
     hasCatalyst: false,
     catalystStatus: 'unchecked',
-    isA: false,
-    isAPlus: false,
-    isAPlusPlus: false,
     notes: '',
-    whyQualifies: '',
     suggestedEntry: null,
     suggestedStop: null,
     sparkline: [],
@@ -254,42 +249,16 @@ function idea(partial: Partial<TradingIdea>): TradingIdea {
     dollarVolume: 1,
     kyleScore: 3,
     characteristics: [],
-    setupStage: 'coiled',
     perf6M: 1,
     earningsDate: null,
     daysToEarnings: null,
     earningsStatus: 'clear',
-    surfer10: false,
-    surfer20: false,
-    surfer50: false,
     tightConsolidation: true,
-    rangeBaseDetail: {
-      ok: true,
-      score: 0.9,
-      compression: 2,
-      containment: 0.9,
-      lengthSessions: 63,
-      lengthScore: 0.8,
-      above50Frac: 0.9,
-      higherLows: true,
-      failedReasons: [],
-    },
-    rangeBaseScore: 0.9,
-    rangeBreakoutDetail: {
-      adrPct: 4,
-      aboveSma50: true,
-      priorRunPct: 40,
-      recentRangePct: 8,
-      rangeOverAdr: 2,
-      hasHigherLows: true,
-      higherLowsRule: 'half',
-      passed: true,
-    },
     ...partial,
   }
 }
 
-test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleScore', () => {
+test('applyIntradayRvol switches source and recomputes kyleScore', () => {
   const seed = idea({})
   const daily = applyIntradayRvol(seed, null)
   assert.equal(daily.rvolSource, 'daily')
@@ -297,8 +266,6 @@ test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleSc
   assert.equal(daily.rvolTod, null)
   assert.equal(daily.rvol20, 0.8)
   assert.equal(daily.rvolDaily10, 1)
-  assert.equal(daily.setupType, 'Range Breakout')
-  assert.equal(daily.isA, true)
 
   const tod = applyIntradayRvol(seed, 3)
   assert.equal(tod.rvolSource, 'tod')
@@ -306,11 +273,7 @@ test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleSc
   assert.equal(tod.rvolTod, 3)
   assert.equal(tod.rvolDaily10, 1)
   assert.equal(tod.rvol20, 0.8)
-  assert.equal(tod.setupType, 'Episodic Pivot')
-  assert.equal(tod.isA, false)
-  assert.equal(tod.isAPlus, false)
   assert.notEqual(tod.kyleScore, daily.kyleScore)
-  assert.notEqual(tod.whyQualifies, daily.whyQualifies)
 
   const quiet = idea({
     dayPct: 1,
@@ -321,14 +284,11 @@ test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleSc
     priorRunPct: 0,
     pctFrom52wHigh: -30,
     tightConsolidation: false,
-    setupType: 'Continuation',
     rvol: 1,
     rvolDaily10: 1,
   })
   const before = applyIntradayRvol(quiet, null)
   const after = applyIntradayRvol(quiet, 1.6)
-  assert.equal(before.setupType, 'Continuation')
-  assert.equal(after.setupType, 'Continuation')
   assert.equal(after.rvolSource, 'tod')
   const expected = kyleScoreHeuristic({
     aboveSma200: true,
@@ -339,8 +299,6 @@ test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleSc
     rvol: 1.6,
     adrPct: 1,
     priorRunPct: 0,
-    isA: false,
-    isAPlus: false,
   })
   assert.equal(after.kyleScore, expected)
   assert.equal(Math.round((after.kyleScore - before.kyleScore) * 100) / 100, 0.3)
@@ -352,7 +310,6 @@ test('applyIntradayRvol switches source and re-derives Episodic Pivot and kyleSc
   assert.equal(kept.rvol, 3)
   assert.equal(kept.rvolDaily10, 1)
   assert.equal(kept.rvol20, 0.8)
-  assert.equal(kept.setupType, 'Episodic Pivot')
 })
 
 function historyPayload(todayVolume = 200): IntradayBar[] {

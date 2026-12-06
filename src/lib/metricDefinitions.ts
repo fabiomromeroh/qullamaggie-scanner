@@ -3,7 +3,6 @@
  * same constants the scanners use. Add a metric by extending {@link METRIC_DEFS},
  * then render it with `<MetricTip id="...">` or `{...metricTipAttrs('...')}`.
  */
-import { STAGE_CONFIG } from './setupStage'
 import { QUOTE_CACHE_TTL_MS } from './marketQuote'
 import { US_EQUITY_SYMBOL_PATTERN } from './tickerSymbol'
 import {
@@ -11,27 +10,20 @@ import {
   USER_WATCHLIST_STORAGE_KEY,
   USER_WATCHLIST_UNDO_MS,
 } from './userWatchlistStore'
-import { SURFER_CONFIG, type MaKey } from './surfer'
 import { TIGHT_CONFIG } from './tightConsolidation'
 import { catalystDefinitionText } from './catalyst'
 import {
-  A_CONFIG,
-  APLUS_CONFIG,
   BAR_WINDOWS,
   BASE_LENGTH_PROXY,
   EARNINGS_PROXIMITY,
   KYLE_SCORE_CONFIG,
-  LONG_BASE_MIN_SESSIONS,
   NEAR_ATH_MAX_PCT,
   NEAR_ATH_PCT,
   PRIOR_RUN_PROXY,
-  RANGE_BREAKOUT_CONFIG,
   REGIME_CONFIG,
-  SETUP_TYPE_CONFIG,
   SMA_PERIODS,
   TIGHT_DAYS_PROXY,
 } from './metrics'
-import { RANGE_BASE_CONFIG } from './rangeBase'
 import {
   DEFAULT_GROUP_PERIOD,
   FALLBACK_LEADER_NEAR_HIGH_PCT,
@@ -76,67 +68,16 @@ function d(label: string, short: string, how: string, notes?: string): MetricDef
   return notes ? { label, short, how, notes } : { label, short, how }
 }
 
-const SURFER_PERIOD: Record<MaKey, number> = {
-  sma10: SMA_PERIODS.sma10,
-  sma20: SMA_PERIODS.sma20,
-  sma50: SMA_PERIODS.sma50,
-}
-
-/** Strict ride-the-MA rule for one average. Numbers come from {@link SURFER_CONFIG}. */
-export function surferRuleText(key: MaKey): string {
-  const period = SURFER_PERIOD[key]
-  const c = SURFER_CONFIG
-  const window = c.windowSessions[key]
-  const slope = c.slopeLookback[key]
-  const slopeWord = c.slopeAllowFlat ? 'at least flat versus' : 'strictly higher than'
-  return `Over the last ${window} sessions the stock rides the ${period}-day SMA. Allowed distance is kProximity ${c.kProximity[key]} × ADR% (a bar is near when its low is within that percent above the SMA at that bar, or through it). A close may dip kBreak ${c.kBreak[key]} × ADR% under the SMA if a later close is back at the SMA within ${c.recoverySessions} sessions; a deeper close fails. Near on at least ${c.nearFraction * 100}% of the window or once in the last ${c.recentNearSessions} bars. The latest price must be at or above the SMA (tolerance ${c.latestToleranceAdr} × ADR%) and not more than ${c.maxExtensionAdrMultiple} × ADR% above it. The SMA must be ${slopeWord} its value ${slope} sessions ago.`
-}
-
 /** Strict contraction rule. Numbers come from {@link TIGHT_CONFIG}. */
 export function tightRuleText(): string {
   const c = TIGHT_CONFIG
   return `All of these must pass over the last ${c.recentWindow} sessions versus the prior ${c.baselineSessions}: average daily range% ratio <= ${c.rangeRatioMax}, close-to-close spread ((max close − min close) / min close × 100) <= min(${c.closeSpreadMaxMultipleOfAdr} × baseline ADR%, ${c.closeSpreadAbsMaxPct}%), and average volume / the trailing ${c.volumeAvgSessions}-session average <= ${c.volumeRatioMax}. Price must also sit within ${c.nearHighMaxPct}% of the ${c.highLookback}-session high (pctFrom52wHigh >= -${c.nearHighMaxPct}) and above both the ${c.sma50Period}-day SMA and the ${c.sma200Period}-day SMA. Shorter moving averages are not part of this rule.`
 }
 
-/** Stage rule. Numbers come from {@link STAGE_CONFIG}. */
-export function stageRuleText(stage: 'watching' | 'coiled' | 'triggering'): string {
-  const s = STAGE_CONFIG
-  if (stage === 'triggering') {
-    return `Triggering when price is above the 200-day SMA and any path hits: RVOL >= ${s.triggerRvolNearHigh} with pctFrom52wHigh >= -${s.nearHighPct} and day% >= ${s.triggerDayPctNearHigh}; or RVOL >= ${s.triggerRvolStrong} and day% >= ${s.triggerDayPctStrong}; or RVOL >= ${s.triggerRvolTight} with pctFrom52wHigh >= -${s.nearHighTightPct} and day% >= ${s.triggerDayPctTight}. This is tested before coiled. Names that are not above the 200-day SMA are not staged.`
-  }
-  if (stage === 'coiled') {
-    return `Coiled when not triggering and either rule matches. Legacy: tightDays >= ${s.coiledTightDaysMin}, pctFrom52wHigh >= -${s.nearHighPct}, price above SMA${SMA_PERIODS.sma10} or SMA${SMA_PERIODS.sma20} (loose flags), and (priorRunPct >= ${s.coiledPriorRunMin} or pctFrom52wHigh >= -${s.nearHighTightPct}). Tight route, because TIGHT_CONFIG.useInCoiled is ${TIGHT_CONFIG.useInCoiled}: tightConsolidation and pctFrom52wHigh >= -${s.nearHighPct}.`
-  }
-  return `Watching when price is above the 200-day SMA and the name is neither triggering nor coiled. setupStageHeuristic returns null when price is not above that SMA, so the badge then reads Below 200 instead of a stage.`
-}
-
-/** A gate. Numbers come from {@link A_CONFIG}. Catalyst is not part of this flag. */
-export function aRuleText(): string {
-  const a = A_CONFIG
-  return `isA fails when earningsStatus is avoid, when price is not above both the ${SMA_PERIODS.sma200}- and ${SMA_PERIODS.sma50}-day SMAs (the previous A+ hard gate; a price equal to the SMA is not above), when ADR% < ${a.adrMin}, or when extensionAdr50 is a finite number above ${a.ext50MaxAdr}. Null extension passes, and equality at ${a.ext50MaxAdr} passes, matching the Max Ext50 filter (exclude only when extensionAdr50 > T). It also needs a constructive path: setupStage coiled or triggering, or tightConsolidation, or rangeBase.ok. On top of that path, setupType must be Range Breakout and tightConsolidation must be true, even when coiled, triggering, or a range base already supplies the path. Episodic Pivot alone is not a path. Continuation is not A. hasCatalyst is not required. Not a signal.`
-}
-
-/** A+ gate. Requires isA, then the near-ATH band, a checked catalyst, and base quality. */
-export function aPlusRuleText(): string {
-  const q = APLUS_CONFIG
-  return `isAPlus requires isA, plus hasCatalyst === true. Because isAPlus requires isA, setupType Range Breakout and tightConsolidation === true are required as well. catalystStatus pending or unchecked is false even if the boolean was left true. A missing boolean is false. The headline string is not used. pctFrom52wHigh must be >= -${NEAR_ATH_MAX_PCT} (NEAR_ATH_MAX_PCT, the same number as NEAR_ATH_PCT). Base quality is clamp(log1p(days / ${q.monthSessions}), 0, ${q.baseQualityCap}), where days is the max of baseLengthDays and range-base lengthSessions (0 when no structural range base was found). A month of ${q.monthSessions} sessions scores about 0.69, under baseQualityMin ${q.baseQualityMin}. About 37 sessions clears ${q.baseQualityMin}. A quarter scores higher, and a year is capped at ${q.baseQualityCap}. Month-scale bases score lower than multi-month and year bases. The alternate path is rangeBaseScore >= ${q.rangeBaseScoreMin}. Not a signal and not Kyle's official Rating.`
-}
-
-/** A++ gate. Requires isAPlus and a base of at least {@link LONG_BASE_MIN_SESSIONS} sessions. */
-export function aPlusPlusRuleText(): string {
-  return `isAPlusPlus requires isAPlus and max(baseLengthDays, range-base lengthSessions) >= ${LONG_BASE_MIN_SESSIONS} (about one quarter of sessions, longer than a normal base). Equality at ${LONG_BASE_MIN_SESSIONS} passes. 62 fails. A++ uses the same kyleScore floor as A+ (${KYLE_SCORE_CONFIG.aPlusFloor}) and adds no further bump. Not a signal and not Kyle's official Rating.`
-}
-
-/** Range-base rule. Numbers come from {@link RANGE_BASE_CONFIG}. */
-export function rangeBaseRuleText(): string {
-  const c = RANGE_BASE_CONFIG
-  return `Compression is (max high − min low) / latest close × 100 over the last ${c.recentSessions} sessions, divided by ADR%. It passes when that ratio is <= ${c.compressionMax} (null fails). The band is the older half of the lookback: min low and max high, expanded by adrSlack ${c.adrSlack} × ADR% of the latest close, so a high or low that misses a flat line by a fraction of an ADR still counts. Containment is the fraction of newer-half bars whose close or midpoint lies in that band, and it must be >= ${c.containmentMin}. The older half's own range / ADR must be <= ${c.bandRangeOverAdrMax} or the window is not a range. The above-50 fraction (close > that bar's ${c.smaPeriod}-day SMA) must be >= ${c.above50Min}. lengthSessions is the longest window from ${c.minSessions} to ${c.maxLookbackSessions} that clears containment, the 50 SMA fraction, and the band-width cap; it is 0 when none does. lengthScore is log1p(sessions / ${c.monthSessions}) / log1p(${c.yearSessions} / ${c.monthSessions}), clamped 0–1. A month scores lower than a year. Higher lows reuse the Range Breakout check and add ${c.higherLowsBonus} to the score. higherLowsHardFail is ${c.higherLowsHardFail}, so a missing higher-low does not fail ok. The score is ${c.weightCompression}×compression + ${c.weightContainment}×containment + ${c.weightLength}×lengthScore + ${c.weightAbove50}×above50, plus the bonus, clamped to 0–1. ok needs the structural window and compression.`
-}
-
 /** Point build. Numbers come from {@link KYLE_SCORE_CONFIG}. */
 export function kyleScoreRuleText(): string {
   const k = KYLE_SCORE_CONFIG
-  return `Returns ${k.below200Score} when price is not above the 200-day SMA. Otherwise it starts at ${k.base} and adds ${k.aboveSma50} above SMA${SMA_PERIODS.sma50}, ${k.aboveSma20} above SMA${SMA_PERIODS.sma20}, ${k.aboveSma10} above SMA${SMA_PERIODS.sma10}, ${k.nearHighPoints} when pctFrom52wHigh >= -${k.nearHighPct} (else ${k.nearHighSoftPoints} when >= -${k.nearHighSoftPct}), ${k.rvolHighPoints} when effective RVOL >= ${k.rvolHigh} (else ${k.rvolMidPoints} when >= ${k.rvolMid}), ${k.priorRunHighPoints} when priorRunPct >= ${k.priorRunHigh} (else ${k.priorRunMidPoints} when >= ${k.priorRunMid}), and ${k.adrPoints} when ADR% is from ${k.adrMin} through ${k.adrMax}. An A+ result is lifted to at least ${k.aPlusFloor}. An A that is not A+ adds ${k.aBump}, and that bump cannot cross ${k.aPlusFloor} from below (it stops 0.01 under). The score is rounded to 2 decimals and clamped to ${k.clampMin}–${k.clampMax}.`
+  return `Returns ${k.below200Score} when price is not above the 200-day SMA, and that score is not clamped. Otherwise it starts at ${k.base} and adds ${k.aboveSma50} above SMA${SMA_PERIODS.sma50}, ${k.aboveSma20} above SMA${SMA_PERIODS.sma20}, ${k.aboveSma10} above SMA${SMA_PERIODS.sma10}, ${k.nearHighPoints} when pctFrom52wHigh >= -${k.nearHighPct} (else ${k.nearHighSoftPoints} when >= -${k.nearHighSoftPct}), ${k.rvolHighPoints} when effective RVOL >= ${k.rvolHigh} (else ${k.rvolMidPoints} when >= ${k.rvolMid}), ${k.priorRunHighPoints} when priorRunPct >= ${k.priorRunHigh} (else ${k.priorRunMidPoints} when >= ${k.priorRunMid}), and ${k.adrPoints} when ADR% is from ${k.adrMin} through ${k.adrMax}. The score does not read a grade. It is rounded to 2 decimals and clamped to ${k.clampMin}–${k.clampMax}.`
 }
 
 function rvolHow(): string {
@@ -234,18 +175,6 @@ function regimeHow(): string {
   return `Needs at least ${r.minBars} QQQ daily bars. 10>20 is ON when SMA${SMA_PERIODS.sma10} > SMA${SMA_PERIODS.sma20}. ST is Uptrend when price > SMA${SMA_PERIODS.sma50} and the SMA50 slope over ${r.slopeLookbackSessions} sessions is >= ${r.upSlopeMinPct}%, Downtrend when price < SMA${SMA_PERIODS.sma50} and the slope is <= ${r.downSlopeMaxPct}%, otherwise Sideways. Slope is (SMA50 now / SMA50 after dropping the last ${r.slopeLookbackSessions} closes − 1) × 100.`
 }
 
-/** Five Range Breakout gates. Numbers come from {@link RANGE_BREAKOUT_CONFIG}. */
-export function rangeBreakoutRuleText(): string {
-  const c = RANGE_BREAKOUT_CONFIG
-  const p = PRIOR_RUN_PROXY
-  return `ADR% >= ${c.adrMinPct}, price above the ${SMA_PERIODS.sma50}-day SMA, priorRunPct >= ${c.priorLegMinPct}, rangeOverAdr <= ${c.rangeOverAdrMax}, and hasHigherLows. priorRunPct is priorRunPctProxy: the lowest low of the ${p.runLookback} sessions before the recent ${p.baseLookback}-session base, measured to the highest high of that base (short history uses the low ${p.shortHistoryOffset} sessions back). recentRangePct is (max high − min low) / latest close × 100 over the last ${c.recentRangeSessions} sessions. rangeOverAdr is recentRangePct / ADR%, null when ADR% <= 0, and a null fails the gate. The stored ratio is rounded to 2 decimals and that rounded value is what the gate compares, so ${c.rangeOverAdrMax} passes. Higher lows pass on either check. Half-window (reported first): over the last ${c.higherLowsBaseSessions} sessions, split into floor(n/2) and the rest, with the extra bar on the newer half when n is odd; the newer min low must be greater than the older min low × (1 + ${c.higherLowsMinRisePct}/100). Swing staircase: a pivot low is strictly lower than ${c.pivotRadius} bars on each side, so the last ${c.pivotRadius} bars cannot be pivots yet; the last ${c.higherLowsMinPivots} confirmed pivots inside the base plus ${c.higherLowsPivotPad} earlier sessions must each be strictly higher, and at least two pivots are required.`
-}
-
-function setupTypeHow(): string {
-  const s = SETUP_TYPE_CONFIG
-  return `Episodic Pivot when effective RVOL >= ${s.episodicRvol} and day% >= ${s.episodicDayPct}. Otherwise Range Breakout when all five gates pass: ${rangeBreakoutRuleText()} Otherwise Continuation.`
-}
-
 const FINVIZ_PERF: Record<GroupPeriod, string> = {
   '1d': 'perfT (today change), stored as dayPct',
   '1w': 'perfW (Perf Week), stored as weekPct',
@@ -286,13 +215,7 @@ function chartSma(period: number): MetricDef {
 }
 
 const looseAboveNote = (period: number, flag: string) =>
-  `The FiltersBar chip keeps rows where ${flag} is true (price > SMA${period}). It does not require the strict surfer. Default for the 50-day chip on a normal scan is ${DEFAULT_FILTERS.requireSma50 ? 'on' : 'off'}; 10- and 20-day chips default off. Group view does not require them.`
-
-const stageChipNote = (stage: string) =>
-  `Stage badge "${stage}". The ideas table and the header counts still show this label. Sort order is triggering, then coiled, then watching.`
-
-const setupChipNote = (name: string) =>
-  `Setup label ${name}. The ideas table still shows this classification.`
+  `The FiltersBar chip keeps rows where ${flag} is true (price > SMA${period}). Default for the 50-day chip on a normal scan is ${DEFAULT_FILTERS.requireSma50 ? 'on' : 'off'}; 10- and 20-day chips default off. Group view does not require the 10, 20, or 50 chips.`
 
 const earningsChipNote = (status: string) =>
   `The earnings chip includes or excludes status "${status}". Clearing the last chip selects every status again.`
@@ -331,7 +254,7 @@ export const METRIC_DEFS = {
     'RVOL',
     'Effective relative volume: time-of-day, or the 10-day daily fallback.',
     rvolHow(),
-    `Finviz relative volume uses about a 3-month average, so these values differ. Min RVOL, kyleScore, the Episodic Pivot rule, catalyst candidates (CATALYST_FETCH.rvolMin), and the table sort all read this effective rvol. A and A+ do not read it except through the setup label: Episodic Pivot is not a Range Breakout, so it fails isA. A blank Min RVOL input is stored as ${DEFAULT_FILTERS.minRvol}. The amber cell color starts at RVOL >= ${KYLE_SCORE_CONFIG.rvolHigh}. TOD is the intraday print; D is the daily fallback. Frozen at scan time. Group view stays on the daily fallback.`,
+    `Finviz relative volume uses about a 3-month average, so these values differ. Min RVOL, kyleScore, catalyst candidates (CATALYST_FETCH.rvolMin), and the table sort all read this effective rvol. A blank Min RVOL input is stored as ${DEFAULT_FILTERS.minRvol}. The amber cell color starts at RVOL >= ${KYLE_SCORE_CONFIG.rvolHigh}. TOD is the intraday print; D is the daily fallback. The full scan computes time-of-day RVOL only for names above both the 200-day and 50-day SMAs. Names below either average stay on the daily fallback. Frozen at scan time. Group view stays on the daily fallback.`,
   ),
   rvolTod: d(
     'RVOL TOD',
@@ -347,14 +270,14 @@ export const METRIC_DEFS = {
   rvol20: d(
     'RVOL 20D',
     'Raw 20-day ratio, kept beside the effective value.',
-    `Latest daily volume divided by the average of the prior ${BAR_WINDOWS.rvolSessions} sessions, latest bar excluded. Zero when that average is 0. Not used for filters, score, or the Episodic Pivot rule.`,
+    `Latest daily volume divided by the average of the prior ${BAR_WINDOWS.rvolSessions} sessions, latest bar excluded. Zero when that average is 0. Not used for filters or the score.`,
   ),
   adrPct: d('ADR%', 'Average daily range of the prior sessions.', adrHow()),
   pctFrom52wHigh: d(
     '% from 52w high',
     'Distance from the 252-session high.',
     highHow(),
-    `Near ATH in characteristics is pctFrom52wHigh >= -${NEAR_ATH_PCT}. The ideas cell turns green when the absolute value is within ${NEAR_ATH_PCT}.`,
+    `The near ATH characteristic is pctFrom52wHigh >= -${NEAR_ATH_PCT}. The ideas cell turns green when the absolute value is within ${NEAR_ATH_PCT}.`,
   ),
   perf1m: d('1M', 'Idea return over about one month.', perfHow('1M', BAR_WINDOWS.perf1mSessions)),
   perf3m: d('3M', 'Idea return over about three months.', perfHow('3M', BAR_WINDOWS.perf3mSessions), 'The detail sparkline is green when this value is >= 0.'),
@@ -363,12 +286,12 @@ export const METRIC_DEFS = {
     'Above 200 SMA',
     'Hard trend gate.',
     smaHow(SMA_PERIODS.sma200),
-    'Below-200 names are not valid setups. The > 200 SMA chip (requireAbove200, default on) drops them. A normal scan also drops them in Stage 1.5 before they are scored, so turning the chip off only reveals names that are actually in the payload. Group view includes below-200 members and the chip hides them until it is turned off.',
+    'The scan scores names below the 200-day SMA and keeps them in the payload. The > 200 SMA chip (requireAbove200, default on) hides them in the table. Turn it off to show them. Group view includes below-200 members and the chip hides them until it is turned off.',
   ),
   belowSma200: d(
     'Below 200 SMA',
     'Fails the hard trend gate.',
-    `Shown when aboveSma200 is false, which is price <= the ${SMA_PERIODS.sma200}-day SMA (price > average is the only pass). The characteristic tag is Below 200MA. setupStageHeuristic returns null, and the stage badge reads Below 200.`,
+    `Shown when aboveSma200 is false, which is price <= the ${SMA_PERIODS.sma200}-day SMA (price > average is the only pass). The characteristic tag is Below 200MA. The Trend column prints <200.`,
   ),
   aboveSma50: d(
     '> 50 SMA',
@@ -380,13 +303,13 @@ export const METRIC_DEFS = {
     '> 10 SMA',
     'Loose price versus the 10-day average.',
     smaHow(SMA_PERIODS.sma10),
-    `${looseAboveNote(SMA_PERIODS.sma10, 'aboveSma10')} Strict riding is the 10S badge.`,
+    looseAboveNote(SMA_PERIODS.sma10, 'aboveSma10'),
   ),
   aboveSma20: d(
     '> 20 SMA',
     'Loose price versus the 20-day average.',
     smaHow(SMA_PERIODS.sma20),
-    `${looseAboveNote(SMA_PERIODS.sma20, 'aboveSma20')} Strict riding is the 20S badge.`,
+    looseAboveNote(SMA_PERIODS.sma20, 'aboveSma20'),
   ),
   pctAboveSma200: d(
     'vs 200 SMA',
@@ -405,39 +328,16 @@ export const METRIC_DEFS = {
     `This is the ADR-multiple form. TradingIdea.pctAboveSma50 stays (price / SMA50 − 1) × 100 and is not divided by ADR% to produce this field. Colour: green at or below ${EXTENSION_ADR50_MODEST} ADR (including negative), amber through ${EXTENSION_ADR50_STRETCHED}, red above that.`,
   ),
   sma200: d('SMA200', '200-session average of closes.', smaHow(SMA_PERIODS.sma200)),
-  surfer10: d(
-    '10MA Surfer',
-    'Strict ride of the 10-day SMA.',
-    surferRuleText('sma10'),
-    'Badge 10S on the ideas table. Price merely above the SMA is the > 10 SMA chip. Points in kyleScore still use the loose flag.',
-  ),
-  surfer20: d(
-    '20MA Surfer',
-    'Strict ride of the 20-day SMA.',
-    surferRuleText('sma20'),
-    'Badge 20S on the ideas table. Price merely above the SMA is the > 20 SMA chip.',
-  ),
-  surfer50: d(
-    '50MA Surfer',
-    'Strict ride of the 50-day SMA.',
-    surferRuleText('sma50'),
-    `Badge 50S on the ideas table. The 50-day window is ${SURFER_CONFIG.windowSessions.sma50} sessions and kProximity is ${SURFER_CONFIG.kProximity.sma50}, wider than the 10-day average because a slower mean sits farther from price.`,
-  ),
   nearAth: d(
     'Near ATH',
     'Within a few percent of the 52-week high.',
-    `Characteristic "near ATH" when pctFrom52wHigh >= -${NEAR_ATH_MAX_PCT}. NEAR_ATH_MAX_PCT is ${NEAR_ATH_MAX_PCT}, the same number as NEAR_ATH_PCT (${NEAR_ATH_PCT}), and it is the A+ near-high gate. The percent itself is ${highHow()}`,
-  ),
-  surferColumn: d(
-    'Surfer column',
-    'Strict surfer badges, near ATH, and Tight.',
-    `10S, 20S, and 50S are the strict surfer flags. ATH is near ATH (within ${NEAR_ATH_PCT}%). Tight is the strict consolidation flag, separate from the tight-days count.`,
+    `Characteristic "near ATH" when pctFrom52wHigh >= -${NEAR_ATH_MAX_PCT}. NEAR_ATH_MAX_PCT is ${NEAR_ATH_MAX_PCT}, the same number as NEAR_ATH_PCT (${NEAR_ATH_PCT}). The percent itself is ${highHow()} The % 52w Hi cell turns green inside that band.`,
   ),
   tightConsolidation: d(
     'Tight consolidation',
     'Range and volume contraction near the highs.',
     tightRuleText(),
-    'The Tight badge and the Tight consolidation chip use this flag (requireTight). It is independent of the tightDays proxy. When useInCoiled is on, a pass near the highs is an extra coiled route.',
+    'The Tight badge in the Tight column and the Tight consolidation chip use this flag (requireTight). It is independent of the tightDays proxy. The badge sits next to the tightDays/baseLengthDays counts.',
   ),
   tightRangeRatio: d(
     'Range contraction',
@@ -467,7 +367,7 @@ export const METRIC_DEFS = {
   tightAboveSma50: d(
     'Above SMA50',
     'Tight rule versus the 50-day average.',
-    `Price must be above the ${TIGHT_CONFIG.sma50Period}-day SMA. This is the tight-consolidation gate, not the strict surfer flag and not the > 50 SMA filter.`,
+    `Price must be above the ${TIGHT_CONFIG.sma50Period}-day SMA. This is the tight-consolidation gate, not the > 50 SMA filter.`,
   ),
   tightAboveSma200: d(
     'Above 200 DMA',
@@ -487,88 +387,17 @@ export const METRIC_DEFS = {
     dolHow(),
     `The Min DolVol box compares this average with minAvgDollarVol. A normal scan starts at ${dollarVolFloorM(DEFAULT_MIN_AVG_DOLLAR_VOL)}. Group view starts at ${dollarVolFloorM(GROUP_VIEW_DEFAULT_FILTERS.minAvgDollarVol)}.`,
   ),
-  setupType: d(
-    'Setup type',
-    'Episodic Pivot, Range Breakout, or Continuation.',
-    setupTypeHow(),
-    'Checked in that order. The ideas table shows the label. Episodic Pivot and Range Breakout classification are unchanged.',
-  ),
-  setupRangeBreakout: d(
-    'Range Breakout',
-    'Prior leg, tight range versus ADR, and higher lows.',
-    setupTypeHow(),
-    `${setupChipNote('Range Breakout')} The prior leg reuses idea.priorRunPct, so Kyle score and the coiled stage still read that same proxy. The A and A+ flags do not. Research: qullamaggie.com/my-3-timeless-setups-that-have-made-me-tens-of-millions (a 30-100%+ move in the past 1-3 months, then higher lows and a tightening range); kristjankullamagi.com/setups/breakout (about 30-100% over the previous one to three months, orderly higher lows near rising 10/20 MAs); tickerguard.com/articles/qullamaggie-backtest-study (at least 30% inside 63 sessions, then a 10-42 session base); breakoutshappen.com/stock-news/how-to-trade-like-qullamaggie-setups-strategy-and-screener (30-100% then higher lows and a tightening range). VCP write-ups treat a Stage-2 advance as often 30%+ and measure contractions from swing high to swing low (luxalgo.com/library/concept/volatility-contraction-pattern; bullvelocity.in/blog/vcp-volatility-contraction-pattern-guide). The half-window floor is the same idea as a rising base floor (investorstack.in/help/tech-minervini-vcp). Swing lows use a confirmed N-bar pivot (quantum-algo.com/glossary/swing-point).`,
-  ),
-  setupEpisodicPivot: d('Episodic Pivot', 'Wide day with heavy relative volume.', setupTypeHow(), setupChipNote('Episodic Pivot')),
-  setupContinuation: d('Continuation', 'Everything that is not the other two labels.', setupTypeHow(), setupChipNote('Continuation')),
-  rangeBreakoutAdr: d(
-    'Range Breakout ADR%',
-    'ADR gate on the Range Breakout label.',
-    `Passes when ADR% >= ${RANGE_BREAKOUT_CONFIG.adrMinPct}. ${adrHow()}`,
-  ),
-  rangeBreakoutAbove50: d(
-    'Above 50 SMA',
-    'Range Breakout requires price above the 50-day SMA.',
-    `Passes when aboveSma50 is true, meaning price > the ${SMA_PERIODS.sma50}-day SMA. A price equal to the average fails.`,
-  ),
-  rangeBreakoutPriorLeg: d(
-    'Prior leg%',
-    'Prior run into the base, reused from priorRunPct.',
-    `Passes when priorRunPct >= ${RANGE_BREAKOUT_CONFIG.priorLegMinPct}. ${priorRunHow()} Range Breakout reads this same field. Kyle score and the coiled stage still read it. The A and A+ flags do not.`,
-  ),
-  rangeBreakoutRangeAdr: d(
-    'Range / ADR',
-    'Last few sessions of range divided by ADR%.',
-    `recentRangePct is (max high − min low) / latest close × 100 over the last ${RANGE_BREAKOUT_CONFIG.recentRangeSessions} sessions. rangeOverAdr is that percent divided by ADR%. Null when ADR% <= 0, and null fails. The gate passes when the 2-decimal value is <= ${RANGE_BREAKOUT_CONFIG.rangeOverAdrMax}.`,
-  ),
-  rangeBreakoutHigherLows: d(
-    'Higher lows',
-    'The base floor is rising, or swing lows are.',
-    `Passes when the half-window floor rises or the swing-low staircase does. Half-window uses the last ${RANGE_BREAKOUT_CONFIG.higherLowsBaseSessions} sessions, split with floor(n/2) on the older side so an odd bar stays on the newer side. The newer min low must exceed the older min low by more than ${RANGE_BREAKOUT_CONFIG.higherLowsMinRisePct}%. Swing pivots use radius ${RANGE_BREAKOUT_CONFIG.pivotRadius} and the last ${RANGE_BREAKOUT_CONFIG.higherLowsMinPivots} confirmed pivots in the base plus ${RANGE_BREAKOUT_CONFIG.higherLowsPivotPad} sessions. The chip names half when that check passes, otherwise swing.`,
-  ),
-  setupStage: d(
-    'Setup stage',
-    'Watching, coiled, or triggering.',
-    `Order is triggering, then coiled, then watching, and only when price is above the 200-day SMA. ${stageRuleText('triggering')} ${stageRuleText('coiled')} ${stageRuleText('watching')}`,
-  ),
-  stageWatching: d('Watching', 'Above the 200-day SMA, not yet coiled.', stageRuleText('watching'), stageChipNote('watching')),
-  stageCoiled: d('Coiled', 'Tight and near the highs, or strict contraction.', stageRuleText('coiled'), stageChipNote('coiled')),
-  stageTriggering: d('Triggering', 'Elevated RVOL on a breakout-style day.', stageRuleText('triggering'), stageChipNote('triggering')),
   kyleScore: d(
     'kyleScore',
     'Heuristic quality score, not the official Rating.',
     kyleScoreRuleText(),
-    'Surfer additions use loose above-SMA10/20 flags. Pinning a row writes the ticker into the manual watchlist (same list as the Watchlist panel).',
-  ),
-  qualityA: d(
-    'A',
-    'Constructive setup. Catalyst not required.',
-    aRuleText(),
-    'The A chip keeps rows where isA is true, which includes A+ and A++. All quality chips off means no quality filter. With any of the A, A+, or A++ chips on, a row stays if it matches any selected tier (A+ already implies A, and A++ already implies A+). An earnings avoid status forces the flag off and the cell shows AVOID instead. The badge is the muted gold A. A+ uses the solid gold badge. A++ uses the brighter gold badge and replaces A+ when isAPlusPlus is true.',
-  ),
-  aPlus: d(
-    'A+',
-    'A, plus catalyst, near ATH, and a longer base.',
-    aPlusRuleText(),
-    'The A+ chip keeps rows where isAPlus is true, which includes A++. A stored aPlusOnly true migrates to requireAPlus. The A, A+, and A++ chips default off. An earnings avoid status forces A off, so A+ and A++ are off, and the cell shows AVOID instead.',
-  ),
-  aPlusPlus: d(
-    'A++',
-    'A+ with a base of at least one quarter.',
-    aPlusPlusRuleText(),
-    'The A++ chip (requireAPlusPlus, default off) keeps rows where isAPlusPlus is true. The A+ chip still includes those rows because they are isAPlus. The badge prints A++ in brighter gold instead of A+.',
-  ),
-  rangeBase: d(
-    'Range base',
-    'Contained base that allows imperfect highs and lows.',
-    rangeBaseRuleText(),
-    'isA can use rangeBase.ok as a constructive path. A+ base quality reads lengthSessions and rangeBaseScore. The detail panel lists the stored gate values.',
+    'The 10-day and 20-day points use the loose above-SMA flags. The score does not read a grade. Pinning a row writes the ticker into the manual watchlist (same list as the Watchlist panel).',
   ),
   earningsStatus: d(
     'Earnings',
     'How close the next report is.',
     earningsHow(),
-    'AVOID is a hard fail for the A flag, and therefore for A+. The column badge prints the status or the trading-day count.',
+    'The column badge prints the status or the trading-day count. Earnings avoid sorts to the bottom of the scanner table.',
   ),
   earningsAvoid: d('Earnings avoid', 'Same day or next trading day.', earningsHow(), earningsChipNote('avoid')),
   earningsAlert: d('Earnings alert', 'Two trading days out.', earningsHow(), earningsChipNote('alert')),
@@ -608,12 +437,7 @@ export const METRIC_DEFS = {
   trendGate: d(
     'Trend gate',
     'The four loose above-SMA flags.',
-    `aboveSma200/50/20/10 are price > SMA${SMA_PERIODS.sma200}/${SMA_PERIODS.sma50}/${SMA_PERIODS.sma20}/${SMA_PERIODS.sma10}. Strict surfers are separate booleans.`,
-  ),
-  whyQualifies: d(
-    'Why it qualifies',
-    'Sentence rewritten from the same gates.',
-    'avoid earnings replaces the sentence with the hard-fail line. Otherwise an A++ pass uses the A++ summary, an A+ pass uses the A+ summary, an A pass uses the A summary, a name above the 200-day SMA uses the watchlist line, and a name at or under that SMA uses the Below 200MA line.',
+    `aboveSma200/50/20/10 are price > SMA${SMA_PERIODS.sma200}/${SMA_PERIODS.sma50}/${SMA_PERIODS.sma20}/${SMA_PERIODS.sma10}. The Trend column prints <200 or >200, and >50 when price is above the 50-day average.`,
   ),
   ideaNotes: d(
     'Notes',
@@ -623,7 +447,7 @@ export const METRIC_DEFS = {
   filterSearch: d(
     'Search',
     'Ticker prefix or exact, plus name and group.',
-    'Ticker matches prefix or exact (case-insensitive). Name, group name, setup stage, and characteristic tags still use the existing haystack includes(). An empty box matches everything. When the box is non-empty, the table shows every scanned-pool match even if other filters fail (search intent wins).',
+    'Ticker matches prefix or exact (case-insensitive). Name, group name, and characteristic tags use the haystack includes(). An empty box matches everything. When the box is non-empty, the table shows every scanned-pool match even if other filters fail (search intent wins).',
   ),
   searchOverride: d(
     'Outside filters',
@@ -634,7 +458,7 @@ export const METRIC_DEFS = {
   outsideScan: d(
     'Outside scanned groups',
     'Scored on demand; not in the leading-groups universe.',
-    'GET /api/market/idea/:symbol runs scoreTickers on that one ticker with includeBelowSma200 true. The leading-groups top-12 universe, scan caps, and scan cache are unchanged. The row is appended with outsideScan and bypasses the filter bar the same way other search matches do. Cache 10 minutes per symbol.',
+    'GET /api/market/idea/:symbol runs scoreTickers on that one ticker and keeps the row even when price is below the 200-day SMA. The leading-groups top-12 universe, scan caps, and scan cache are unchanged. The row is appended with outsideScan and bypasses the filter bar the same way other search matches do. Cache 10 minutes per symbol.',
   ),
   filterMinRvol: d(
     'Min RVOL',
@@ -682,7 +506,7 @@ export const METRIC_DEFS = {
     'Min ADR%',
     `Hide names whose ADR% is below N. Default > ${DEFAULT_MIN_ADR_PCT}.`,
     `Keeps a row when adrPct >= N (inclusive, although the label reads "> N"). ADR%: ${adrHow()} A row without a finite ADR% is kept. Any turns the filter off.`,
-    `Presets ${MIN_ADR_PCT_PRESETS.map((n) => `> ${n}`).join(', ')} or Any. Default ${DEFAULT_MIN_ADR_PCT} on the normal scan and in group view. Independent of the Range Breakout gate (ADR% >= ${RANGE_BREAKOUT_CONFIG.adrMinPct}) and the A gate (ADR% >= ${A_CONFIG.adrMin}). Saved filters older than v4 take the default once.`,
+    `Presets ${MIN_ADR_PCT_PRESETS.map((n) => `> ${n}`).join(', ')} or Any. Default ${DEFAULT_MIN_ADR_PCT} on the normal scan and in group view. Saved filters older than v4 take the default once.`,
   ),
   filterGroup: d(
     'Group filter',
@@ -692,17 +516,17 @@ export const METRIC_DEFS = {
   filterReset: d(
     'Reset filters',
     'Put the chips back to the baseline.',
-    'applyFilterReset restores the scan filters to DEFAULT_FILTERS (A, A+, and A++ off) but keeps the current groupId, and restores group-view filters to the group baseline (the > 200 SMA chip still on, 10/20/50 and tight not required, A++ off). It does not start a new scan.',
+    'applyFilterReset restores the scan filters to DEFAULT_FILTERS but keeps the current groupId, and restores group-view filters to the group baseline (the > 200 SMA chip still on, 10/20/50 and tight not required). It does not start a new scan.',
   ),
   filterShowAll: d(
     'Show all group members',
     'Drop the group-view gates, including below the 200-day SMA.',
-    'applyShowAllGroup replaces group filters with every earnings status, the > 200 SMA chip off, SMA and tight requirements off, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, min ADR% Any, A off, A+ off, A++ off, catalyst off, and search cleared. Scan filters are left as they are.',
+    'applyShowAllGroup replaces group filters with every earnings status, the > 200 SMA chip off, SMA and tight requirements off, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, min ADR% Any, catalyst off, and search cleared. Scan filters are left as they are.',
   ),
   filterActiveCount: d(
     'Active filters',
     'How many controls differ from the baseline.',
-    'countActiveFilters increments once per field that differs from the baseline: search, min RVOL, min dollar volume, near highs, max ADR extension from 50 SMA, min ADR%, group, each SMA / tight / > 200 SMA flag, earnings statuses, the A chip, the A+ chip, the A++ chip, and catalyst. The baseline is the normal defaults, or the group-view baseline while a group is open. The > 200 SMA chip counts when it is off against a baseline that has it on.',
+    'countActiveFilters increments once per field that differs from the baseline: search, min RVOL, min dollar volume, near highs, max ADR extension from 50 SMA, min ADR%, group, each SMA / tight / > 200 SMA flag, earnings statuses, and catalyst. The baseline is the normal defaults, or the group-view baseline while a group is open. The > 200 SMA chip counts when it is off against a baseline that has it on.',
   ),
   watchlistPin: d(
     'Pin',
@@ -835,12 +659,12 @@ export const METRIC_DEFS = {
     'ST direction',
     'QQQ versus its 50-day average and slope.',
     regimeHow(),
-    'Downtrend pushes triggering names lower in the ideas sort when scores tie, and shows the soft warning. It does not remove rows.',
+    'Downtrend shows the soft warning. It does not remove rows and it does not change the sort.',
   ),
   marketRegimeWarn: d(
     'Downtrend warning',
     'Soft warning only.',
-    `Shown when ST is Downtrend (price < SMA${SMA_PERIODS.sma50} and SMA50 slope over ${REGIME_CONFIG.slopeLookbackSessions} sessions <= ${REGIME_CONFIG.downSlopeMaxPct}%). The ideas sort deprioritizes triggering names when other keys tie. Rows stay on screen.`,
+    `Shown when ST is Downtrend (price < SMA${SMA_PERIODS.sma50} and SMA50 slope over ${REGIME_CONFIG.slopeLookbackSessions} sessions <= ${REGIME_CONFIG.downSlopeMaxPct}%). Rows stay on screen. The scanner sort is earnings-avoid last, then kyleScore, above the 50-day SMA, then RVOL.`,
   ),
   scanUniverse: d(
     'Scan size',
@@ -849,7 +673,7 @@ export const METRIC_DEFS = {
   ),
   stage1Universe: d(
     'Stage 1 universe',
-    'Names before the SMA prefilter.',
+    'Names sent to deep scoring.',
     `stage1Count is the leading-groups list (members of the top 12 Finviz industries for the selected period, default ${GROUP_PERIODS[DEFAULT_GROUP_PERIOD].label}) or, when that build fails, the Yahoo screener (or the predefined-screen fallback, or the emergency fixed list). Yahoo fallback uses a universe floor of price ≥ ${SCAN_MIN_PRICE_DEFAULT} and average volume at least ${SCAN_MIN_AVG_VOL_DEFAULT}, cap ${SCAN_STAGE1_CAP_DEFAULT}. The $5 / 100K / $20M liquidity rules are client-side. The cap also applies to the leading-groups list.`,
   ),
   leadingGroupsUniverse: d(
@@ -858,14 +682,14 @@ export const METRIC_DEFS = {
     `leadingGroupsMeta lists the groups taken for Stage 1 (default 12, ranked by the selected period, default ${GROUP_PERIODS[DEFAULT_GROUP_PERIOD].label}), each group's snapshot member count, symbolCount after the cap, snapshotGeneratedAt, and period. Changing the groups period rebuilds this list from the new top 12 and rescans. stage1Source leading-groups-top12 means this list was the universe. Null means Stage 1 used Yahoo or the emergency list.`,
   ),
   stage15Sma: d(
-    'Stage 1.5 SMA',
-    'Names above both the 200- and 50-day averages.',
-    `Cheap Yahoo quotes (or spark closes if the quote is blocked). A name survives only when regularMarketPrice > twoHundredDayAverage and regularMarketPrice > fiftyDayAverage. A missing average or a failed quote is dropped. stage15Count is that survivor count and is the Stage 2 shortlist.`,
+    'Above both SMAs',
+    'Scored names above both the 200- and 50-day averages.',
+    'stage15Count is how many scored ideas have price above both the 200-day and 50-day SMAs. The flags come from the same daily bars as computeIdeaMetrics. The scan does not drop names below those averages. The client chips hide them by default.',
   ),
   stage2Deep: d(
     'Deep scan',
-    'Stage 2 shortlist size.',
-    'shortlistCount is how many Stage 1.5 survivors were sent through full bar history, computeIdeaMetrics, and the earnings overlay. It is usually equal to stage15Count.',
+    'Names sent through full scoring.',
+    'shortlistCount is how many Stage 1 names were sent through full bar history, computeIdeaMetrics, and the earnings overlay. It matches the Stage 1 list. Names with fewer than 200 daily bars fail scoring and are counted in scanFailCount.',
   ),
   emergencyUniverse: d(
     'Emergency universe',
@@ -875,7 +699,7 @@ export const METRIC_DEFS = {
   shownCount: d(
     'Shown',
     'Rows on screen after filters.',
-    'filteredIdeas.length. On a normal scan that is the cached ideas that pass the filter bar, sorted by earnings-avoid last, then stage, A+, kyleScore, above SMA50, a downtrend tie-break on triggering, then RVOL. In group view it is the drill-down rows that pass the group filters.',
+    'filteredIdeas.length. On a normal scan that is the cached ideas that pass the filter bar, sorted by earnings-avoid last, then kyleScore, above the 50-day SMA, then RVOL. In group view it is the drill-down rows that pass the group filters. Group view sort is unchanged.',
   ),
   asOf: d(
     'As of',
@@ -885,12 +709,12 @@ export const METRIC_DEFS = {
   scanHits: d(
     'Scan hits',
     'Ideas the deep scan returned.',
-    'scanHitCount is the number of ideas written by Stage 2 (computeIdeaMetrics on the SMA survivors) before the client filters. The ideas table can show fewer after the filter bar.',
+    'scanHitCount is the number of ideas written by deep scoring, including names below the 200-day or 50-day SMA, before the client filters. The ideas table can show fewer after the filter bar.',
   ),
   scanBelow200: d(
-    'Below 200 dropped',
-    'Stage 2 names that failed the 200-day gate.',
-    `scanBelow200Count counts survivors whose recomputed price was not above the ${SMA_PERIODS.sma200}-day SMA, so they were not returned as setups. Stage 1.5 already tried to drop those names; this is the bar-based check.`,
+    'Below 200 scored',
+    'Scored names at or under the 200-day average.',
+    `scanBelow200Count counts scored ideas whose bar-based price is not above the ${SMA_PERIODS.sma200}-day SMA. Those ideas stay in the payload. The > 200 SMA chip hides them until it is turned off.`,
   ),
   scanFails: d(
     'Scan failures',
@@ -898,19 +722,19 @@ export const METRIC_DEFS = {
     'scanFailCount counts Stage 2 symbols that threw or returned no metrics (fetch or history shorter than 200 sessions). They are not invented as rows.',
   ),
   stage15Below200: d(
-    'Prefilter below 200',
-    'Stage 1.5 drops under the 200-day quote average.',
-    'stage15BelowSma200Count is how many Stage 1 symbols had regularMarketPrice at or under twoHundredDayAverage on the cheap quote (or the spark SMA). They never reach Stage 2.',
+    'Scored below 200',
+    'Scored names at or under the 200-day average.',
+    'stage15BelowSma200Count is how many scored ideas have price at or under the 200-day SMA from the daily bars. They stay in the payload. A name below both averages is counted here and in the below-50 count.',
   ),
   stage15Below50: d(
-    'Prefilter below 50',
-    'Stage 1.5 drops under the 50-day quote average.',
-    'stage15BelowSma50Count is how many Stage 1 symbols failed regularMarketPrice > fiftyDayAverage. They never reach Stage 2 even if they were above the 200-day average.',
+    'Scored below 50',
+    'Scored names at or under the 50-day average.',
+    'stage15BelowSma50Count is how many scored ideas have price at or under the 50-day SMA from the daily bars. They stay in the payload.',
   ),
   stage15Missing: d(
-    'Prefilter missing SMA',
-    'Quote had no usable average.',
-    'stage15MissingSmaCount is symbols dropped because a 50- or 200-day average was missing or the quote failed. The prefilter fails closed.',
+    'Missing SMA count',
+    'No longer a quote-prefilter drop.',
+    'stage15MissingSmaCount stays 0. A name with fewer than 200 daily bars fails scoring and is counted in scanFailCount instead of a missing-average drop.',
   ),
   chartSma10: chartSma(SMA_PERIODS.sma10),
   chartSma20: chartSma(SMA_PERIODS.sma20),
@@ -973,7 +797,7 @@ export const METRIC_DEFS = {
   scanFreshness: d(
     'Scan freshness',
     'When this scan finished, which session the bars are from, and how big the universe was.',
-    'scanFreshness.asOf is the scan completion time, the same instant as the dashboard asOf. The line shows that clock in local time with the short zone name and again in ET. barsAsOf is the America/New_York date of the newest daily bar used (the max last-bar timestamp across scored ideas). A pre-market scan shows the prior session, because that session is the latest daily bar. universeSize is the top-12 Finviz group member count for groupsPeriod before SMA filtering and before the stage-1 cap. scannedCount is how many tickers reached deep scoring (Stage 1.5 survivors, the shortlist). passedCount is the ideas returned (scan hits). groupsFetchedAt is the ISO time the Finviz groups payload used for the universe was fetched. membershipSnapshotDate is generatedAt of server/data/finviz-group-members.json, shown as that instant\'s ET calendar date.',
+    'scanFreshness.asOf is the scan completion time, the same instant as the dashboard asOf. The line shows that clock in local time with the short zone name and again in ET. barsAsOf is the America/New_York date of the newest daily bar used (the max last-bar timestamp across scored ideas). A pre-market scan shows the prior session, because that session is the latest daily bar. universeSize is the top-12 Finviz group member count for groupsPeriod before the stage-1 cap. scannedCount is how many tickers were sent to deep scoring, including names below the 200-day and 50-day SMAs. passedCount is the ideas returned (scan hits). groupsFetchedAt is the ISO time the Finviz groups payload used for the universe was fetched. membershipSnapshotDate is generatedAt of server/data/finviz-group-members.json, shown as that instant\'s ET calendar date.',
     'Scans run on boot, Refresh, and a groups-period change only (no background interval). The universe is the members of the top 12 Finviz groups for the selected period. The membership snapshot is refreshed manually (npm run build:groups). A missing piece is left off the line.',
   ),
 

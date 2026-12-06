@@ -3,7 +3,6 @@ import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import type { TradingIdea } from '../types'
 import { useWatchlistQuotes } from '../hooks/useWatchlistQuotes'
 import { metricTipAttrs } from '../lib/metricDefinitions'
-import { stageLabel } from '../lib/setupStage'
 import {
   displayTickersNewestFirst,
   USER_WATCHLIST_CAP,
@@ -38,7 +37,7 @@ function readWatchlistExpanded(): boolean {
   return false
 }
 
-function ScanDash({ id }: { id: 'setupStage' | 'kyleScore' | 'rvol' | 'adrPct' }) {
+function ScanDash({ id }: { id: 'kyleScore' | 'rvol' | 'adrPct' }) {
   return (
     <MetricTip id={id} className="text-terminal-dim">
       -
@@ -195,7 +194,6 @@ export function WatchlistPanel({
             const selected = selectedTicker === ticker
             const inScan = Boolean(idea)
             const quote = quotes[ticker] ?? (inScan ? undefined : { status: 'loading' as const })
-            const stage = idea?.setupStage
             const price = idea?.price ?? (quote?.status === 'ok' ? quote.quote.price : null)
             const dayPct = idea?.dayPct ?? (quote?.status === 'ok' ? quote.quote.dayPct : null)
             return (
@@ -230,28 +228,6 @@ export function WatchlistPanel({
                         Not in scan
                       </MetricTip>
                     ) : null}
-                    {stage ? (
-                      <MetricTip
-                        id={
-                          stage === 'triggering'
-                            ? 'stageTriggering'
-                            : stage === 'coiled'
-                              ? 'stageCoiled'
-                              : 'stageWatching'
-                        }
-                        className={`rounded border px-1 py-0.5 text-[9px] ${
-                          stage === 'triggering'
-                            ? 'border-terminal-amber/40 bg-terminal-amber-dim text-terminal-amber'
-                            : stage === 'coiled'
-                              ? 'border-terminal-purple/40 bg-terminal-purple/10 text-terminal-purple'
-                              : 'border-terminal-border text-terminal-dim'
-                        }`}
-                      >
-                        {stageLabel(stage)}
-                      </MetricTip>
-                    ) : (
-                      <ScanDash id="setupStage" />
-                    )}
                   </div>
                   {inScan && idea ? (
                     <div className="mt-0.5 flex flex-wrap gap-2 font-mono text-[10px] text-terminal-muted">

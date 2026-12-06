@@ -1,4 +1,4 @@
-import type { EarningsStatus, IdeaFilters, SetupStage, SetupType } from '../types'
+import type { EarningsStatus, IdeaFilters } from '../types'
 import { selectVisibleIdeas } from './ideaFilters'
 import type { LiquidityFilters } from './liquidityFilters'
 import type { ThemeFilters } from './themeFilters'
@@ -18,19 +18,13 @@ export interface GroupViewRow {
   avgVolume?: number
   avgDollarVol?: number
   dollarVolume?: number
-  setupStage: SetupStage
   aboveSma200: boolean
   aboveSma50: boolean
   aboveSma10: boolean
   aboveSma20: boolean
-  surfer10?: boolean
-  surfer20?: boolean
-  surfer50?: boolean
   tightConsolidation?: boolean
   rvol: number
   pctFrom52wHigh: number
-  setupType: SetupType
-  isAPlus: boolean
   earningsStatus: EarningsStatus
   catalyst: string | null
   hasCatalyst?: boolean

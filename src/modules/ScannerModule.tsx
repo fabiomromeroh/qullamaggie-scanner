@@ -55,9 +55,6 @@ export function ScannerModule() {
     [selectedIdea, groups, period],
   )
 
-  const aPlusCount = filteredIdeas.filter((i) => i.isAPlus).length
-  const coiledCount = filteredIdeas.filter((i) => i.setupStage === 'coiled').length
-  const triggeringCount = filteredIdeas.filter((i) => i.setupStage === 'triggering').length
   const isLive = mode === 'live' && data?.source === 'live'
   const catalystMeta = groupView?.catalystMeta ?? data?.catalystMeta ?? null
   const catalystIdeas = groupView?.ideas ?? data?.ideas ?? []
@@ -96,7 +93,6 @@ export function ScannerModule() {
       <Header
         asOf={data?.asOf ?? new Date().toISOString()}
         ideaCount={filteredIdeas.length}
-        aPlusCount={aPlusCount}
         onRefresh={() => void reload({ refreshScan: true })}
         loading={loading}
         source={data?.source ?? (error ? 'live' : undefined)}
@@ -106,8 +102,6 @@ export function ScannerModule() {
         stage15Count={data?.stage15Count}
         shortlistCount={data?.shortlistCount}
         emergencyFallback={data?.emergencyFallback}
-        coiledCount={coiledCount}
-        triggeringCount={triggeringCount}
       />
 
       {data ? (
@@ -126,7 +120,7 @@ export function ScannerModule() {
           />
           <div className="mt-1.5 hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-terminal-dim sm:flex">
             <span>
-              Workflow: Stage1 liquid → Stage1.5 above 200+50 SMA → deep → coiled/triggering → pin.
+              Workflow: Stage 1 liquid → deep score (all) → 200/50 SMA chips → pin.
               {' '}
               {catalystMeta
                 ? `Catalyst: checked ${catalystMeta.checked} of ${catalystMeta.candidates} candidates.`

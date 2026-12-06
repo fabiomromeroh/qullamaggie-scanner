@@ -1,13 +1,11 @@
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import { Pin, PinOff } from 'lucide-react'
-import type { CharacteristicTag, EarningsStatus, SetupStage, TradingIdea } from '../types'
+import type { EarningsStatus, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
 import { extensionAdr50Class, formatExtensionAdr50 } from '../lib/extensionAdr'
 import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
-import { stageLabel } from '../lib/setupStage'
-import { surferBadgeTitle } from '../lib/surfer'
 import { tightBadgeTitle } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { useResizableColumns } from '../hooks/useResizableColumns'
@@ -46,18 +44,14 @@ const DEFAULT_IDEAS_COLS: Record<string, number> = {
   ext50: 52,
   hi52: 64,
   trend: 88,
-  surfer: 72,
   priorRun: 72,
-  tight: 56,
+  tight: 96,
   m1: 48,
   m3: 48,
   dolVol: 64,
-  stage: 72,
-  setup: 110,
   score: 64,
   earn: 64,
   catalyst: 120,
-  aPlus: 40,
 }
 
 export interface GroupViewBanner {
@@ -123,28 +117,6 @@ function OriginTags({ idea }: { idea: TradingIdea }) {
   )
 }
 
-function SetupBadge({ type }: { type: TradingIdea['setupType'] }) {
-  const styles: Record<TradingIdea['setupType'], string> = {
-    'Range Breakout': 'bg-terminal-blue/15 text-terminal-blue border-terminal-blue/30',
-    'Episodic Pivot': 'bg-terminal-purple/15 text-terminal-purple border-terminal-purple/30',
-    Continuation: 'bg-terminal-green/15 text-terminal-green border-terminal-green/30',
-  }
-  return (
-    <MetricTip
-      id={
-        type === 'Range Breakout'
-          ? 'setupRangeBreakout'
-          : type === 'Episodic Pivot'
-            ? 'setupEpisodicPivot'
-            : 'setupContinuation'
-      }
-      className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] ${styles[type]}`}
-    >
-      {type}
-    </MetricTip>
-  )
-}
-
 function TrendBadges({ idea }: { idea: TradingIdea }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -178,7 +150,18 @@ function TrendBadges({ idea }: { idea: TradingIdea }) {
   )
 }
 
-const SURFER_TAGS: CharacteristicTag[] = ['10MA Surfer', '20MA Surfer', '50MA Surfer', 'near ATH']
+function TightBadge({ idea }: { idea: TradingIdea }) {
+  if (!idea.tightConsolidation) return null
+  return (
+    <MetricTip
+      id="tightConsolidation"
+      extra={tightBadgeTitle(idea.tightDetail)}
+      className="inline-block whitespace-nowrap rounded border border-terminal-green/30 bg-terminal-green/15 px-1 py-0.5 text-[9px] text-terminal-green"
+    >
+      Tight
+    </MetricTip>
+  )
+}
 
 function CatalystBadge({ idea }: { idea: TradingIdea }) {
   if (idea.catalystStatus === 'pending') {
@@ -224,47 +207,6 @@ function CatalystBadge({ idea }: { idea: TradingIdea }) {
   )
 }
 
-function SurferBadges({ idea }: { idea: TradingIdea }) {
-  const tags = idea.characteristics.filter((t) => SURFER_TAGS.includes(t))
-  const tightOn = Boolean(idea.tightConsolidation)
-  if (!tags.length && !tightOn) return <span className="text-terminal-dim">·</span>
-  return (
-    <div className="flex flex-wrap gap-0.5">
-      {tags.map((t) => (
-        <MetricTip
-          key={t}
-          id={
-            t === '10MA Surfer'
-              ? 'surfer10'
-              : t === '20MA Surfer'
-                ? 'surfer20'
-                : t === '50MA Surfer'
-                  ? 'surfer50'
-                  : 'nearAth'
-          }
-          extra={
-            t === '10MA Surfer' || t === '20MA Surfer' || t === '50MA Surfer'
-              ? surferBadgeTitle(t, idea.surferDetail)
-              : t
-          }
-          className="inline-block whitespace-nowrap rounded border border-terminal-purple/30 bg-terminal-purple/10 px-1 py-0.5 text-[9px] text-terminal-purple"
-        >
-          {t === '10MA Surfer' ? '10S' : t === '20MA Surfer' ? '20S' : t === '50MA Surfer' ? '50S' : 'ATH'}
-        </MetricTip>
-      ))}
-      {tightOn ? (
-        <MetricTip
-          id="tightConsolidation"
-          extra={tightBadgeTitle(idea.tightDetail)}
-          className="inline-block whitespace-nowrap rounded border border-terminal-green/30 bg-terminal-green/15 px-1 py-0.5 text-[9px] text-terminal-green"
-        >
-          Tight
-        </MetricTip>
-      ) : null}
-    </div>
-  )
-}
-
 function KyleStars({ score }: { score: number }) {
   const filled = Math.round(score)
   return (
@@ -275,32 +217,6 @@ function KyleStars({ score }: { score: number }) {
     >
       {'★'.repeat(Math.min(5, filled))}
       <span className="text-terminal-dim">{'·'.repeat(Math.max(0, 5 - filled))}</span>
-    </MetricTip>
-  )
-}
-
-function StageBadge({ stage, aboveSma200 = true }: { stage: SetupStage; aboveSma200?: boolean }) {
-  if (!aboveSma200) {
-    return (
-      <MetricTip
-        id="belowSma200"
-        className="inline-block whitespace-nowrap rounded border border-terminal-red/40 bg-terminal-red-dim px-1.5 py-0.5 text-[10px] text-terminal-red"
-      >
-        Below 200
-      </MetricTip>
-    )
-  }
-  const styles: Record<SetupStage, string> = {
-    triggering: 'bg-terminal-amber/15 text-terminal-amber border-terminal-amber/40',
-    coiled: 'bg-terminal-purple/15 text-terminal-purple border-terminal-purple/40',
-    watching: 'bg-terminal-elevated text-terminal-muted border-terminal-border-bright',
-  }
-  return (
-    <MetricTip
-      id={stage === 'triggering' ? 'stageTriggering' : stage === 'coiled' ? 'stageCoiled' : 'stageWatching'}
-      className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] ${styles[stage]}`}
-    >
-      {stageLabel(stage)}
     </MetricTip>
   )
 }
@@ -337,63 +253,10 @@ function EarningsBadge({ idea }: { idea: TradingIdea }) {
   )
 }
 
-function QualityCell({ idea }: { idea: TradingIdea }) {
-  const avoid = idea.earningsStatus === 'avoid'
-  if (avoid) {
-    return (
-      <MetricTip
-        id="earningsAvoid"
-        className="inline-flex rounded border border-terminal-red/50 bg-terminal-red-dim px-1.5 py-0.5 text-[10px] font-bold text-terminal-red"
-      >
-        AVOID
-      </MetricTip>
-    )
-  }
-  if (idea.isAPlusPlus) {
-    return (
-      <MetricTip
-        id="aPlusPlus"
-        className="inline-flex rounded bg-terminal-a-plus-plus px-1.5 py-0.5 text-[10px] font-bold text-terminal-bg ring-1 ring-white/80"
-      >
-        A++
-      </MetricTip>
-    )
-  }
-  if (idea.isAPlus) {
-    return (
-      <MetricTip
-        id="aPlus"
-        className="inline-flex rounded bg-terminal-a-plus px-1.5 py-0.5 text-[10px] font-bold text-terminal-bg"
-      >
-        A+
-      </MetricTip>
-    )
-  }
-  if (idea.isA) {
-    return (
-      <MetricTip
-        id="qualityA"
-        className="inline-flex rounded border border-terminal-a-plus/40 bg-terminal-a-plus/15 px-1.5 py-0.5 text-[10px] font-bold text-terminal-a-plus"
-      >
-        A
-      </MetricTip>
-    )
-  }
-  return (
-    <MetricTip id="qualityA" className="text-terminal-dim">
-      ·
-    </MetricTip>
-  )
-}
-
 function rowHighlight(idea: TradingIdea) {
   const avoid = idea.earningsStatus === 'avoid'
   if (avoid) return 'bg-terminal-red-dim/70'
   if (!idea.aboveSma200) return 'bg-terminal-red-dim/60'
-  if (idea.isAPlusPlus) return 'bg-terminal-a-plus-plus/15'
-  if (idea.isAPlus && idea.catalyst) return 'bg-terminal-a-plus-bg/80'
-  if (idea.isAPlus) return 'bg-terminal-a-plus-bg/40'
-  if (idea.isA) return 'bg-terminal-a-plus-bg/20'
   return ''
 }
 
@@ -492,8 +355,6 @@ function IdeaCard({
               {idea.ticker}
             </MetricTip>
             <OriginTags idea={idea} />
-            <QualityCell idea={idea} />
-            <StageBadge stage={idea.setupStage} aboveSma200={idea.aboveSma200} />
             <EarningsBadge idea={idea} />
           </div>
           <p className="mt-0.5 truncate text-[11px] text-terminal-muted">
@@ -520,9 +381,8 @@ function IdeaCard({
         />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
-        <SetupBadge type={idea.setupType} />
         <TrendBadges idea={idea} />
-        <SurferBadges idea={idea} />
+        <TightBadge idea={idea} />
         <RvolReadout
           idea={idea}
           className={`font-mono ${idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-muted'}`}
@@ -678,7 +538,6 @@ export function IdeasTable({
   const pinW = widthOf('pin')
   const tickerW = widthOf('ticker')
   const earnW = widthOf('earn')
-  const aPlusW = widthOf('aPlus')
 
   const tickers = ideas.map((i) => i.ticker)
 
@@ -752,7 +611,7 @@ export function IdeasTable({
         ))}
       </div>
 
-      {/* Desktop / tablet: full table with sticky ticker + earn/A+ */}
+      {/* Desktop / tablet: full table with sticky ticker and earnings */}
       <div className="hidden min-h-0 flex-1 overflow-auto md:block">
         <table className="w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
           <thead className="sticky top-0 z-10 bg-terminal-elevated text-[10px] uppercase tracking-wide text-terminal-dim shadow-[0_1px_0_0_var(--color-terminal-border)]">
@@ -848,14 +707,6 @@ export function IdeasTable({
                 <MetricTip id="trendGate">Trend</MetricTip>
               </ResizableTh>
               <ResizableTh
-                colKey="surfer"
-                width={widthOf('surfer')}
-                onResize={resizeColumn}
-                className="hidden xl:table-cell"
-              >
-                <MetricTip id="surferColumn">Surfer</MetricTip>
-              </ResizableTh>
-              <ResizableTh
                 colKey="priorRun"
                 width={widthOf('priorRun')}
                 onResize={resizeColumn}
@@ -896,21 +747,6 @@ export function IdeasTable({
                 <MetricTip id="dolVol">DolVol</MetricTip>
               </ResizableTh>
               <ResizableTh
-                colKey="stage"
-                width={widthOf('stage')}
-                onResize={resizeColumn}
-              >
-                <MetricTip id="setupStage">Stage</MetricTip>
-              </ResizableTh>
-              <ResizableTh
-                colKey="setup"
-                width={widthOf('setup')}
-                onResize={resizeColumn}
-                className="hidden lg:table-cell"
-              >
-                <MetricTip id="setupType">Setup</MetricTip>
-              </ResizableTh>
-              <ResizableTh
                 colKey="score"
                 width={widthOf('score')}
                 onResize={resizeColumn}
@@ -922,8 +758,8 @@ export function IdeasTable({
                 colKey="earn"
                 width={earnW}
                 onResize={resizeColumn}
-                className="sticky z-20 bg-terminal-elevated"
-                style={{ right: aPlusW }}
+                className="sticky right-0 z-20 bg-terminal-elevated"
+                style={{ right: 0 }}
               >
                 <MetricTip id="earningsStatus">Earn</MetricTip>
               </ResizableTh>
@@ -934,15 +770,6 @@ export function IdeasTable({
                 className="hidden xl:table-cell"
               >
                 <MetricTip id="catalyst">Catalyst</MetricTip>
-              </ResizableTh>
-              <ResizableTh
-                colKey="aPlus"
-                width={aPlusW}
-                onResize={resizeColumn}
-                className="sticky right-0 z-20 bg-terminal-elevated text-center"
-                style={{ right: 0 }}
-              >
-                <MetricTip id="qualityA">A</MetricTip>
               </ResizableTh>
             </tr>
           </thead>
@@ -1032,21 +859,21 @@ export function IdeasTable({
                   <td className="hidden overflow-hidden px-2 py-1.5 xl:table-cell">
                     <TrendBadges idea={idea} />
                   </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 xl:table-cell">
-                    <SurferBadges idea={idea} />
-                  </td>
                   <td className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.priorRunPct)}`}>
                     <MetricTip id="priorRunPct">{fmtPct(idea.priorRunPct, 0)}</MetricTip>
                   </td>
                   <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell">
-                    <MetricTip
-                      id="tightDays"
-                      extra={`tightDays=${idea.tightDays} · baseLengthDays=${idea.baseLengthDays}`}
-                    >
-                      {idea.tightDays}
-                    </MetricTip>
-                    <span className="text-terminal-dim">/</span>
-                    <MetricTip id="baseLengthDays">{idea.baseLengthDays}</MetricTip>
+                    <span className="inline-flex items-center justify-end gap-1">
+                      <TightBadge idea={idea} />
+                      <MetricTip
+                        id="tightDays"
+                        extra={`tightDays=${idea.tightDays} · baseLengthDays=${idea.baseLengthDays}`}
+                      >
+                        {idea.tightDays}
+                      </MetricTip>
+                      <span className="text-terminal-dim">/</span>
+                      <MetricTip id="baseLengthDays">{idea.baseLengthDays}</MetricTip>
+                    </span>
                   </td>
                   <td className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.perf1M)}`}>
                     <MetricTip id="perf1m">{fmtPct(idea.perf1M, 0)}</MetricTip>
@@ -1057,29 +884,17 @@ export function IdeasTable({
                   <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell">
                     <MetricTip id="dolVol">{fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)}</MetricTip>
                   </td>
-                  <td className="overflow-hidden px-2 py-1.5">
-                    <StageBadge stage={idea.setupStage} aboveSma200={idea.aboveSma200} />
-                  </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 lg:table-cell">
-                    <SetupBadge type={idea.setupType} />
-                  </td>
                   <td className="overflow-hidden px-2 py-1.5 text-center">
                     <KyleStars score={idea.kyleScore} />
                   </td>
                   <td
-                    className={`sticky z-[5] overflow-hidden px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
-                    style={{ right: aPlusW, width: earnW, minWidth: earnW }}
+                    className={`sticky right-0 z-[5] overflow-hidden px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
+                    style={{ right: 0, width: earnW, minWidth: earnW }}
                   >
                     <EarningsBadge idea={idea} />
                   </td>
                   <td className="hidden truncate px-2 py-1.5 xl:table-cell">
                     <CatalystBadge idea={idea} />
-                  </td>
-                  <td
-                    className={`sticky right-0 z-[5] overflow-hidden px-2 py-1.5 text-center ${highlight || 'bg-terminal-panel'}`}
-                    style={{ right: 0, width: aPlusW, minWidth: aPlusW }}
-                  >
-                    <QualityCell idea={idea} />
                   </td>
                 </tr>
               )

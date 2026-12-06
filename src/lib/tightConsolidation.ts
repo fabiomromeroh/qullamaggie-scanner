@@ -45,12 +45,6 @@ export interface TightConfig {
    */
   sma50Period: number
   sma200Period: number
-  /**
-   * When true, `setupStageHeuristic` treats tightConsolidation + near highs
-   * as an extra route into coiled. Live scan 2026-10-02: 66 coiled by the
-   * legacy rule, 67 with this route (NET only, +1.5%). Left on.
-   */
-  useInCoiled: boolean
 }
 
 export const TIGHT_CONFIG: TightConfig = {
@@ -65,7 +59,6 @@ export const TIGHT_CONFIG: TightConfig = {
   highLookback: 252,
   sma50Period: 50,
   sma200Period: 200,
-  useInCoiled: true,
 }
 
 export interface TightResult {

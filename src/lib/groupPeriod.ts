@@ -197,9 +197,9 @@ export interface LeaderCandidate {
  * The snapshot path passes pool members that have a performance number (top 20
  * by the selected period, from names in the membership snapshot). The snapshot
  * is a size floor only; $5 / 100K / $20M live in the UI liquidity toggles.
- * The optional live screener path passes that page's rows. Scan membership
- * stands in for "above the 200-day SMA": the cached scan only contains names
- * that passed Stage 1, Stage 1.5 (above 200 and above 50), and Stage 2.
+ * The optional live screener path passes that page's rows. Scan membership is
+ * a Stage 1 name that deep scoring returned, including names below the 200-day
+ * or 50-day SMA. The client chips hide those; the scan itself does not.
  * `inScanCount` is null when `scanTickers` is null (cache not ready).
  * `parsedCount` is `rows.length`.
  */
