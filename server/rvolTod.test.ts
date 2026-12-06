@@ -15,6 +15,7 @@ import {
   type IntradayBar,
   type SessionSlots,
 } from '../src/lib/rvolTod.ts'
+import { emptyPremarketFields } from '../src/lib/premarket.ts'
 import type { TradingIdea } from '../src/types/index.ts'
 import { mergeCatalystIntoIdeas } from './catalystService.ts'
 import { clearIntradayVolumeCache, enrichWithIntradayRvol } from './intradayVolume.ts'
@@ -254,8 +255,9 @@ function idea(partial: Partial<TradingIdea>): TradingIdea {
     daysToEarnings: null,
     earningsStatus: 'clear',
     tightConsolidation: true,
+    ...emptyPremarketFields(),
     ...partial,
-  }
+  } as TradingIdea
 }
 
 test('applyIntradayRvol switches source and recomputes kyleScore', () => {

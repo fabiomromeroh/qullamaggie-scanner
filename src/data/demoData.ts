@@ -6,6 +6,7 @@
 import type { DashboardData, IndustryGroup, TradingIdea, SparkPoint } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from '../lib/extensionAdr'
 import { deriveCharacteristics, kyleScoreHeuristic } from '../lib/metrics'
+import { emptyPremarketFields } from '../lib/premarket'
 
 function spark(
   start: number,
@@ -139,6 +140,8 @@ type DemoIdeaSeed = Omit<
   | 'perf6M' | 'earningsDate' | 'daysToEarnings' | 'earningsStatus'
   | 'tightConsolidation' | 'tightDetail' | 'extensionAdr50'
   | 'rvol20' | 'rvolDaily10' | 'rvolTod' | 'rvolSource'
+  | 'pmGapPct' | 'pmPrice' | 'pmVolume' | 'pmVolPctAdv20' | 'pmSessionDate'
+  | 'pmAsOf' | 'pmLive' | 'openGapPct' | 'openGapDate'
 >
 
 function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
@@ -222,6 +225,8 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     catalystDirection: idea.catalyst ? 'positive' : undefined,
     catalystHeadline: idea.catalyst ?? undefined,
     catalystStatus,
+    // Demo rows do not invent pre-market prints. Cells stay blank.
+    ...emptyPremarketFields(),
   }
 }
 

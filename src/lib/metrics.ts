@@ -7,6 +7,7 @@ import type {
   TradingIdea,
 } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from './extensionAdr'
+import { emptyPremarketFields } from './premarket'
 import { resolvePrevClose } from './prevClose'
 import { INTRADAY_RVOL_CONFIG } from './rvolTod'
 import { compactTightDetail, evaluateTightConsolidation } from './tightConsolidation'
@@ -433,7 +434,7 @@ export function applyScoreFlags(idea: TradingIdea): TradingIdea {
 
 /**
  * True when bar flags say price is above both the 200-day and 50-day SMAs.
- * Only these names get the intraday RVOL pass and a catalyst lookup.
+ * Only these names get the intraday RVOL pass, the pre-market pass, and a catalyst lookup.
  */
 export function aboveBothSma(idea: { aboveSma200?: boolean; aboveSma50?: boolean }): boolean {
   return idea.aboveSma200 === true && idea.aboveSma50 === true
@@ -576,6 +577,8 @@ export function computeIdeaMetrics(
     earningsStatus,
     tightConsolidation,
     tightDetail,
+    // Pre-market fields stay null until the scan overlay. Names below either SMA never leave null.
+    ...emptyPremarketFields(),
   })
 }
 

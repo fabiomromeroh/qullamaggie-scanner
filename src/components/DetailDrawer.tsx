@@ -5,9 +5,17 @@ import {
   formatExtensionAdr50,
 } from '../lib/extensionAdr'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
-import type { TradingIdea } from '../types'
+import type { IntradayRvolMeta, TradingIdea } from '../types'
 import { formatIdeaGroupRank, type IdeaGroupRank } from '../lib/groupPeriod'
 import { TIGHT_CONFIG } from '../lib/tightConsolidation'
+import {
+  RVOL_DAILY_TOOLTIP,
+  formatEtClock,
+  formatPmAdvPct,
+  formatShareCount,
+  rvolDailyReason,
+  rvolDailyReasonText,
+} from '../lib/premarket'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { MetricTip } from './MetricTip'
 import { MiniSparkline } from './MiniSparkline'
@@ -24,6 +32,8 @@ interface Props {
    * period. Null/undefined hides the rank (Other, unknown, or groups not loaded).
    */
   groupRank?: IdeaGroupRank | null
+  /** Scan intraday meta. Null in group view so a daily RVOL is labelled as the fallback. */
+  intradayRvolMeta?: IntradayRvolMeta | null
 }
 
 function passFail(ok: boolean): string {
@@ -39,9 +49,19 @@ function ext50ChipClass(value: number | null): string {
   return `${base} border-terminal-border text-terminal-dim`
 }
 
-function MetricCell({ id, label, value }: { id: MetricId; label: string; value: string }) {
+function MetricCell({
+  id,
+  label,
+  value,
+  extra,
+}: {
+  id: MetricId
+  label: string
+  value: string
+  extra?: string
+}) {
   return (
-    <MetricTip id={id} className="block rounded border border-terminal-border bg-terminal-bg px-2 py-2">
+    <MetricTip id={id} extra={extra} className="block rounded border border-terminal-border bg-terminal-bg px-2 py-2">
       <div className="text-[9px] uppercase tracking-wide text-terminal-dim">{label}</div>
       <div className="mt-0.5 truncate font-mono text-xs text-terminal-fg">{value}</div>
     </MetricTip>
@@ -161,7 +181,18 @@ function TightDetailSection({ idea }: { idea: TradingIdea }) {
   )
 }
 
-export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, groupRank }: Props) {
+export function DetailDrawer({
+  idea,
+  source = 'live',
+  isPinned,
+  onTogglePin,
+  groupRank,
+  intradayRvolMeta = null,
+}: Props) {
+  const rvolReason = rvolDailyReason(idea, intradayRvolMeta)
+  const rvolMark = idea.rvolSource === 'tod' ? 'TOD' : 'prev'
+  const rvolExtra = rvolReason ? `${RVOL_DAILY_TOOLTIP} ${rvolDailyReasonText(rvolReason)}` : undefined
+  const pmLiveLabel = idea.pmLive === true ? 'Live' : idea.pmLive === false ? 'Last session' : '—'
   return (
     <div className="flex flex-col bg-terminal-panel">
       <div className="border-b border-terminal-border px-4 py-3">
@@ -300,7 +331,8 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
           <MetricCell
             id="rvol"
             label="RVOL"
-            value={`${fmtRvol(idea.rvol)} ${idea.rvolSource === 'tod' ? 'TOD' : 'D'}`}
+            value={`${fmtRvol(idea.rvol)} ${rvolMark}`}
+            extra={rvolExtra}
           />
           <MetricCell id="rvolTod" label="RVOL TOD" value={idea.rvolTod == null ? '—' : fmtRvol(idea.rvolTod)} />
           <MetricCell id="rvolDaily10" label="RVOL 10D" value={fmtRvol(idea.rvolDaily10)} />
@@ -324,6 +356,34 @@ export function DetailDrawer({ idea, source = 'live', isPinned, onTogglePin, gro
           <MetricCell id="dolVol" label="DolVol" value={fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)} />
           <MetricCell id="kyleScore" label="kyleScore" value={String(idea.kyleScore)} />
         </div>
+
+        <section>
+          <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
+            <MetricTip id="pmLive">Pre-market</MetricTip>
+            <span className="ml-2 font-normal normal-case tracking-normal text-terminal-muted">{pmLiveLabel}</span>
+          </h3>
+          <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
+            <MetricCell id="pmPrice" label="PM price" value={idea.pmPrice == null ? '—' : fmtPrice(idea.pmPrice)} />
+            <MetricCell id="pmGapPct" label="PM gap" value={idea.pmGapPct == null ? '—' : fmtPct(idea.pmGapPct)} />
+            <MetricCell
+              id="openGapPct"
+              label="Open gap"
+              value={idea.openGapPct == null ? '—' : fmtPct(idea.openGapPct)}
+            />
+            <MetricCell
+              id="pmVolume"
+              label="PM volume"
+              value={idea.pmVolume == null ? '—' : formatShareCount(idea.pmVolume)}
+            />
+            <MetricCell
+              id="pmVolPctAdv20"
+              label="% of 20d ADV"
+              value={idea.pmVolPctAdv20 == null ? '—' : formatPmAdvPct(idea.pmVolPctAdv20)}
+            />
+            <MetricCell id="pmSessionDate" label="Session" value={idea.pmSessionDate ?? '—'} />
+            <MetricCell id="pmAsOf" label="As of" value={idea.pmAsOf == null ? '—' : formatEtClock(idea.pmAsOf)} />
+          </div>
+        </section>
 
         <TightDetailSection idea={idea} />
 

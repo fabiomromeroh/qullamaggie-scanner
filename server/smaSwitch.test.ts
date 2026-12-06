@@ -32,6 +32,7 @@ function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
 test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', async () => {
   const intradaySymbols: string[][] = []
   const earningsCalls: string[][] = []
+  const premarketSymbols: string[][] = []
   const result = await scoreTickers(['BELOW', 'ABOVE', 'SHORT'], {
     intradayRvol: true,
     loadSnapshot: async (symbol) => {
@@ -46,6 +47,24 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
     loadEarnings: async (symbols) => {
       earningsCalls.push([...symbols])
       return symbols.map((symbol) => ({ symbol, earningsDate: null }))
+    },
+    loadPremarket: async (inputs) => {
+      premarketSymbols.push(inputs.map((row) => row.symbol))
+      return {
+        quotes: new Map(),
+        meta: {
+          attempted: inputs.length,
+          gapOk: 0,
+          volumeOk: 0,
+          failed: 0,
+          http429: 0,
+          source: 'yahoo-chart+nasdaq',
+          sessionDate: null,
+          live: false,
+          durationMs: 0,
+          volumeDateAssumed: 0,
+        },
+      }
     },
   })
 
@@ -66,6 +85,11 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
   assert.equal(above.rvolSource, 'tod')
   assert.equal(above.rvolTod, 2.2)
   assert.deepEqual(intradaySymbols, [['ABOVE']])
+  assert.deepEqual(premarketSymbols, [['ABOVE']])
+  assert.equal(below.pmGapPct, null)
+  assert.equal(below.pmVolume, null)
+  assert.equal(above.pmGapPct, null)
+  assert.equal(above.pmLive, null)
   assert.equal(result.intradayRvol?.tod, 1)
   assert.equal(result.intradayRvol?.daily, 1)
   assert.ok(earningsCalls.length === 1)

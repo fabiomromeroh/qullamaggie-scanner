@@ -52,11 +52,11 @@ test('roundExtensionAdr50 stores 2 decimals; helper keeps higher precision', () 
   assert.equal(formatExtensionAdr50(null), '—')
 })
 
-test('SCAN_CACHE_SCHEMA is 12 and extensionAdr50 is wired through', () => {
-  assert.equal(SCAN_CACHE_SCHEMA, 12)
+test('SCAN_CACHE_SCHEMA is 13 and extensionAdr50 is wired through', () => {
+  assert.equal(SCAN_CACHE_SCHEMA, 13)
   const root = process.cwd()
   const cache = readFileSync(resolve(root, 'server/scanCache.ts'), 'utf8')
-  assert.match(cache, /export const SCAN_CACHE_SCHEMA = 12/)
+  assert.match(cache, /export const SCAN_CACHE_SCHEMA = 13/)
   assert.match(cache, /scanFreshness/)
   assert.match(cache, /Ideas no longer store grades/)
   assert.match(cache, /extensionAdr50/)

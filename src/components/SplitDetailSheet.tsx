@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react
 import { useSplitLayout } from '../hooks/useSplitLayout'
 import { escClosesSheet, isTypingTarget } from '../lib/splitLayout'
 import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
-import type { TradingIdea } from '../types'
+import type { IntradayRvolMeta, TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
@@ -24,6 +24,7 @@ interface Props {
   onTogglePin?: (ticker: string) => void
   /** Selected idea's group rank on the Leading groups period. */
   groupRank?: IdeaGroupRank | null
+  intradayRvolMeta?: IntradayRvolMeta | null
 }
 
 function cssEscape(value: string): string {
@@ -50,6 +51,7 @@ export function SplitDetailSheet({
   isPinned,
   onTogglePin,
   groupRank,
+  intradayRvolMeta = null,
 }: Props) {
   const [maximized, setMaximized] = useState(false)
   const { sheet, panel, resizeSheetEdge, resizeDivider } = useSplitLayout(reservedLeft, maximized)
@@ -249,6 +251,7 @@ export function SplitDetailSheet({
                 isPinned={isPinned?.(idea.ticker) ?? false}
                 onTogglePin={onTogglePin ? () => onTogglePin(idea.ticker) : undefined}
                 groupRank={groupRank}
+                intradayRvolMeta={intradayRvolMeta}
               />
             </div>
           </div>
