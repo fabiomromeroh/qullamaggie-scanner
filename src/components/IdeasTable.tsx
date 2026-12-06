@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react'
-import type { EarningsStatus, IntradayRvolMeta, TradingIdea } from '../types'
+import type { EarningsStatus, IntradayRvolMeta, PremarketMeta, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
 import { extensionAdr50Class, formatExtensionAdr50 } from '../lib/extensionAdr'
@@ -12,6 +12,7 @@ import {
   formatShareCount,
   gapCell,
   pmVolCell,
+  premarketClockMs,
   rvolDailyReason,
   rvolDailyReasonText,
   rvolHeaderMode,
@@ -171,6 +172,13 @@ interface Props {
    * The live/prev marker uses this timestamp, not the browser clock.
    */
   intradayRvolMeta?: IntradayRvolMeta | null
+  /**
+   * Server pre-market meta. The Gap chip uses `asOf` from this object.
+   * Render does not call Date.now.
+   */
+  premarketMeta?: PremarketMeta | null
+  /** Scan clock, used when premarketMeta.asOf is absent. */
+  scanAsOf?: string | null
 }
 
 function OriginTags({ idea }: { idea: TradingIdea }) {
@@ -620,9 +628,11 @@ export function IdeasTable({
   finvizPerf = null,
   searchNote = false,
   intradayRvolMeta = null,
+  premarketMeta = null,
+  scanAsOf = null,
 }: Props) {
   const [columnSort, setColumnSort] = useState<{ key: PremarketSortKey; dir: SortDir } | null>(null)
-  const nowMs = Date.now()
+  const nowMs = premarketClockMs(premarketMeta, scanAsOf)
   const shown = columnSort ? sortByPremarket(ideas, columnSort.key, columnSort.dir, nowMs) : ideas
   const onColumnSort = (key: PremarketSortKey) => {
     setColumnSort((prev) => {

@@ -17,9 +17,21 @@ import {
   priorRegularClose,
   regularOpenHasPassed,
   type DailyShareBar,
+  type PremarketQuote,
   type YahooPmBar,
 } from '../src/lib/premarket.ts'
-import { clearPremarketCache, enrichWithPremarket } from './premarket.ts'
+import {
+  PREMARKET_WARM,
+  clearPremarketCache,
+  enrichWithPremarket,
+  flushPremarketWarm,
+  mergePremarketIntoIdeas,
+  notePremarketDailyBars,
+  premarketScheduledSymbols,
+  schedulePremarketWarm,
+  seedPremarketCache,
+  setPremarketWarmControl,
+} from './premarket.ts'
 import { scoreTickers } from './scanEngine.ts'
 import type { SymbolSnapshot } from './marketProxy.ts'
 
@@ -103,9 +115,12 @@ function nasdaqOk(volume: string) {
   }
 }
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(body: unknown, status = 200, extra?: Record<string, string>): Response {
   const payload = typeof body === 'string' ? body : JSON.stringify(body)
-  return new Response(payload, { status, headers: { 'Content-Type': 'application/json' } })
+  return new Response(payload, {
+    status,
+    headers: { 'Content-Type': 'application/json', ...extra },
+  })
 }
 
 function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
@@ -436,6 +451,8 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(PREMARKET_CONFIG.phaseTimeoutMs, 20_000)
     assert.equal(PREMARKET_CONFIG.liveTtlMs, 90_000)
     assert.equal(PREMARKET_CONFIG.finalTtlMs, 6 * 60 * 60 * 1000)
+    assert.equal(PREMARKET_WARM.concurrency, 2)
+    assert.equal(PREMARKET_WARM.backoffCapMs, 60_000)
   })
 
   test('live cache is 90s and a finished session caches for 6h once the open gap is known', async () => {
@@ -624,84 +641,244 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(urls.some((url) => url.includes('GOOD') && url.includes('nasdaq.com')), true)
   })
 
-  test('scoreTickers fetches only names above both SMAs and survives a thrown pre-market phase', async () => {
-    const seen: string[][] = []
-    const scored = await scoreTickers(['BELOW', 'ABOVE'], {
-      loadSnapshot: async (symbol) => snapshot(symbol, symbol === 'ABOVE' ? 150 : 50, 220),
-      loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: '2099-06-15' })),
-      loadIntradayRvol: async () => new Map(),
-      loadPremarket: async (inputs) => {
-        seen.push(inputs.map((row) => row.symbol))
-        const aboveBars = inputs.find((row) => row.symbol === 'ABOVE')
-        assert.ok(aboveBars)
-        assert.equal(aboveBars.dailyBars.length, 220)
-        assert.equal(aboveBars.dailyBars[0]!.v, 2_000_000)
-        return {
-          quotes: new Map([
-            [
-              'ABOVE',
-              {
-                pmGapPct: 4.5,
-                pmPrice: 104.5,
-                pmVolume: 1000,
-                pmVolPctAdv20: 0.05,
-                pmSessionDate: '2026-12-07',
-                pmAsOf: etMs(2026, 12, 7, 8, 0),
-                pmLive: true,
-                openGapPct: null,
-                openGapDate: null,
-                volumeDateAssumed: false,
-              },
-            ],
-          ]),
-          meta: {
-            attempted: inputs.length,
-            gapOk: 1,
-            volumeOk: 1,
-            failed: 0,
-            http429: 0,
-            source: 'yahoo-chart+nasdaq',
-            sessionDate: '2026-12-07',
-            live: true,
-            durationMs: 4,
-            volumeDateAssumed: 0,
-          },
+  test('scoreTickers attaches cache hits and does not wait on a hanging pre-market fetch', async () => {
+    const nowMs = etMs(2026, 12, 7, 8, 0)
+    const urls: string[] = []
+    let release = () => {}
+    let released = false
+    const gate = new Promise<void>((resolve) => {
+      release = () => {
+        released = true
+        resolve()
+      }
+    })
+    const fetchImpl: typeof fetch = (input, init) =>
+      new Promise((resolve, reject) => {
+        const url = String(input)
+        urls.push(url)
+        const finish = () => {
+          if (url.includes('nasdaq.com')) resolve(jsonResponse(nasdaqOk('1000')))
+          else resolve(jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 105)])))
+        }
+        const fail = () => {
+          const err = new Error('aborted')
+          err.name = 'AbortError'
+          reject(err)
+        }
+        const signal = init?.signal
+        if (signal?.aborted) {
+          fail()
+          return
+        }
+        signal?.addEventListener('abort', fail, { once: true })
+        void gate.then(() => {
+          signal?.removeEventListener('abort', fail)
+          if (signal?.aborted) fail()
+          else finish()
+        })
+      })
+    setPremarketWarmControl({
+      now: () => nowMs,
+      fetchImpl,
+      sleep: async () => {},
+      log: () => {},
+    })
+    const cached: PremarketQuote = {
+      pmGapPct: 4.5,
+      pmPrice: 104.5,
+      pmVolume: 1000,
+      pmVolPctAdv20: 0.05,
+      pmSessionDate: '2026-12-07',
+      pmAsOf: nowMs,
+      pmLive: true,
+      openGapPct: null,
+      openGapDate: null,
+      volumeDateAssumed: false,
+    }
+    seedPremarketCache('CACHED', cached, nowMs)
+    seedPremarketCache('BELOW', { ...cached, pmGapPct: 9 }, nowMs)
+
+    try {
+      const started = Date.now()
+      const scored = await scoreTickers(['BELOW', 'CACHED', 'FRESH'], {
+        now: new Date(nowMs),
+        loadSnapshot: async (symbol) => snapshot(symbol, symbol === 'BELOW' ? 50 : 150, 220),
+        loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: '2099-06-15' })),
+      })
+      const elapsed = Date.now() - started
+      assert.ok(elapsed < 2_000, `scoreTickers waited ${elapsed}ms`)
+      assert.equal(released, false)
+      const hit = scored.ideas.find((idea) => idea.ticker === 'CACHED')
+      const fresh = scored.ideas.find((idea) => idea.ticker === 'FRESH')
+      const below = scored.ideas.find((idea) => idea.ticker === 'BELOW')
+      assert.ok(hit && fresh && below)
+      assert.equal(hit.pmGapPct, 4.5)
+      assert.equal(hit.pmVolume, 1000)
+      assert.equal(hit.pmLive, true)
+      assert.equal(hit.earningsDate, '2099-06-15')
+      assert.equal(fresh.pmGapPct, null)
+      assert.equal(fresh.pmVolume, null)
+      assert.equal(fresh.pmLive, null)
+      assert.equal(below.pmGapPct, null)
+      assert.equal(below.pmVolume, null)
+      assert.equal(below.pmLive, null)
+      assert.equal('bars' in hit, false)
+      assert.equal(scored.premarket?.attempted, 2)
+      assert.equal(scored.premarket?.gapOk, 1)
+      assert.equal(scored.premarket?.volumeOk, 1)
+      assert.equal(scored.premarket?.pending, 1)
+      assert.equal(scored.premarket?.failed, 0)
+      assert.equal(scored.premarket?.http429, 0)
+      assert.equal(scored.premarket?.live, true)
+      assert.equal(scored.premarket?.sessionDate, '2026-12-07')
+      assert.equal(scored.premarket?.warming, true)
+      assert.ok((scored.premarket?.durationMs ?? 999) < 100)
+      assert.deepEqual(premarketScheduledSymbols(), ['CACHED', 'FRESH'])
+
+      release()
+      await flushPremarketWarm()
+      const merged = mergePremarketIntoIdeas(scored.ideas, nowMs)
+      assert.equal(merged.ideas.find((idea) => idea.ticker === 'FRESH')?.pmGapPct, 5)
+      assert.equal(merged.ideas.find((idea) => idea.ticker === 'FRESH')?.pmVolume, 1000)
+      assert.equal(merged.ideas.find((idea) => idea.ticker === 'CACHED')?.pmGapPct, 4.5)
+      assert.equal(merged.ideas.find((idea) => idea.ticker === 'BELOW')?.pmGapPct, null)
+      assert.equal(merged.meta.attempted, 2)
+      assert.equal(merged.meta.gapOk, 2)
+      assert.equal(merged.meta.pending, 0)
+      assert.equal(merged.meta.live, true)
+      assert.equal(urls.some((url) => url.includes('FRESH')), true)
+      assert.equal(urls.some((url) => url.includes('BELOW')), false)
+      assert.equal(urls.some((url) => url.includes('CACHED')), false)
+    } finally {
+      release()
+      await flushPremarketWarm()
+    }
+  })
+
+  test('the warm waits out a scan and a breadth job before it fetches', async () => {
+    const nowMs = etMs(2026, 12, 7, 8, 0)
+    const events: string[] = []
+    let fetches = 0
+    let scanning = true
+    setPremarketWarmControl({
+      now: () => nowMs,
+      isScanRunning: () => scanning,
+      sleep: async (ms) => {
+        events.push(`sleep:${ms}`)
+        if (scanning) {
+          assert.equal(fetches, 0)
+          scanning = false
         }
       },
-    })
-    assert.deepEqual(seen, [['ABOVE']])
-    const above = scored.ideas.find((idea) => idea.ticker === 'ABOVE')
-    const below = scored.ideas.find((idea) => idea.ticker === 'BELOW')
-    assert.ok(above && below)
-    assert.equal(above.pmGapPct, 4.5)
-    assert.equal(above.pmVolume, 1000)
-    assert.equal(above.pmLive, true)
-    assert.equal(above.earningsDate, '2099-06-15')
-    assert.equal(below.pmGapPct, null)
-    assert.equal(below.pmVolume, null)
-    assert.equal(below.pmLive, null)
-    assert.equal(below.earningsDate, '2099-06-15')
-    assert.equal('bars' in above, false)
-    assert.equal(scored.premarket?.gapOk, 1)
-    assert.equal(scored.premarket?.live, true)
-
-    const thrown = await scoreTickers(['BELOW', 'ABOVE'], {
-      loadSnapshot: async (symbol) => snapshot(symbol, symbol === 'ABOVE' ? 150 : 50, 220),
-      loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: '2099-06-15' })),
-      loadPremarket: async () => {
-        throw new Error('pm boom')
+      fetchImpl: async (input) => {
+        fetches += 1
+        events.push('fetch')
+        const url = String(input)
+        if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('1000'))
+        return jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 105)]))
       },
+      log: () => {},
     })
-    assert.equal(thrown.ideas.length, 2)
-    assert.equal(thrown.premarket?.failed, 1)
-    assert.equal(thrown.premarket?.attempted, 1)
-    assert.equal(thrown.premarket?.source, 'yahoo-chart+nasdaq')
-    for (const idea of thrown.ideas) {
-      assert.equal(idea.pmGapPct, null)
-      assert.equal(idea.pmVolume, null)
-      assert.equal(idea.earningsDate, '2099-06-15')
+    notePremarketDailyBars('WAIT', [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 110, 1_000)])
+    schedulePremarketWarm([{ ticker: 'WAIT', aboveSma200: true, aboveSma50: true }])
+    assert.equal(fetches, 0)
+    await flushPremarketWarm()
+    assert.equal(events[0], 'sleep:200')
+    assert.ok(events.indexOf('fetch') > 0)
+    assert.ok(fetches >= 1)
+    const filled = mergePremarketIntoIdeas(
+      [{ ticker: 'WAIT', aboveSma200: true, aboveSma50: true } as TradingIdea],
+      nowMs,
+    )
+    assert.equal(filled.ideas[0]?.pmGapPct, 5)
+    assert.equal(filled.meta.pending, 0)
+
+    clearPremarketCache()
+    events.length = 0
+    fetches = 0
+    let breadth = true
+    setPremarketWarmControl({
+      now: () => nowMs,
+      isBreadthRunning: () => breadth,
+      sleep: async (ms) => {
+        events.push(`sleep:${ms}`)
+        if (breadth) {
+          assert.equal(fetches, 0)
+          breadth = false
+        }
+      },
+      fetchImpl: async (input) => {
+        fetches += 1
+        events.push('fetch')
+        const url = String(input)
+        if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('1000'))
+        return jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 105)]))
+      },
+      log: () => {},
+    })
+    notePremarketDailyBars('WAIT', [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 110, 1_000)])
+    schedulePremarketWarm([{ ticker: 'WAIT', aboveSma200: true, aboveSma50: true }])
+    assert.equal(fetches, 0)
+    await flushPremarketWarm()
+    assert.equal(events[0], 'sleep:300')
+    assert.ok(events.indexOf('fetch') > 0)
+    assert.equal(mergePremarketIntoIdeas([{ ticker: 'WAIT', aboveSma200: true, aboveSma50: true } as TradingIdea], nowMs).meta.gapOk, 1)
+  })
+
+  test('a 429 backs off, honors Retry-After, and caps the wait', async () => {
+    const nowMs = etMs(2026, 12, 7, 8, 0)
+    const bars = [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 110, 1_000)]
+
+    async function pass(retryAfter: string | null): Promise<{ sleeps: number[]; fetches: number; logs: string[] }> {
+      clearPremarketCache()
+      const sleeps: number[] = []
+      const logs: string[] = []
+      let fetches = 0
+      setPremarketWarmControl({
+        now: () => nowMs,
+        sleep: async (ms) => {
+          sleeps.push(ms)
+        },
+        fetchImpl: async () => {
+          fetches += 1
+          const extra = retryAfter == null ? undefined : { 'Retry-After': retryAfter }
+          return jsonResponse({ status: { rCode: 429 } }, 429, extra)
+        },
+        log: (line) => {
+          logs.push(line)
+        },
+      })
+      notePremarketDailyBars('ZZ', bars)
+      schedulePremarketWarm([{ ticker: 'ZZ', aboveSma200: true, aboveSma50: true }])
+      await flushPremarketWarm()
+      return { sleeps, fetches, logs }
     }
-    const aboveThrown = thrown.ideas.find((idea) => idea.ticker === 'ABOVE') as TradingIdea
-    assert.equal(aboveThrown.pmLive, null)
+
+    const honored = await pass('3')
+    assert.equal(honored.sleeps[0], 3_000)
+    assert.equal(honored.fetches, 9)
+    assert.ok(honored.sleeps.filter((ms) => ms !== 100).every((ms) => ms >= 3_000))
+    assert.equal(honored.logs.length, 1)
+    const logged = JSON.parse(honored.logs[0]!) as { premarket: string; http429: number; attempted: number }
+    assert.equal(logged.premarket, 'warm')
+    assert.equal(logged.http429, 9)
+    assert.equal(logged.attempted, 1)
+    const meta = mergePremarketIntoIdeas(
+      [{ ticker: 'ZZ', aboveSma200: true, aboveSma50: true } as TradingIdea],
+      nowMs,
+    )
+    assert.equal(meta.meta.http429, 9)
+    assert.equal(meta.meta.failed, 1)
+    assert.equal(meta.meta.pending, 0)
+    assert.equal(meta.ideas[0]?.pmGapPct, null)
+
+    const plain = await pass(null)
+    assert.equal(plain.sleeps[0], 1_000)
+    assert.equal(plain.sleeps[1], 2_000)
+    assert.equal(plain.fetches, 9)
+
+    const capped = await pass('100000')
+    assert.equal(capped.sleeps[0], 60_000)
+    assert.equal(capped.fetches, 9)
   })
 })

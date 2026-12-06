@@ -6,7 +6,7 @@
  * Stage 2: deep Kyle/Qullamaggie metrics on every Stage 1 name with at least
  *          200 daily bars. aboveSma200 / aboveSma50 are bar flags. The client
  *          chips hide names below those averages. Names below either average
- *          skip the intraday RVOL pass, the pre-market pass, and the catalyst lookup.
+ *          skip the intraday RVOL pass, the pre-market warm, and the catalyst lookup.
  */
 import type { GroupPeriod, IndustryGroup, IntradayRvolMeta, LeadingGroupsMeta, PremarketMeta, ScanFreshness, TradingIdea } from '../src/types/index.ts'
 import { barsAsOfFromEpochs } from '../src/lib/scanFreshness.ts'
@@ -50,16 +50,12 @@ import {
 } from './scanCache.ts'
 import { enrichWithIntradayRvol } from './intradayVolume.ts'
 import {
-  enrichWithPremarket,
-  type PremarketPhaseResult,
-  type PremarketSymbolInput,
+  attachPremarketFromCache,
+  isPremarketWarming,
+  notePremarketDailyBars,
+  retainPremarketDailyBars,
+  schedulePremarketWarm,
 } from './premarket.ts'
-import {
-  PREMARKET_CONFIG,
-  applyPremarketToIdea,
-  clockPmSessionDate,
-  isPremarketWindow,
-} from '../src/lib/premarket.ts'
 
 const STAGE2_CONCURRENCY = Number(process.env.SCAN_STAGE2_CONCURRENCY || 3)
 const STAGE2_GAP_MS = Number(process.env.SCAN_STAGE2_GAP_MS || 150)
@@ -121,13 +117,10 @@ export interface ScoreTickersOptions {
     symbols: string[],
   ) => Promise<Array<{ symbol: string; earningsDate: string | null }>>
   /**
-   * Test seam. Production uses enrichWithPremarket. Runs for every scoreTickers
-   * call, only on names above both SMAs. A throw is caught and does not fail the scan.
+   * Clock for the synchronous pre-market cache attach. The scan does not
+   * fetch pre-market quotes; it only reads the in-memory cache.
    */
-  loadPremarket?: (
-    inputs: PremarketSymbolInput[],
-    asOf: Date,
-  ) => Promise<PremarketPhaseResult>
+  now?: Date
 }
 
 export interface ScoreTickersResult {
@@ -138,7 +131,7 @@ export interface ScoreTickersResult {
   earningsError?: string
   /** Set when `intradayRvol` was requested. A thrown phase still fills this with all-daily. */
   intradayRvol?: IntradayRvolMeta
-  /** Pre-market phase. A throw still fills this and leaves idea fields null. */
+  /** Pre-market cache attach. Pending names are filled by the background warm. */
   premarket?: PremarketMeta
   /**
    * Unix milliseconds of the last daily bar on each symbol `computeIdeaMetrics`
@@ -177,7 +170,7 @@ export async function scoreTickers(
       )
       if (!idea) throw new Error(`Insufficient history for ${symbol}`)
       // Same bar computeIdeaMetrics uses: max timestamp after it sorts by t.
-      // Share bars stay off the idea. The pre-market pass reads them once, then drops them.
+      // Share bars stay off the idea. The warm keeps a compact copy for prior close.
       return {
         idea,
         lastBarEpochMs: lastDailyBarEpochMs(snap.bars),
@@ -190,7 +183,6 @@ export async function scoreTickers(
   const ideas: TradingIdea[] = []
   const failed: ScoreTickerFailure[] = []
   const lastBarEpochMs: number[] = []
-  const dailyBarsByTicker = new Map<string, { t: number; c: number; v: number }[]>()
   let belowSma200Count = 0
   for (let i = 0; i < settled.length; i++) {
     const result = settled[i]!
@@ -199,7 +191,10 @@ export async function scoreTickers(
       if (result.value.lastBarEpochMs != null) lastBarEpochMs.push(result.value.lastBarEpochMs)
       if (!result.value.idea.aboveSma200) belowSma200Count += 1
       ideas.push(result.value.idea)
-      dailyBarsByTicker.set(result.value.idea.ticker.toUpperCase(), result.value.dailyBars)
+      // Share bars stay off the idea. The warm reads this map for prior close.
+      if (aboveBothSma(result.value.idea)) {
+        notePremarketDailyBars(result.value.idea.ticker, result.value.dailyBars)
+      }
     } else {
       const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
       failed.push({ ticker: symbol, reason })
@@ -250,79 +245,80 @@ export async function scoreTickers(
     }
   }
 
-  // Earnings and pre-market start together. A pre-market failure must not
-  // skip earnings, and neither failure fails the scan. Catalyst enrichment
-  // is scheduled after this function returns.
-  const pmStarted = Date.now()
-  const pmAsOf = new Date()
-  const pmInputs: PremarketSymbolInput[] = []
-  for (const idea of ideas) {
-    if (!aboveBothSma(idea)) continue
-    const ticker = idea.ticker.toUpperCase()
-    pmInputs.push({ symbol: ticker, dailyBars: dailyBarsByTicker.get(ticker) ?? [] })
-  }
-  const loadPremarket = opts?.loadPremarket ?? enrichWithPremarket
-  const premarketWork = loadPremarket(pmInputs, pmAsOf).then(
-    (phase) => ({ ok: true as const, phase }),
-    (err: unknown) => ({ ok: false as const, err }),
-  )
-  const earningsWork = (async () => {
-    if (!ideas.length) return { ok: true as const, rows: [] as Array<{ symbol: string; earningsDate: string | null }> }
-    const loadEarnings = opts?.loadEarnings ?? fetchEarningsBatch
-    const rows = await loadEarnings(ideas.map((idea) => idea.ticker))
-    return { ok: true as const, rows }
-  })().then(
-    (result) => result,
-    (err: unknown) => ({ ok: false as const, err }),
-  )
-
-  const [pmSettled, earnSettled] = await Promise.all([premarketWork, earningsWork])
-
+  // Earnings stays on the scan path. Pre-market does not: the attach below
+  // is a cache read, and the warm job fills misses after this returns.
   let earningsError: string | undefined
-  if (!earnSettled.ok) {
-    earningsError = earnSettled.err instanceof Error ? earnSettled.err.message : String(earnSettled.err)
-  } else if (earnSettled.rows.length) {
-    const earnMap = new Map(
-      earnSettled.rows.map((row) => [row.symbol.toUpperCase(), row.earningsDate] as const),
-    )
-    for (let i = 0; i < ideas.length; i++) {
-      const ticker = ideas[i]!.ticker.toUpperCase()
-      ideas[i] = applyEarningsToIdea(ideas[i]!, earnMap.get(ticker) ?? null)
+  if (ideas.length) {
+    try {
+      const loadEarnings = opts?.loadEarnings ?? fetchEarningsBatch
+      const rows = await loadEarnings(ideas.map((idea) => idea.ticker))
+      if (rows.length) {
+        const earnMap = new Map(
+          rows.map((row) => [row.symbol.toUpperCase(), row.earningsDate] as const),
+        )
+        for (let i = 0; i < ideas.length; i++) {
+          const ticker = ideas[i]!.ticker.toUpperCase()
+          ideas[i] = applyEarningsToIdea(ideas[i]!, earnMap.get(ticker) ?? null)
+        }
+      }
+    } catch (err) {
+      earningsError = err instanceof Error ? err.message : String(err)
     }
   }
 
-  let premarket: PremarketMeta
-  if (!pmSettled.ok) {
-    // enrichWithPremarket does not throw; this keeps a bug from failing the scan.
-    premarket = {
-      attempted: pmInputs.length,
-      gapOk: 0,
-      volumeOk: 0,
-      failed: pmInputs.length,
-      http429: 0,
-      source: PREMARKET_CONFIG.source,
-      sessionDate: clockPmSessionDate(pmAsOf.getTime()),
-      live: isPremarketWindow(pmAsOf.getTime()),
-      durationMs: Date.now() - pmStarted,
-      volumeDateAssumed: 0,
+  const pmNow = opts?.now ?? new Date()
+  let attached: { ideas: TradingIdea[]; premarket: PremarketMeta }
+  try {
+    const read = attachPremarketFromCache(ideas, pmNow.getTime())
+    try {
+      schedulePremarketWarm(read.ideas)
+    } catch {
+      /* the warm must not fail the scan */
     }
+    read.meta.warming = isPremarketWarming()
+    attached = { ideas: read.ideas, premarket: read.meta }
+  } catch (err) {
     console.log(
       JSON.stringify({
-        premarket: 'fallback',
-        error: pmSettled.err instanceof Error ? pmSettled.err.message : String(pmSettled.err),
+        premarket: 'attach-failed',
+        error: err instanceof Error ? err.message : String(err),
       }),
     )
-  } else {
-    premarket = pmSettled.phase.meta
-    const quotes = pmSettled.phase.quotes
-    for (let i = 0; i < ideas.length; i++) {
-      const idea = ideas[i]!
-      if (!aboveBothSma(idea)) continue
-      ideas[i] = applyPremarketToIdea(idea, quotes.get(idea.ticker.toUpperCase()) ?? null)
-    }
+    attached = { ideas, premarket: emptyAttachMeta(ideas, pmNow) }
   }
 
-  return { ideas, failed, belowSma200Count, earningsError, intradayRvol, premarket, lastBarEpochMs }
+  return {
+    ideas: attached.ideas,
+    failed,
+    belowSma200Count,
+    earningsError,
+    intradayRvol,
+    premarket: attached.premarket,
+    lastBarEpochMs,
+  }
+}
+
+function emptyAttachMeta(ideas: readonly TradingIdea[], now: Date): PremarketMeta {
+  let attempted = 0
+  for (const idea of ideas) {
+    if (aboveBothSma(idea)) attempted += 1
+  }
+  return {
+    attempted,
+    gapOk: 0,
+    volumeOk: 0,
+    pending: attempted,
+    failed: 0,
+    http429: 0,
+    source: 'yahoo-chart+nasdaq',
+    sessionDate: null,
+    live: false,
+    durationMs: 0,
+    volumeDateAssumed: 0,
+    warming: false,
+    lastWarmAt: null,
+    asOf: now.toISOString(),
+  }
 }
 
 /** Unix ms of the newest daily bar. `t` is unix seconds. */
@@ -516,6 +512,7 @@ export async function runFullScan(
     },
   )
   const ideas = scored.ideas
+  retainPremarketDailyBars(ideas.map((idea) => idea.ticker))
   let aboveBoth = 0
   let below200 = 0
   let below50 = 0

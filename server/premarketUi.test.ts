@@ -6,11 +6,14 @@ import {
   metricTooltipText,
 } from '../src/lib/metricDefinitions.ts'
 import {
+  PREMARKET_POLL_MS,
   RVOL_DAILY_TOOLTIP,
   emptyPremarketFields,
   formatShareCount,
   gapCell,
   pmVolCell,
+  premarketClockMs,
+  premarketPollDelayMs,
   rvolDailyReason,
   rvolHeaderMode,
   sortByPremarket,
@@ -62,7 +65,8 @@ test('metric registry describes pre-market fields and the daily RVOL label', () 
   assert.match(gap, /both the 200-day and 50-day SMAs/)
   assert.match(gap, /PM RVOL was not built/)
   assert.match(gap, /no volume/)
-  assert.match(gap, /frozen at scan time/i)
+  assert.match(gap, /does not wait on the network/)
+  assert.match(gap, /background fill/)
   const volume = metricTooltipText('pmVolume')
   assert.match(volume, /Nasdaq/)
   assert.match(volume, /PM RVOL/)
@@ -228,6 +232,33 @@ test('daily RVOL is labelled prev from the scan timestamp, and sorts keep nulls 
     sortByPremarket(rows, 'pmVol', 'asc', now).map((row) => row.ticker),
     ['LOW', 'HIGH', 'NULL', 'ALSO'],
   )
+
+  assert.equal(PREMARKET_POLL_MS.warming, 25_000)
+  assert.equal(PREMARKET_POLL_MS.live, 45_000)
+  assert.equal(premarketPollDelayMs(null), null)
+  assert.equal(
+    premarketPollDelayMs({ attempted: 10, pending: 3, gapOk: 1, volumeOk: 1, live: false }),
+    25_000,
+  )
+  assert.equal(
+    premarketPollDelayMs({ attempted: 10, warming: true, pending: 0, gapOk: 10, volumeOk: 10, live: false }),
+    25_000,
+  )
+  assert.equal(
+    premarketPollDelayMs({ attempted: 10, pending: 0, gapOk: 2, volumeOk: 2, failed: 8, warming: false, live: false }),
+    null,
+  )
+  assert.equal(
+    premarketPollDelayMs({ attempted: 10, pending: 0, gapOk: 10, volumeOk: 10, warming: false, live: true }),
+    45_000,
+  )
+  assert.equal(premarketPollDelayMs({ attempted: 4, gapOk: 1, volumeOk: 0, live: false }), 25_000)
+
+  const asOf = new Date(etMs(2026, 12, 7, 8, 0)).toISOString()
+  assert.equal(premarketClockMs({ asOf }, '2020-01-01T00:00:00.000Z'), Date.parse(asOf))
+  assert.equal(premarketClockMs(null, '2026-12-07T15:00:00.000Z'), Date.parse('2026-12-07T15:00:00.000Z'))
+  assert.equal(premarketClockMs({ asOf: 'not-a-date' }, null), 0)
+  assert.equal(premarketClockMs(null, null), 0)
 
   for (const demo of DEMO_IDEAS) {
     assert.equal(demo.pmGapPct, null)

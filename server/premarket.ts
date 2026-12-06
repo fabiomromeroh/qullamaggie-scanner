@@ -3,15 +3,20 @@
  * pre-market share volume (Nasdaq extended-trading). Fail-soft: a bad
  * response, a 429, or a timeout becomes nulls. This never throws.
  *
+ * The scan attaches whatever is already in the quote cache and does not
+ * wait on the network. schedulePremarketWarm fills eligible names
+ * (above both SMAs) in the background. Dashboard reads merge the cache.
+ *
  * The existing regular-hours chart calls stay includePrePost=false.
  * This module does not change them.
  *
  * PM RVOL is not computed here. Yahoo pre-market bars have no volume, and
  * no free source has per-time-of-day pre-market volume history.
  */
-import type { PremarketMeta } from '../src/types/index.ts'
+import type { PremarketMeta, TradingIdea } from '../src/types/index.ts'
 import {
   PREMARKET_CONFIG,
+  applyPremarketToIdea,
   assemblePremarket,
   clockPmSessionDate,
   emptyPremarketQuote,
@@ -23,7 +28,34 @@ import {
   type PremarketQuote,
   type YahooPmBar,
 } from '../src/lib/premarket.ts'
+import { aboveBothSma } from '../src/lib/metrics.ts'
 import { isRegularSession } from '../src/lib/rvolTod.ts'
+import { createJobQueue } from './requestBudget.ts'
+import { isBreadthJobRunning } from './jobActivity.ts'
+import {
+  getScanRuntimeStatus,
+  loadScanCache,
+  setScanCacheAfterLoad,
+  type ScanCachePayload,
+} from './scanCache.ts'
+
+/**
+ * Background warm. Concurrency stays at 1–2 so this job does not compete
+ * with Stage 2 on a small instance. enrichWithPremarket still uses
+ * PREMARKET_CONFIG.concurrency for tests and is not on the scan path.
+ */
+export const PREMARKET_WARM = {
+  concurrency: 2,
+  gapMs: 200,
+  /** Tick that queues names older than the live TTL. 30–60s is enough. */
+  tickMs: 45_000,
+  /** One hung socket must not stall the queue. This is not a batch cap. */
+  requestTimeoutMs: 12_000,
+  /** A quote with no price and no volume is retried after this, not after 6h. */
+  failureTtlMs: 60_000,
+  backoffCapMs: 60_000,
+  backoffBaseMs: 1_000,
+} as const
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
@@ -70,6 +102,8 @@ interface CacheEntry {
   fetchedAt: number
   /** False until the regular-session open gap is known. Bars are not stored. */
   openGapKnown: boolean
+  /** True when the chart or the Nasdaq lookup failed. A useful partial can still be stored. */
+  failed: boolean
   quote: PremarketQuote
 }
 
@@ -80,8 +114,12 @@ interface SymbolOutcome {
 
 const cache = new Map<string, CacheEntry>()
 
+/** Daily bars for prior close and pmVolPctAdv20. Not part of the HTTP idea. */
+let dailyBars = new Map<string, DailyShareBar[]>()
+
 export function clearPremarketCache(): void {
   cache.clear()
+  resetPremarketWarmState()
 }
 
 function yahooChartUrl(host: string, symbol: string): string {
@@ -140,6 +178,43 @@ async function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+let rateLimitStep = 0
+
+function parseRetryAfter(res: Response): number | null {
+  const raw = res.headers?.get?.('retry-after')
+  if (!raw) return null
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
+  const when = Date.parse(raw)
+  if (Number.isFinite(when)) return when - Date.now()
+  return null
+}
+
+/** Exponential delay, raised to Retry-After when that header is larger. Capped. */
+function nextRateLimitDelay(retryAfterMs: number | null): number {
+  const exp = Math.min(PREMARKET_WARM.backoffCapMs, PREMARKET_WARM.backoffBaseMs * 2 ** rateLimitStep)
+  rateLimitStep = Math.min(rateLimitStep + 1, 6)
+  const hinted = retryAfterMs == null ? 0 : Math.max(0, retryAfterMs)
+  return Math.min(PREMARKET_WARM.backoffCapMs, Math.max(exp, hinted))
+}
+
+function fetchWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), PREMARKET_WARM.requestTimeoutMs)
+  const onAbort = () => ctrl.abort()
+  if (signal.aborted) ctrl.abort()
+  else signal.addEventListener('abort', onAbort, { once: true })
+  return fetchImpl(url, { headers, signal: ctrl.signal }).finally(() => {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', onAbort)
+  })
+}
+
 async function fetchJsonRetry(
   url: string,
   headers: Record<string, string>,
@@ -150,23 +225,35 @@ async function fetchJsonRetry(
 ): Promise<unknown> {
   const attempts = PREMARKET_CONFIG.retries + 1
   let last: Error | null = null
+  let lastStatus: number | null = null
+  let lastRetryAfter: number | null = null
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (signal.aborted) throw abortError()
     if (attempt > 0) {
       const delay =
-        PREMARKET_CONFIG.backoffMs[attempt - 1] ??
-        PREMARKET_CONFIG.backoffMs[PREMARKET_CONFIG.backoffMs.length - 1]
+        lastStatus === 429
+          ? nextRateLimitDelay(lastRetryAfter)
+          : (PREMARKET_CONFIG.backoffMs[attempt - 1] ??
+            PREMARKET_CONFIG.backoffMs[PREMARKET_CONFIG.backoffMs.length - 1])
       await sleep(delay)
       if (signal.aborted) throw abortError()
     }
     try {
-      const res = await fetchImpl(url, { headers, signal })
-      if (res.status === 429) stats.http429 += 1
+      const res = await fetchWithTimeout(fetchImpl, url, headers, signal)
+      if (res.status === 429) {
+        stats.http429 += 1
+        lastStatus = 429
+        lastRetryAfter = parseRetryAfter(res)
+        last = httpError(res.status, url)
+        continue
+      }
+      lastStatus = res.status
       if (retryableStatus(res.status)) {
         last = httpError(res.status, url)
         continue
       }
       if (!res.ok) throw httpError(res.status, url)
+      if (res.ok) rateLimitStep = 0
       try {
         return await res.json()
       } catch {
@@ -203,24 +290,42 @@ async function fetchChart(
   throw new Error(errors.join('; ') || `Yahoo chart failed for ${symbol}`)
 }
 
+function cacheIsFresh(entry: CacheEntry, nowMs: number, clockDate: string): boolean {
+  if (entry.clockSessionDate !== clockDate) return false
+  const age = nowMs - entry.fetchedAt
+  const useful = entry.quote.pmGapPct != null || entry.quote.pmVolume != null || entry.quote.openGapPct != null
+  if (!useful && age >= PREMARKET_WARM.failureTtlMs) return false
+  if (isPremarketWindow(nowMs)) return age < PREMARKET_CONFIG.liveTtlMs
+  if (age >= PREMARKET_CONFIG.finalTtlMs) return false
+  // During the cash session the open gap still needs a chart call until it is known.
+  if (isRegularSession(nowMs) && !entry.openGapKnown) return false
+  return true
+}
+
 function readCache(symbol: string, nowMs: number, clockDate: string): PremarketQuote | null {
   const entry = cache.get(symbol)
-  if (!entry || entry.clockSessionDate !== clockDate) return null
-  const age = nowMs - entry.fetchedAt
-  if (isPremarketWindow(nowMs)) {
-    return age < PREMARKET_CONFIG.liveTtlMs ? entry.quote : null
-  }
-  if (age >= PREMARKET_CONFIG.finalTtlMs) return null
-  // During the cash session the open gap still needs a chart call until it is known.
-  if (isRegularSession(nowMs) && !entry.openGapKnown) return null
+  if (!entry || !cacheIsFresh(entry, nowMs, clockDate)) return null
   return entry.quote
 }
 
-function remember(symbol: string, nowMs: number, clockDate: string, quote: PremarketQuote): void {
+function peekEntry(symbol: string, nowMs: number): CacheEntry | null {
+  const entry = cache.get(symbol.trim().toUpperCase())
+  if (!entry || !cacheIsFresh(entry, nowMs, clockPmSessionDate(nowMs))) return null
+  return entry
+}
+
+function remember(
+  symbol: string,
+  nowMs: number,
+  clockDate: string,
+  quote: PremarketQuote,
+  failed = false,
+): void {
   cache.set(symbol, {
     clockSessionDate: clockDate,
     fetchedAt: nowMs,
     openGapKnown: quote.openGapPct != null,
+    failed,
     quote,
   })
 }
@@ -279,8 +384,9 @@ async function loadSymbol(
     nasdaqVolume,
     dailyBars: input.dailyBars,
   })
-  remember(symbol, nowMs, clockDate, quote)
-  return { quote, failed: chartFailed || nasdaqFailed }
+  const failed = chartFailed || nasdaqFailed
+  remember(symbol, nowMs, clockDate, quote, failed)
+  return { quote, failed }
 }
 
 function normalize(inputs: readonly PremarketSymbolInput[]): PremarketSymbolInput[] {
@@ -370,6 +476,7 @@ export async function enrichWithPremarket(
     attempted: requested.length,
     gapOk,
     volumeOk,
+    pending: 0,
     failed,
     http429: stats.http429,
     source: PREMARKET_CONFIG.source,
@@ -377,6 +484,9 @@ export async function enrichWithPremarket(
     live,
     durationMs: Date.now() - started,
     volumeDateAssumed,
+    warming: false,
+    lastWarmAt: null,
+    asOf: now.toISOString(),
   }
   const line = JSON.stringify({
     premarket: 'done',
@@ -393,3 +503,448 @@ export async function enrichWithPremarket(
   ;(options?.log ?? ((message: string) => console.log(message)))(line)
   return { quotes, meta }
 }
+
+interface WarmTarget {
+  symbol: string
+}
+
+interface WarmControl {
+  fetchImpl?: typeof fetch
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+  log?: (line: string) => void
+  isScanRunning?: () => boolean
+  isBreadthRunning?: () => boolean
+  gapMs?: number
+  tickMs?: number
+}
+
+let control: WarmControl = {}
+let networkEnabled = false
+let desired: WarmTarget[] | null = null
+let lastEligible: WarmTarget[] = []
+let lastScheduledSymbols: string[] = []
+let loopPromise: Promise<void> | null = null
+let stopDrain: AbortController | null = null
+let retired = false
+let tickTimer: ReturnType<typeof setTimeout> | null = null
+let tickStarted = false
+let warmQueue = createJobQueue(PREMARKET_WARM.concurrency)
+const warmStats = {
+  http429: 0,
+  lastWarmAt: null as string | null,
+}
+
+function clockNow(): number {
+  return control.now?.() ?? Date.now()
+}
+
+function resetPremarketWarmState(): void {
+  retired = true
+  desired = null
+  lastEligible = []
+  lastScheduledSymbols = []
+  dailyBars = new Map()
+  rateLimitStep = 0
+  warmStats.http429 = 0
+  warmStats.lastWarmAt = null
+  control = {}
+  networkEnabled = false
+  stopDrain?.abort()
+  stopDrain = null
+  warmQueue = createJobQueue(PREMARKET_WARM.concurrency)
+  stopPremarketRefreshTick()
+}
+
+export function notePremarketDailyBars(symbol: string, bars: readonly DailyShareBar[]): void {
+  const compact: DailyShareBar[] = []
+  for (const bar of bars) {
+    if (typeof bar.t !== 'number' || typeof bar.c !== 'number' || typeof bar.v !== 'number') continue
+    if (!Number.isFinite(bar.t) || !Number.isFinite(bar.c) || !Number.isFinite(bar.v)) continue
+    compact.push({ t: bar.t, c: bar.c, v: bar.v })
+  }
+  dailyBars.set(symbol.trim().toUpperCase(), compact)
+}
+
+/** Drop bars for tickers that are not in this scan. The map is replaced each full scan. */
+export function retainPremarketDailyBars(symbols: readonly string[]): void {
+  const keep = new Set(symbols.map((symbol) => symbol.trim().toUpperCase()))
+  for (const key of dailyBars.keys()) {
+    if (!keep.has(key)) dailyBars.delete(key)
+  }
+}
+
+export function seedPremarketCache(symbol: string, quote: PremarketQuote, nowMs: number, failed = false): void {
+  remember(symbol.trim().toUpperCase(), nowMs, clockPmSessionDate(nowMs), quote, failed)
+}
+
+export function setPremarketWarmControl(next: WarmControl): void {
+  control = next
+}
+
+export function premarketScheduledSymbols(): string[] {
+  return lastScheduledSymbols.slice()
+}
+
+export function isPremarketWarming(): boolean {
+  return loopPromise != null
+}
+
+function buildPremarketMeta(ideas: readonly TradingIdea[], nowMs: number, durationMs: number): PremarketMeta {
+  let attempted = 0
+  let gapOk = 0
+  let volumeOk = 0
+  let pending = 0
+  let failed = 0
+  let volumeDateAssumed = 0
+  for (const idea of ideas) {
+    if (!aboveBothSma(idea)) continue
+    attempted += 1
+    const entry = peekEntry(idea.ticker, nowMs)
+    if (!entry) {
+      pending += 1
+      continue
+    }
+    if (idea.pmGapPct != null) gapOk += 1
+    if (idea.pmVolume != null) volumeOk += 1
+    if (entry.quote.volumeDateAssumed) volumeDateAssumed += 1
+    if (entry.failed) failed += 1
+  }
+  return {
+    attempted,
+    gapOk,
+    volumeOk,
+    pending,
+    failed,
+    http429: warmStats.http429,
+    source: PREMARKET_CONFIG.source,
+    sessionDate: clockPmSessionDate(nowMs),
+    live: isPremarketWindow(nowMs),
+    durationMs,
+    volumeDateAssumed,
+    warming: isPremarketWarming(),
+    lastWarmAt: warmStats.lastWarmAt,
+    asOf: new Date(nowMs).toISOString(),
+  }
+}
+
+/** Synchronous cache read. Names with no fresh entry stay null. No network. */
+export function attachPremarketFromCache(ideas: TradingIdea[], nowMs: number = clockNow()): {
+  ideas: TradingIdea[]
+  meta: PremarketMeta
+} {
+  const started = Date.now()
+  const next = ideas.map((idea) => {
+    if (!aboveBothSma(idea)) return idea
+    const entry = peekEntry(idea.ticker, nowMs)
+    return applyPremarketToIdea(idea, entry?.quote ?? null)
+  })
+  return { ideas: next, meta: buildPremarketMeta(next, nowMs, Date.now() - started) }
+}
+
+/** Dashboard and group reads. Same numbers as the cache; does not fetch. */
+export function mergePremarketIntoIdeas(ideas: TradingIdea[], nowMs: number = clockNow()): {
+  ideas: TradingIdea[]
+  meta: PremarketMeta
+} {
+  return attachPremarketFromCache(ideas, nowMs)
+}
+
+function selectWarmTargets(ideas: readonly { ticker?: string; symbol?: string; aboveSma200?: boolean; aboveSma50?: boolean }[]): WarmTarget[] {
+  const out: WarmTarget[] = []
+  const seen = new Set<string>()
+  for (const idea of ideas) {
+    const symbol = (idea.ticker ?? idea.symbol ?? '').trim().toUpperCase()
+    if (!symbol || seen.has(symbol)) continue
+    if (!aboveBothSma(idea)) continue
+    seen.add(symbol)
+    out.push({ symbol })
+  }
+  return out
+}
+
+function unionTargets(current: WarmTarget[] | null, extra: readonly WarmTarget[]): WarmTarget[] {
+  const out = current ? current.slice() : []
+  const seen = new Set(out.map((row) => row.symbol))
+  for (const row of extra) {
+    if (seen.has(row.symbol)) continue
+    seen.add(row.symbol)
+    out.push(row)
+  }
+  return out
+}
+
+function resolveFetch(): typeof fetch | null {
+  if (control.fetchImpl) return control.fetchImpl
+  if (!networkEnabled) return null
+  return globalThis.fetch
+}
+
+function scanIsRunning(): boolean {
+  if (control.isScanRunning) return control.isScanRunning()
+  try {
+    return getScanRuntimeStatus().scanning
+  } catch {
+    return false
+  }
+}
+
+function breadthIsRunning(): boolean {
+  if (control.isBreadthRunning) return control.isBreadthRunning()
+  return isBreadthJobRunning()
+}
+
+async function warmSleep(signal: AbortSignal, ms: number): Promise<void> {
+  if (ms <= 0) return
+  if (control.sleep) {
+    await control.sleep(ms)
+    return
+  }
+  await defaultSleep(ms, signal)
+}
+
+async function waitUntilScanIdle(signal: AbortSignal): Promise<void> {
+  while (!retired && !signal.aborted && scanIsRunning()) {
+    await warmSleep(signal, 200)
+  }
+}
+
+async function waitUntilClear(signal: AbortSignal): Promise<'go' | 'stop' | 'scan'> {
+  for (;;) {
+    if (retired || signal.aborted) return 'stop'
+    if (scanIsRunning()) return 'scan'
+    if (!breadthIsRunning()) return 'go'
+    await warmSleep(signal, 300)
+  }
+}
+
+type WarmOne = { skipped: boolean; quote: PremarketQuote; failed: boolean }
+
+async function warmOne(
+  row: WarmTarget,
+  signal: AbortSignal,
+  stats: { http429: number },
+  fetchImpl: typeof fetch,
+  sleep: (ms: number) => Promise<void>,
+): Promise<WarmOne | 'scan'> {
+  if (signal.aborted || retired) return 'scan'
+  const nowMs = clockNow()
+  const bars = dailyBars.get(row.symbol) ?? []
+  if (bars.length < 2) return { skipped: true, quote: emptyPremarketQuote(), failed: false }
+  if (readCache(row.symbol, nowMs, clockPmSessionDate(nowMs))) {
+    return { skipped: true, quote: emptyPremarketQuote(), failed: false }
+  }
+  try {
+    const outcome = await loadSymbol({ symbol: row.symbol, dailyBars: bars }, nowMs, signal, stats, sleep, fetchImpl)
+    if (signal.aborted || retired) return 'scan'
+    return { skipped: false, quote: outcome.quote, failed: outcome.failed }
+  } catch {
+    if (signal.aborted || retired) return 'scan'
+    return { skipped: false, quote: emptyPremarketQuote(), failed: true }
+  }
+}
+
+async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'done' | 'scan'> {
+  const fetchImpl = resolveFetch()
+  if (!fetchImpl || !batch.length || retired) return 'done'
+  const stats = { http429: 0 }
+  const started = Date.now()
+  let gapOk = 0
+  let volumeOk = 0
+  let failed = 0
+  let attempted = 0
+  let cursor = 0
+  let yielded: 'done' | 'scan' = 'done'
+  const gapMs = control.gapMs ?? PREMARKET_WARM.gapMs
+  const sleep = (ms: number) => warmSleep(signal, ms)
+
+  const worker = async () => {
+    for (;;) {
+      if (retired || signal.aborted || yielded === 'scan') return
+      const gate = await waitUntilClear(signal)
+      if (gate === 'stop') return
+      if (gate === 'scan') {
+        yielded = 'scan'
+        return
+      }
+      const index = cursor++
+      if (index >= batch.length) return
+      if (gapMs > 0 && index > 0) await sleep(gapMs)
+      if (retired || signal.aborted || scanIsRunning()) {
+        yielded = 'scan'
+        return
+      }
+      await warmQueue.acquire()
+      try {
+        if (retired || signal.aborted || scanIsRunning()) {
+          yielded = 'scan'
+          return
+        }
+        const row = batch[index]
+        if (!row) return
+        const result = await warmOne(row, signal, stats, fetchImpl, sleep)
+        if (result === 'scan') {
+          yielded = 'scan'
+          return
+        }
+        if (result.skipped) continue
+        attempted += 1
+        if (result.quote.pmGapPct != null) gapOk += 1
+        if (result.quote.pmVolume != null) volumeOk += 1
+        if (result.failed) failed += 1
+      } catch {
+        failed += 1
+      } finally {
+        warmQueue.release()
+      }
+    }
+  }
+
+  try {
+    const workers = Math.min(PREMARKET_WARM.concurrency, Math.max(1, batch.length))
+    await Promise.all(Array.from({ length: workers }, () => worker()))
+  } catch {
+    /* a worker fault must not escape the warm job */
+  }
+
+  warmStats.http429 = stats.http429
+  if (attempted > 0 || stats.http429 > 0 || failed > 0) {
+    const ms = Date.now() - started
+    warmStats.lastWarmAt = new Date(clockNow()).toISOString()
+    const line = JSON.stringify({
+      premarket: 'warm',
+      attempted,
+      gapOk,
+      volumeOk,
+      failed,
+      http429: stats.http429,
+      ms,
+      live: isPremarketWindow(clockNow()),
+    })
+    try {
+      ;(control.log ?? ((message: string) => console.log(message)))(line)
+    } catch {
+      /* logging must not fail the warm */
+    }
+  }
+  return yielded
+}
+
+async function runWarmLoop(): Promise<void> {
+  while (!retired) {
+    const batch = desired
+    if (!batch || !batch.length) return
+    desired = null
+    const ctrl = new AbortController()
+    stopDrain = ctrl
+    let outcome: 'done' | 'scan' = 'done'
+    try {
+      outcome = await drainBatch(batch, ctrl.signal)
+    } catch {
+      outcome = 'done'
+    } finally {
+      if (stopDrain === ctrl) stopDrain = null
+    }
+    if (retired) return
+    if (outcome === 'scan') {
+      if (!desired) {
+        const now = clockNow()
+        const clockDate = clockPmSessionDate(now)
+        desired = lastEligible.filter((row) => !readCache(row.symbol, now, clockDate))
+      }
+      await waitUntilScanIdle(ctrl.signal)
+    }
+  }
+}
+
+function ensureLoop(): void {
+  if (loopPromise || retired) return
+  loopPromise = runWarmLoop()
+    .catch(() => undefined)
+    .finally(() => {
+      loopPromise = null
+      if (!retired && desired && desired.length) ensureLoop()
+    })
+}
+
+/**
+ * Fire-and-forget. Above-both-SMA names only. Fresh cache entries are skipped.
+ * A scan-running flag pauses fetches; the latest eligible set runs after the scan.
+ */
+export function schedulePremarketWarm(
+  ideas: readonly { ticker?: string; symbol?: string; aboveSma200?: boolean; aboveSma50?: boolean }[],
+  options?: { updateEligible?: boolean },
+): void {
+  try {
+    const targets = selectWarmTargets(ideas)
+    lastScheduledSymbols = targets.map((row) => row.symbol)
+    if (options?.updateEligible !== false) lastEligible = targets
+    const now = clockNow()
+    const clockDate = clockPmSessionDate(now)
+    const needs = targets.filter((row) => !readCache(row.symbol, now, clockDate))
+    if (!needs.length) return
+    retired = false
+    desired = unionTargets(desired, needs)
+    ensureLoop()
+  } catch {
+    /* never throw into a scan or a dashboard request */
+  }
+}
+
+/** Resolves when the current warm loop is idle. Never rejects. */
+export function flushPremarketWarm(): Promise<void> {
+  return loopPromise ?? Promise.resolve()
+}
+
+export function runPremarketWarmTick(): void {
+  try {
+    if (!lastEligible.length) return
+    const now = clockNow()
+    const clockDate = clockPmSessionDate(now)
+    const stale = lastEligible.filter((row) => !readCache(row.symbol, now, clockDate))
+    if (!stale.length) return
+    schedulePremarketWarm(
+      stale.map((row) => ({ ticker: row.symbol, aboveSma200: true, aboveSma50: true })),
+      { updateEligible: false },
+    )
+  } catch {
+    /* the tick must not throw */
+  }
+}
+
+export function startPremarketRefreshTick(): void {
+  networkEnabled = true
+  if (tickStarted) return
+  tickStarted = true
+  try {
+    const cached = loadScanCache()
+    if (cached?.ideas?.length) schedulePremarketWarm(cached.ideas)
+  } catch {
+    /* a cache miss must not stop the server */
+  }
+  const arm = () => {
+    if (!tickStarted) return
+    const delay = control.tickMs ?? PREMARKET_WARM.tickMs
+    tickTimer = setTimeout(() => {
+      runPremarketWarmTick()
+      arm()
+    }, delay)
+    if (tickTimer && typeof tickTimer.unref === 'function') tickTimer.unref()
+  }
+  arm()
+}
+
+export function stopPremarketRefreshTick(): void {
+  tickStarted = false
+  if (tickTimer) clearTimeout(tickTimer)
+  tickTimer = null
+}
+
+function overlayScanCache(payload: ScanCachePayload): void {
+  if (!payload.ideas?.length) return
+  const merged = mergePremarketIntoIdeas(payload.ideas, clockNow())
+  payload.ideas = merged.ideas
+  if (payload.meta) payload.meta.premarket = merged.meta
+}
+
+setScanCacheAfterLoad(overlayScanCache)

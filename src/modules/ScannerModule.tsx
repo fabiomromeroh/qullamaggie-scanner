@@ -206,6 +206,8 @@ export function ScannerModule() {
                 finvizPerf={groupView?.finvizPerf ?? null}
                 searchNote={Boolean(searchQuery(filters))}
                 intradayRvolMeta={groupView ? null : (data.intradayRvolMeta ?? null)}
+                premarketMeta={groupView?.premarketMeta ?? data.premarketMeta ?? null}
+                scanAsOf={data.asOf}
               />
             </section>
 

@@ -24,16 +24,27 @@ export const PREMARKET_CONFIG = {
   liveTtlMs: 90_000,
   /** Cache TTL once that session's pre-market numbers are final. */
   finalTtlMs: 6 * 60 * 60 * 1000,
+  /** Worker count for the enrichWithPremarket helper. The background warm uses 2. */
   concurrency: 5,
   /** Pause between Yahoo/Nasdaq calls so a scan does not burst the hosts. */
   gapMs: 100,
   retries: 2,
   backoffMs: [500, 1500] as const,
+  /**
+   * Batch cap for enrichWithPremarket only. The scan does not call that helper,
+   * and the background warm has no batch timeout.
+   */
   phaseTimeoutMs: 20_000,
   /** Prior daily sessions, excluding the latest bar. Same window as dollar volume. */
   advSessions: 20,
   source: 'yahoo-chart+nasdaq' as const,
 }
+
+/** Client soft-reload while the background warm is filling or pre-market is live. */
+export const PREMARKET_POLL_MS = {
+  warming: 25_000,
+  live: 45_000,
+} as const
 
 const PM_OPEN_MINUTES = 4 * 60
 const REGULAR_OPEN_MINUTES = 9 * 60 + 30
@@ -479,9 +490,60 @@ function finiteNumber(value: number | null | undefined): number | null {
 }
 
 /**
+ * Server time for the Gap / PM vol chips. The table passes this in instead of
+ * calling Date.now during render. `meta.asOf` is the time the dashboard built
+ * the pre-market meta. `scanAsOf` is the fallback when that field is absent.
+ */
+export function premarketClockMs(
+  meta: { asOf?: string | null } | null | undefined,
+  scanAsOf?: string | null,
+): number {
+  if (meta?.asOf) {
+    const ms = Date.parse(meta.asOf)
+    if (Number.isFinite(ms)) return ms
+  }
+  if (scanAsOf) {
+    const ms = Date.parse(scanAsOf)
+    if (Number.isFinite(ms)) return ms
+  }
+  return 0
+}
+
+/**
+ * Soft-reload delay for the dashboard. Null stops the poll.
+ * Warming (pending, or the server says the job is still running) uses the
+ * short delay. A live pre-market session with a full cache uses the slower one.
+ * Failures that are already recorded (pending 0, not warming) do not keep polling.
+ */
+export function premarketPollDelayMs(
+  meta: {
+    attempted?: number
+    gapOk?: number
+    volumeOk?: number
+    pending?: number
+    failed?: number
+    warming?: boolean
+    live?: boolean
+  } | null | undefined,
+): number | null {
+  if (!meta) return null
+  const attempted = meta.attempted ?? 0
+  const pending = meta.pending
+  const gapOk = meta.gapOk ?? 0
+  const volumeOk = meta.volumeOk ?? 0
+  // Old payloads omit pending. Treat thin coverage as still warming.
+  const inferredPending =
+    pending == null && attempted > 0 && gapOk + volumeOk < attempted
+  const warming = meta.warming === true || (pending ?? 0) > 0 || inferredPending === true
+  if (warming) return PREMARKET_POLL_MS.warming
+  if (meta.live) return PREMARKET_POLL_MS.live
+  return null
+}
+
+/**
  * Which gap the Gap column shows.
- * Uses the viewer clock only to choose between numbers that were frozen at scan time.
- * Live "PM" only while the clock is still inside that session's pre-market window.
+ * `nowMs` is the server clock from premarketMeta.asOf (or the scan asOf), not Date.now().
+ * Live "PM" only while that clock is still inside the session's pre-market window.
  */
 export function gapCell(idea: PremarketIdeaFields, nowMs: number): GapCellModel {
   const pm = finiteNumber(idea.pmGapPct)

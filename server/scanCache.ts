@@ -110,6 +110,27 @@ const STALE_MS = Number(process.env.SCAN_CACHE_STALE_MS || 45 * 60 * 1000)
 /** Last successful dashboard kept in-process (survives disk wipe while process lives). */
 let memoryCache: ScanCachePayload | null = null
 
+/**
+ * Applied to a payload after it is read, before it is returned.
+ * The pre-market module uses this to merge its quote cache onto ideas.
+ * It must not write the file and must not call loadScanCache.
+ */
+let afterLoad: ((payload: ScanCachePayload) => void) | null = null
+
+export function setScanCacheAfterLoad(hook: ((payload: ScanCachePayload) => void) | null): void {
+  afterLoad = hook
+}
+
+function applyAfterLoad(payload: ScanCachePayload): ScanCachePayload {
+  if (!afterLoad) return payload
+  try {
+    afterLoad(payload)
+  } catch {
+    /* overlay is best-effort and must not hide a good cache */
+  }
+  return payload
+}
+
 export function cachePath(): string {
   return process.env.SCAN_CACHE_PATH
     ? resolve(process.env.SCAN_CACHE_PATH)
@@ -138,12 +159,12 @@ export function loadScanCache(): ScanCachePayload | null {
   const fromDisk = loadScanCacheFromDisk()
   if (fromDisk) {
     memoryCache = fromDisk
-    return fromDisk
+    return applyAfterLoad(fromDisk)
   }
   if (memoryCache && memoryCache.meta?.schemaVersion !== SCAN_CACHE_SCHEMA) {
     memoryCache = null
   }
-  return memoryCache
+  return memoryCache ? applyAfterLoad(memoryCache) : null
 }
 
 export function saveScanCache(payload: ScanCachePayload): void {
