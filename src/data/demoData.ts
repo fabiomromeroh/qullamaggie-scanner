@@ -140,7 +140,7 @@ type DemoIdeaSeed = Omit<
   | 'perf6M' | 'earningsDate' | 'daysToEarnings' | 'earningsStatus'
   | 'tightConsolidation' | 'tightDetail' | 'extensionAdr50'
   | 'rvol20' | 'rvolDaily10' | 'rvolTod' | 'rvolSource'
-  | 'pmGapPct' | 'pmPrice' | 'pmVolume' | 'pmVolPctAdv20' | 'pmSessionDate'
+  | 'pmGapPct' | 'pmPrice' | 'pmVolume' | 'pmSessionDate'
   | 'pmAsOf' | 'pmLive' | 'openGapPct' | 'openGapDate'
 >
 

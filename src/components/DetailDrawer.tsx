@@ -11,7 +11,6 @@ import { TIGHT_CONFIG } from '../lib/tightConsolidation'
 import {
   RVOL_DAILY_TOOLTIP,
   formatEtClock,
-  formatPmAdvPct,
   formatShareCount,
   rvolDailyReason,
   rvolDailyReasonText,
@@ -374,11 +373,6 @@ export function DetailDrawer({
               id="pmVolume"
               label="PM volume"
               value={idea.pmVolume == null ? '—' : formatShareCount(idea.pmVolume)}
-            />
-            <MetricCell
-              id="pmVolPctAdv20"
-              label="% of 20d ADV"
-              value={idea.pmVolPctAdv20 == null ? '—' : formatPmAdvPct(idea.pmVolPctAdv20)}
             />
             <MetricCell id="pmSessionDate" label="Session" value={idea.pmSessionDate ?? '—'} />
             <MetricCell id="pmAsOf" label="As of" value={idea.pmAsOf == null ? '—' : formatEtClock(idea.pmAsOf)} />

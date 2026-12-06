@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scoreTickers } from './scanEngine.ts'
+import { clearPremarketCache, flushPremarketWarm, premarketScheduledSymbols } from './premarket.ts'
 import type { SymbolSnapshot } from './marketProxy.ts'
 import { isCatalystCandidate } from './catalystService.ts'
 import { passesFilters } from '../src/lib/ideaFilters.ts'
@@ -30,9 +31,9 @@ function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
 }
 
 test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', async () => {
+  clearPremarketCache()
   const intradaySymbols: string[][] = []
   const earningsCalls: string[][] = []
-  const premarketSymbols: string[][] = []
   const result = await scoreTickers(['BELOW', 'ABOVE', 'SHORT'], {
     intradayRvol: true,
     loadSnapshot: async (symbol) => {
@@ -48,25 +49,8 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
       earningsCalls.push([...symbols])
       return symbols.map((symbol) => ({ symbol, earningsDate: null }))
     },
-    loadPremarket: async (inputs) => {
-      premarketSymbols.push(inputs.map((row) => row.symbol))
-      return {
-        quotes: new Map(),
-        meta: {
-          attempted: inputs.length,
-          gapOk: 0,
-          volumeOk: 0,
-          failed: 0,
-          http429: 0,
-          source: 'yahoo-chart+nasdaq',
-          sessionDate: null,
-          live: false,
-          durationMs: 0,
-          volumeDateAssumed: 0,
-        },
-      }
-    },
   })
+  await flushPremarketWarm()
 
   assert.deepEqual(
     result.failed.map((row) => row.ticker),
@@ -85,7 +69,10 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
   assert.equal(above.rvolSource, 'tod')
   assert.equal(above.rvolTod, 2.2)
   assert.deepEqual(intradaySymbols, [['ABOVE']])
-  assert.deepEqual(premarketSymbols, [['ABOVE']])
+  assert.deepEqual(premarketScheduledSymbols(), ['ABOVE'])
+  assert.equal(result.premarket?.attempted, 1)
+  assert.equal(result.premarket?.pending, 1)
+  assert.equal(result.premarket?.gapOk, 0)
   assert.equal(below.pmGapPct, null)
   assert.equal(below.pmVolume, null)
   assert.equal(above.pmGapPct, null)

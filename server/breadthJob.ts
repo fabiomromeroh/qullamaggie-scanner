@@ -32,6 +32,7 @@ import { fetchDailySeriesUncached } from './yahooClient.ts'
 import { getBreadthSummary } from './breadthSummary.ts'
 import { loadBreadthUniverse, type UniverseSource } from './breadthUniverse.ts'
 import { createJobQueue } from './requestBudget.ts'
+import { setBreadthJobRunning } from './jobActivity.ts'
 
 export const BREADTH_DAYS = Number(process.env.BREADTH_DAYS) || 60
 
@@ -156,9 +157,15 @@ export async function computeBreadth(
   }
 }
 
+/** True while a breadth pass holds the Yahoo chart budget. */
+export function isBreadthRunning(): boolean {
+  return running != null
+}
+
 export function startBreadthJob(): BreadthJobState {
   if (running) return job
   job = { status: 'running', startedAt: new Date().toISOString(), done: 0, total: 0, failed: 0 }
+  setBreadthJobRunning(true)
   let universe: Awaited<ReturnType<typeof loadBreadthUniverse>> | null = null
   running = loadBreadthUniverse(() => membershipUniverse().tickers)
     .then((u) => {
@@ -190,6 +197,7 @@ export function startBreadthJob(): BreadthJobState {
     })
     .finally(() => {
       running = null
+      setBreadthJobRunning(false)
     })
   return job
 }

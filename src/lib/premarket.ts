@@ -11,8 +11,8 @@
  * PM RVOL (pre-market volume versus the same minute over the last ~10
  * sessions) is not implemented. No free source publishes per-time-of-day
  * pre-market volume history, and the Yahoo bars cannot supply it. The scan
- * stores the raw share volume and that volume as a percent of the 20-day
- * average daily share volume (pmVolPctAdv20).
+ * stores the raw Nasdaq share volume only (not a percent of 20-day average
+ * daily volume).
  *
  * Pure helpers only. HTTP lives in server/premarket.ts.
  */
@@ -24,16 +24,25 @@ export const PREMARKET_CONFIG = {
   liveTtlMs: 90_000,
   /** Cache TTL once that session's pre-market numbers are final. */
   finalTtlMs: 6 * 60 * 60 * 1000,
+  /** Worker count for the enrichWithPremarket helper. The background warm uses 2. */
   concurrency: 5,
   /** Pause between Yahoo/Nasdaq calls so a scan does not burst the hosts. */
   gapMs: 100,
   retries: 2,
   backoffMs: [500, 1500] as const,
+  /**
+   * Batch cap for enrichWithPremarket only. The scan does not call that helper,
+   * and the background warm has no batch timeout.
+   */
   phaseTimeoutMs: 20_000,
-  /** Prior daily sessions, excluding the latest bar. Same window as dollar volume. */
-  advSessions: 20,
   source: 'yahoo-chart+nasdaq' as const,
 }
+
+/** Client soft-reload while the background warm is filling or pre-market is live. */
+export const PREMARKET_POLL_MS = {
+  warming: 25_000,
+  live: 45_000,
+} as const
 
 const PM_OPEN_MINUTES = 4 * 60
 const REGULAR_OPEN_MINUTES = 9 * 60 + 30
@@ -89,7 +98,6 @@ export interface PremarketIdeaFields {
   pmGapPct: number | null
   pmPrice: number | null
   pmVolume: number | null
-  pmVolPctAdv20: number | null
   /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
   pmSessionDate: string | null
   /** Epoch ms of the last pre-market bar used for pmPrice. */
@@ -123,7 +131,6 @@ export function emptyPremarketFields(): PremarketIdeaFields {
     pmGapPct: null,
     pmPrice: null,
     pmVolume: null,
-    pmVolPctAdv20: null,
     pmSessionDate: null,
     pmAsOf: null,
     pmLive: null,
@@ -145,7 +152,6 @@ export function applyPremarket<T extends PremarketIdeaFields>(
         pmGapPct: quote.pmGapPct,
         pmPrice: quote.pmPrice,
         pmVolume: quote.pmVolume,
-        pmVolPctAdv20: quote.pmVolPctAdv20,
         pmSessionDate: quote.pmSessionDate,
         pmAsOf: quote.pmAsOf,
         pmLive: quote.pmLive,
@@ -256,24 +262,6 @@ export function priorRegularClose(
   return best?.c ?? null
 }
 
-/**
- * Average daily share volume over up to 20 sessions before the latest bar.
- * Same exclusion as avg dollar volume in computeIdeaMetrics. Not a network call.
- * Returns null when fewer than two bars exist. A shorter history averages what it has.
- */
-export function averageDailyShareVolume(bars: readonly DailyShareBar[]): number | null {
-  if (bars.length < 2) return null
-  const ordered = [...bars].sort((a, b) => a.t - b.t)
-  const prior = ordered.slice(0, -1).slice(-PREMARKET_CONFIG.advSessions)
-  const vols = prior
-    .map((bar) => bar.v)
-    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
-  if (!vols.length) return null
-  let sum = 0
-  for (const v of vols) sum += v
-  return sum / vols.length
-}
-
 /** Latest pre-market close. Window is 04:00 <= ET < 09:30. Volume on these bars is ignored. */
 export function latestPmPrint(
   bars: readonly YahooPmBar[],
@@ -341,10 +329,6 @@ export function assemblePremarket(input: {
   const prior = priorRegularClose(input.dailyBars, pmSessionDate)
   const pmGapPct =
     pmPrice != null && prior != null && prior > 0 ? round2((pmPrice / prior - 1) * 100) : null
-  const adv = averageDailyShareVolume(input.dailyBars)
-  const pmVolPctAdv20 =
-    pmVolume != null && adv != null && adv > 0 ? round2((pmVolume / adv) * 100) : null
-
   let openGapPct: number | null = null
   let openGapDate: string | null = null
   if (input.chartBars && regularOpenHasPassed(pmSessionDate, input.nowMs)) {
@@ -360,7 +344,6 @@ export function assemblePremarket(input: {
     pmPrice,
     pmGapPct,
     pmVolume,
-    pmVolPctAdv20,
     pmSessionDate,
     pmAsOf,
     pmLive,
@@ -479,9 +462,60 @@ function finiteNumber(value: number | null | undefined): number | null {
 }
 
 /**
+ * Server time for the Gap / PM vol chips. The table passes this in instead of
+ * calling Date.now during render. `meta.asOf` is the time the dashboard built
+ * the pre-market meta. `scanAsOf` is the fallback when that field is absent.
+ */
+export function premarketClockMs(
+  meta: { asOf?: string | null } | null | undefined,
+  scanAsOf?: string | null,
+): number {
+  if (meta?.asOf) {
+    const ms = Date.parse(meta.asOf)
+    if (Number.isFinite(ms)) return ms
+  }
+  if (scanAsOf) {
+    const ms = Date.parse(scanAsOf)
+    if (Number.isFinite(ms)) return ms
+  }
+  return 0
+}
+
+/**
+ * Soft-reload delay for the dashboard. Null stops the poll.
+ * Warming (pending, or the server says the job is still running) uses the
+ * short delay. A live pre-market session with a full cache uses the slower one.
+ * Failures that are already recorded (pending 0, not warming) do not keep polling.
+ */
+export function premarketPollDelayMs(
+  meta: {
+    attempted?: number
+    gapOk?: number
+    volumeOk?: number
+    pending?: number
+    failed?: number
+    warming?: boolean
+    live?: boolean
+  } | null | undefined,
+): number | null {
+  if (!meta) return null
+  const attempted = meta.attempted ?? 0
+  const pending = meta.pending
+  const gapOk = meta.gapOk ?? 0
+  const volumeOk = meta.volumeOk ?? 0
+  // Old payloads omit pending. Treat thin coverage as still warming.
+  const inferredPending =
+    pending == null && attempted > 0 && gapOk + volumeOk < attempted
+  const warming = meta.warming === true || (pending ?? 0) > 0 || inferredPending === true
+  if (warming) return PREMARKET_POLL_MS.warming
+  if (meta.live) return PREMARKET_POLL_MS.live
+  return null
+}
+
+/**
  * Which gap the Gap column shows.
- * Uses the viewer clock only to choose between numbers that were frozen at scan time.
- * Live "PM" only while the clock is still inside that session's pre-market window.
+ * `nowMs` is the server clock from premarketMeta.asOf (or the scan asOf), not Date.now().
+ * Live "PM" only while that clock is still inside the session's pre-market window.
  */
 export function gapCell(idea: PremarketIdeaFields, nowMs: number): GapCellModel {
   const pm = finiteNumber(idea.pmGapPct)
@@ -506,7 +540,6 @@ export function gapCell(idea: PremarketIdeaFields, nowMs: number): GapCellModel 
 
 export interface PmVolCellModel {
   volume: number | null
-  pct: number | null
   /** Weekday abbreviation when the print is not live. */
   weekday: string | null
   muted: boolean
@@ -514,17 +547,15 @@ export interface PmVolCellModel {
 
 export function pmVolCell(idea: PremarketIdeaFields, nowMs: number): PmVolCellModel {
   const volume = finiteNumber(idea.pmVolume)
-  if (volume == null) return { volume: null, pct: null, weekday: null, muted: false }
+  if (volume == null) return { volume: null, weekday: null, muted: false }
   const today = etParts(nowMs).date
   const live =
     idea.pmLive === true &&
     isPremarketWindow(nowMs) &&
     idea.pmSessionDate != null &&
     idea.pmSessionDate === today
-  const pct = finiteNumber(idea.pmVolPctAdv20)
   return {
     volume,
-    pct,
     weekday: live || !idea.pmSessionDate ? null : weekdayAbbrev(idea.pmSessionDate) || null,
     muted: !live,
   }
@@ -551,11 +582,6 @@ export function formatShareCount(volume: number): string {
 
 function trimZero(text: string): string {
   return text.replace(/\.0$/, '')
-}
-
-export function formatPmAdvPct(pct: number): string {
-  const digits = Math.abs(pct) >= 10 ? 0 : 1
-  return `${trimZero(pct.toFixed(digits))}%`
 }
 
 export function formatEtClock(epochMs: number): string {

@@ -202,6 +202,8 @@ export interface GroupStocksResponse {
   failed: GroupStockFailure[]
   /** News-catalyst coverage for this response. Not stored in the group-stocks cache. */
   catalystMeta?: CatalystMeta
+  /** Pre-market coverage for this response. Merged from the quote cache, not the group-stocks file. */
+  premarketMeta?: PremarketMeta
   /**
    * Selected-period performance percent, keyed by ticker.
    * Snapshot mode fills this from computed returns (same object as `perfByTicker`).
@@ -380,8 +382,6 @@ export interface TradingIdea {
   pmPrice: number | null
   /** Cumulative pre-market shares from Nasdaq. Null when unknown. Never a fabricated 0. */
   pmVolume: number | null
-  /** pmVolume as a percent of the 20-day average daily share volume. Not PM RVOL. */
-  pmVolPctAdv20: number | null
   /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
   pmSessionDate: string | null
   /** Epoch milliseconds of the last pre-market bar used for pmPrice. */
@@ -481,11 +481,28 @@ export interface PremarketMeta {
   attempted: number
   gapOk: number
   volumeOk: number
+  /**
+   * Eligible names with no fresh cache entry.
+   * pending = attempted − filled, where filled is a fresh cache entry
+   * (a hit or a recorded failure). Absent on payloads from before the
+   * background warm.
+   */
+  pending?: number
+  /** True while the background warm is still running. */
+  warming?: boolean
+  /** ISO time of the last finished warm pass. Null before the first pass. */
+  lastWarmAt?: string | null
+  /**
+   * Server time this meta was built. The Gap chip uses this instead of
+   * the browser clock. ISO 8601.
+   */
+  asOf?: string
   failed: number
   http429: number
   source: 'yahoo-chart+nasdaq'
   sessionDate: string | null
   live: boolean
+  /** Attach or merge time. The scan does not block on the pre-market network. */
   durationMs: number
   volumeDateAssumed: number
 }
