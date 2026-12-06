@@ -50,6 +50,7 @@ import {
 } from './extensionAdr'
 import { CHART_RIGHT_OFFSET_BARS, VOLUME_SMA_PERIOD } from './chartData'
 import { INTRADAY_RVOL_CONFIG, MIN_FULL_BASELINE_SESSIONS } from './rvolTod'
+import { PREMARKET_CONFIG, RVOL_DAILY_TOOLTIP } from './premarket'
 import { CHART_SMA_COLORS_KEY, CHART_SMA_PREFS_KEY, DEFAULT_SMA_COLORS } from './chartSmaColors'
 import type { GroupPeriod } from '../types'
 import { BREADTH_RULES as BR, STOCKBEE_UNIVERSE } from './breadth'
@@ -254,7 +255,7 @@ export const METRIC_DEFS = {
     'RVOL',
     'Effective relative volume: time-of-day, or the 10-day daily fallback.',
     rvolHow(),
-    `Finviz relative volume uses about a 3-month average, so these values differ. Min RVOL, kyleScore, catalyst candidates (CATALYST_FETCH.rvolMin), and the table sort all read this effective rvol. A blank Min RVOL input is stored as ${DEFAULT_FILTERS.minRvol}. The amber cell color starts at RVOL >= ${KYLE_SCORE_CONFIG.rvolHigh}. TOD is the intraday print; D is the daily fallback. The full scan computes time-of-day RVOL only for names above both the 200-day and 50-day SMAs. Names below either average stay on the daily fallback. Frozen at scan time. Group view stays on the daily fallback.`,
+    `Finviz relative volume uses about a 3-month average, so these values differ. Min RVOL, kyleScore, catalyst candidates (CATALYST_FETCH.rvolMin), and the table sort all read this effective rvol. A blank Min RVOL input is stored as ${DEFAULT_FILTERS.minRvol}. The amber cell color starts at RVOL >= ${KYLE_SCORE_CONFIG.rvolHigh}. TOD is the intraday print. prev is the last session's daily RVOL, not a live print. ${RVOL_DAILY_TOOLTIP} The column header reads live when intradayRvolMeta.asOf falls inside a weekday 09:30–16:00 ET, and prev otherwise. That uses the scan timestamp, not the browser clock. The full scan computes time-of-day RVOL only for names above both the 200-day and 50-day SMAs. Names below either average stay on the daily fallback. A name above both averages stays on the daily fallback when the scan ran outside that window or the intraday lookup failed. Frozen at scan time. Group view stays on the daily fallback and uses the same prev label.`,
   ),
   rvolTod: d(
     'RVOL TOD',
@@ -271,6 +272,65 @@ export const METRIC_DEFS = {
     'RVOL 20D',
     'Raw 20-day ratio, kept beside the effective value.',
     `Latest daily volume divided by the average of the prior ${BAR_WINDOWS.rvolSessions} sessions, latest bar excluded. Zero when that average is 0. Not used for filters or the score.`,
+  ),
+  pmGapPct: d(
+    'PM gap',
+    'Pre-market price versus the prior regular close.',
+    'pmGapPct = (pmPrice / prior regular close − 1) × 100. pmPrice is the close of the last Yahoo 5-minute bar with a non-null close from 04:00 to 09:30 ET (interval=5m, range=2d, includePrePost=true). The prior regular close is the close of the last daily bar whose America/New_York date is strictly before pmSessionDate. chartPreviousClose is not used. Null when that close cannot be determined, when the name is not above both the 200-day and 50-day SMAs, or when the lookup fails.',
+    'Yahoo pre-market bars carry no volume: every pre-market bar volume is 0, so this field is price only. PM RVOL was not built. No free source gives per-time-of-day pre-market volume history for the last ~10 sessions. The number is frozen at scan time. The header as-of shows the scan age. After 09:30 ET the Gap column shows the open gap instead while the regular session is on.',
+  ),
+  pmPrice: d(
+    'PM price',
+    'Last pre-market print.',
+    'Close of the latest Yahoo 5-minute bar between 04:00 and 09:30 ET with a non-null close (interval=5m&range=2d&includePrePost=true). Thin names may have only one to five bars. Null when the name is not above both SMAs or there is no pre-market print.',
+    'The existing regular-hours chart calls stay includePrePost=false. This price uses a separate call.',
+  ),
+  pmVolume: d(
+    'PM volume',
+    'Cumulative pre-market shares.',
+    'Nasdaq extended-trading (markettype=pre, assetclass=stocks) cumulative share volume. Commas are stripped. N/A, blank, and null become null. The string 0 is the only zero. Tickers with a dot or dash are skipped and stay null. Null when the name is not above both the 200-day and 50-day SMAs or the lookup fails.',
+    'Yahoo chart volume is not used: every pre-market bar volume is 0. PM RVOL against the last ~10 sessions was not built, because no free source publishes per-time-of-day pre-market volume history. The figure is frozen at scan time. The Nasdaq payload has no date. Volume is attached when the Yahoo pre-market session date matches the clock, or, when Yahoo has no pre-market bars, dated from the clock and counted as volumeDateAssumed.',
+  ),
+  pmVolPctAdv20: d(
+    'PM vol % of 20d ADV',
+    'Pre-market shares as a percent of 20-day average daily share volume.',
+    `pmVolume / the average of up to ${PREMARKET_CONFIG.advSessions} prior daily share volumes (the latest daily bar excluded, the same window as dollar volume) × 100. Computed from the daily bars already used for scoring. No extra network call. Null when volume or that average is missing.`,
+    'This is not PM RVOL. PM RVOL was not built: Yahoo pre-market bars have no volume, and no free source has per-time-of-day pre-market volume for prior sessions.',
+  ),
+  openGapPct: d(
+    'Open gap',
+    'Regular-session open versus the prior close.',
+    'openGapPct = (first regular-session 5-minute bar open at or after 09:30 ET / prior regular close − 1) × 100. Computed only once 09:30 ET has passed on that session date. The prior close is the last daily bar strictly before that date, not chartPreviousClose. Null before the open.',
+    'The Gap column shows this value, labelled open, while the regular session (09:30–16:00 ET) is on and the open gap is for today. After hours, on weekends, overnight, and before 04:00 ET the column returns to the pre-market gap.',
+  ),
+  pmSessionDate: d(
+    'PM session',
+    'ET date the pre-market numbers belong to.',
+    'The America/New_York date of the most recent session that has pre-market bars in the 2-day Yahoo chart. On a weekend or holiday, or before 04:00 ET on a trading day, that is the previous trading day when the chart has no newer bars. When the chart has no pre-market bars but Nasdaq returns a volume, the date is the clock\'s latest trading day whose pre-market has started.',
+    'Nasdaq does not send a date, so a volume kept without Yahoo pre-market bars is a clock assumption (volumeDateAssumed on the scan meta).',
+  ),
+  pmAsOf: d(
+    'PM as of',
+    'Time of the last pre-market bar used.',
+    'Epoch time of that Yahoo bar, shown in America/New_York. It is the bar close time, not a live quote clock. Frozen at scan time. The dashboard as-of is the scan age.',
+  ),
+  pmLive: d(
+    'PM live',
+    'Whether the scan ran inside this session\'s pre-market.',
+    'True only when the scan ran on a trading weekday from 04:00 until 09:30 ET and the numbers belong to that same session. False for a later look at the same session. Null when the name was not fetched. A full-day holiday is not live.',
+    'The Gap column uses a PM chip only while that window is still open. After it closes the same numbers are labelled with the weekday and drawn muted.',
+  ),
+  gapColumn: d(
+    'Gap',
+    'Pre-market gap, or the opening gap after the open.',
+    'While pre-market is live (04:00–09:30 ET and pmLive), the cell shows pmGapPct with a PM chip. During the regular session, when openGapPct is for today, the cell shows that open gap labelled open. After hours, on weekends, overnight, and before 04:00 ET it shows the last pre-market gap labelled PM plus the weekday of pmSessionDate (for example PM Fri), muted, and never as live. Blank (-) when null.',
+    'Only names above both the 200-day and 50-day SMAs are fetched. Everyone else is blank. Price is the Yahoo extended chart (includePrePost=true). The column is not volume. Data is frozen at scan time. PM RVOL is not shown and was not built, because Yahoo pre-market bars have no volume and no free source has the history a time-of-day ratio needs. The first header click sorts descending. Nulls sort last.',
+  ),
+  pmVolColumn: d(
+    'PM vol',
+    'Pre-market share volume and its percent of 20-day average daily volume.',
+    `Compact shares and pmVolPctAdv20. Muted, with a weekday chip, when the print is not live. Blank (-) when null. The percent uses up to ${PREMARKET_CONFIG.advSessions} prior daily share volumes already on the scan, latest bar excluded.`,
+    'Source is Nasdaq extended-trading. Yahoo pre-market bars contribute no volume (each bar volume is 0). PM RVOL was not built. Only names above both SMAs are fetched. Frozen at scan time. The first header click sorts descending. Nulls sort last.',
   ),
   adrPct: d('ADR%', 'Average daily range of the prior sessions.', adrHow()),
   pctFrom52wHigh: d(

@@ -369,6 +369,29 @@ export interface TradingIdea {
     aboveSma200: boolean
     failedReasons?: string[]
   }
+
+  /**
+   * Pre-market gap versus the prior regular close: (pmPrice / priorClose − 1) × 100.
+   * Null for names that are not above both SMAs, and when the lookup has no print.
+   * PM RVOL is not stored. Yahoo pre-market bars have no volume.
+   */
+  pmGapPct: number | null
+  /** Last pre-market price (Yahoo 5-minute close, 04:00–09:30 ET). */
+  pmPrice: number | null
+  /** Cumulative pre-market shares from Nasdaq. Null when unknown. Never a fabricated 0. */
+  pmVolume: number | null
+  /** pmVolume as a percent of the 20-day average daily share volume. Not PM RVOL. */
+  pmVolPctAdv20: number | null
+  /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
+  pmSessionDate: string | null
+  /** Epoch milliseconds of the last pre-market bar used for pmPrice. */
+  pmAsOf: number | null
+  /** True only when the scan ran inside this same session's 04:00–09:30 ET window. */
+  pmLive: boolean | null
+  /** (regular-session open / prior close − 1) × 100 once 09:30 ET has passed. */
+  openGapPct: number | null
+  /** ET date of the session whose open produced openGapPct. */
+  openGapDate: string | null
 }
 
 /** Coverage of the 48h catalyst lookup. Attached at response time, not in the scan file. */
@@ -435,6 +458,8 @@ export interface DashboardData {
   catalystMeta?: CatalystMeta
   /** Time-of-day RVOL phase from the scan that produced this payload. */
   intradayRvolMeta?: IntradayRvolMeta
+  /** Pre-market gap and volume phase from the scan that produced this payload. */
+  premarketMeta?: PremarketMeta | null
   /** Scan clock, bar session, universe size, and membership stamp. Same object as cache meta. */
   scanFreshness?: ScanFreshness | null
 }
@@ -445,6 +470,24 @@ export interface IntradayRvolMeta {
   tod: number
   daily: number
   errors: number
+}
+
+/**
+ * Counts from the pre-market phase. Only names above both SMAs are attempted.
+ * `volumeDateAssumed` counts Nasdaq volumes dated from the clock because the
+ * Yahoo chart had no pre-market bars. The Nasdaq payload has no date.
+ */
+export interface PremarketMeta {
+  attempted: number
+  gapOk: number
+  volumeOk: number
+  failed: number
+  http429: number
+  source: 'yahoo-chart+nasdaq'
+  sessionDate: string | null
+  live: boolean
+  durationMs: number
+  volumeDateAssumed: number
 }
 
 

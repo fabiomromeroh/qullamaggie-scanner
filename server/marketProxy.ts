@@ -845,6 +845,7 @@ if (url.pathname === '/api/market/dashboard') {
             stage15BelowSma50Count: meta?.stage15BelowSma50Count,
             stage15MissingSmaCount: meta?.stage15MissingSmaCount,
             intradayRvolMeta: meta?.intradayRvol ?? null,
+            premarketMeta: meta?.premarket ?? null,
             scanFreshness: meta?.scanFreshness ?? null,
           }),
         )

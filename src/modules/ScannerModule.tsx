@@ -205,6 +205,7 @@ export function ScannerModule() {
                 }
                 finvizPerf={groupView?.finvizPerf ?? null}
                 searchNote={Boolean(searchQuery(filters))}
+                intradayRvolMeta={groupView ? null : (data.intradayRvolMeta ?? null)}
               />
             </section>
 
@@ -268,6 +269,7 @@ export function ScannerModule() {
           isPinned={userWatchlist.isPinned}
           onTogglePin={userWatchlist.toggle}
           groupRank={selectedGroupRank}
+          intradayRvolMeta={groupView ? null : (data?.intradayRvolMeta ?? null)}
         />
       ) : null}
     </div>

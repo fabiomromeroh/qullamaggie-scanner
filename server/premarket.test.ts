@@ -1,0 +1,707 @@
+import assert from 'node:assert/strict'
+import { beforeEach, describe, test } from 'node:test'
+import type { TradingIdea } from '../src/types/index.ts'
+import { etParts } from '../src/lib/rvolTod.ts'
+import {
+  PREMARKET_CONFIG,
+  assemblePremarket,
+  averageDailyShareVolume,
+  clockPmSessionDate,
+  emptyPremarketFields,
+  isPremarketWindow,
+  latestPmPrint,
+  nasdaqSymbolSupported,
+  parseNasdaqExtended,
+  parseShareVolume,
+  parseYahooPremarketChart,
+  priorRegularClose,
+  regularOpenHasPassed,
+  type DailyShareBar,
+  type YahooPmBar,
+} from '../src/lib/premarket.ts'
+import { clearPremarketCache, enrichWithPremarket } from './premarket.ts'
+import { scoreTickers } from './scanEngine.ts'
+import type { SymbolSnapshot } from './marketProxy.ts'
+
+/** UTC millis for an America/New_York wall clock. Market hours are not ambiguous. */
+function etMs(year: number, month: number, day: number, hour: number, minute: number): number {
+  const guess = Date.UTC(year, month - 1, day, hour, minute, 0)
+  const parts = etParts(guess)
+  const asUtc = Date.UTC(
+    Number(parts.date.slice(0, 4)),
+    Number(parts.date.slice(5, 7)) - 1,
+    Number(parts.date.slice(8, 10)),
+    parts.hour,
+    parts.minute,
+  )
+  const desired = Date.UTC(year, month - 1, day, hour, minute, 0)
+  return guess + (desired - asUtc)
+}
+
+function sec(year: number, month: number, day: number, hour: number, minute: number): number {
+  return Math.floor(etMs(year, month, day, hour, minute) / 1000)
+}
+
+function bar(year: number, month: number, day: number, hour: number, minute: number, close: number, open?: number): YahooPmBar {
+  return { t: etMs(year, month, day, hour, minute), open: open ?? close, close }
+}
+
+function daily(year: number, month: number, day: number, close: number, volume: number): DailyShareBar {
+  return { t: sec(year, month, day, 16, 0), c: close, v: volume }
+}
+
+function shareAdvBars(priorVolume: number, count = 20): DailyShareBar[] {
+  const bars: DailyShareBar[] = []
+  for (let i = count; i >= 1; i--) {
+    bars.push(daily(2026, 11, 1 + ((count - i) % 27), priorVolume, priorVolume))
+  }
+  // Latest bar is excluded from the average. A same-day print must not move ADV.
+  bars.push(daily(2026, 12, 7, 110, 9_000_000))
+  return bars
+}
+
+function yahooChart(bars: readonly YahooPmBar[]) {
+  return {
+    chart: {
+      result: [
+        {
+          timestamp: bars.map((row) => Math.floor(row.t / 1000)),
+          indicators: {
+            quote: [
+              {
+                open: bars.map((row) => row.open),
+                close: bars.map((row) => row.close),
+                volume: bars.map(() => 0),
+              },
+            ],
+          },
+        },
+      ],
+      error: null,
+    },
+  }
+}
+
+function nasdaqOk(volume: string) {
+  return {
+    status: { rCode: 200 },
+    data: {
+      infoTable: {
+        headers: { volume: 'Pre-Market Share Volume' },
+        rows: [
+          {
+            consolidated: 'YES',
+            volume,
+            highPrice: '$349.84 (09:29:20 AM)',
+            lowPrice: '$344.61 (04:04:06 AM)',
+            delta: '1.2',
+          },
+        ],
+      },
+    },
+    asOf: null,
+  }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  const payload = typeof body === 'string' ? body : JSON.stringify(body)
+  return new Response(payload, { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
+  const dailyBars: SymbolSnapshot['bars'] = []
+  for (let i = 0; i < bars; i++) {
+    dailyBars.push({
+      t: 1_700_000_000 + i * 86_400,
+      o: 100,
+      h: 102,
+      l: 98,
+      c: 100,
+      v: 2_000_000,
+    })
+  }
+  return { symbol, name: symbol, price, prevClose: 100, bars: dailyBars, provider: 'yahoo' }
+}
+
+describe('pre-market maths and fetch phase', { concurrency: false }, () => {
+  beforeEach(() => {
+    clearPremarketCache()
+  })
+
+  test('gap percent uses the prior regular close, not a same-day or later bar', () => {
+    const session = '2026-12-07'
+    const bars = [
+      daily(2026, 12, 3, 90, 1_000_000),
+      daily(2026, 12, 4, 100, 1_000_000),
+      daily(2026, 12, 4, 101, 1_000_000),
+      daily(2026, 12, 7, 110, 1_000_000),
+      daily(2026, 12, 8, 120, 1_000_000),
+    ]
+    // Later timestamp on the same prior date wins. The session date itself is excluded.
+    bars[2] = { t: sec(2026, 12, 4, 16, 5), c: 100, v: 1_000_000 }
+    bars[1] = { t: sec(2026, 12, 4, 15, 0), c: 80, v: 1_000_000 }
+    assert.equal(priorRegularClose(bars, session), 100)
+    assert.equal(priorRegularClose([{ t: etMs(2026, 12, 4, 16, 0), c: 100 }], session), 100)
+    assert.equal(priorRegularClose([], session), null)
+
+    const now = etMs(2026, 12, 7, 8, 15)
+    const quote = assemblePremarket({
+      nowMs: now,
+      chartBars: [bar(2026, 12, 7, 4, 5, 105)],
+      nasdaqVolume: 952_737,
+      dailyBars: bars,
+    })
+    assert.equal(quote.pmPrice, 105)
+    assert.equal(quote.pmGapPct, 5)
+    assert.equal(quote.pmSessionDate, '2026-12-07')
+    assert.equal(quote.pmLive, true)
+    assert.equal(quote.volumeDateAssumed, false)
+    assert.equal(quote.openGapPct, null)
+  })
+
+  test('a thin name uses its single pre-market bar and ignores bar volume', () => {
+    const only = bar(2026, 12, 7, 7, 40, 52.5, 51)
+    const print = latestPmPrint([
+      { t: only.t, open: only.open, close: null },
+      bar(2026, 12, 7, 9, 30, 60),
+      bar(2026, 12, 7, 3, 59, 40),
+      only,
+      bar(2026, 12, 4, 9, 0, 10),
+    ])
+    assert.deepEqual(print, { date: '2026-12-07', price: 52.5, asOf: only.t })
+    const quote = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [only],
+      nasdaqVolume: null,
+      dailyBars: [daily(2026, 12, 4, 50, 1_000_000), daily(2026, 12, 7, 52, 1_000_000)],
+    })
+    assert.equal(quote.pmPrice, 52.5)
+    assert.equal(quote.pmGapPct, 5)
+    assert.equal(quote.pmVolume, null)
+    assert.equal(quote.pmAsOf, only.t)
+  })
+
+  test('no pre-market bars and no Nasdaq volume are all nulls', () => {
+    const quote = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [bar(2026, 12, 7, 10, 0, 100, 99)],
+      nasdaqVolume: null,
+      dailyBars: [daily(2026, 12, 4, 100, 1_000_000), daily(2026, 12, 7, 100, 1_000_000)],
+    })
+    assert.deepEqual(quote, { ...emptyPremarketFields(), volumeDateAssumed: false })
+  })
+
+  test('session date and pmLive follow the ET clock, weekends, and a fixed holiday', () => {
+    const mondayPremarket = etMs(2026, 12, 7, 5, 0)
+    const mondayBefore = etMs(2026, 12, 7, 3, 59)
+    const mondayOpen = etMs(2026, 12, 7, 9, 30)
+    const mondayAfter = etMs(2026, 12, 7, 16, 5)
+    const saturday = etMs(2026, 12, 5, 11, 0)
+    const sunday = etMs(2026, 12, 6, 11, 0)
+    const christmas = etMs(2026, 12, 25, 8, 0)
+    const newYear = etMs(2026, 1, 1, 6, 0)
+
+    assert.equal(etParts(mondayPremarket).date, '2026-12-07')
+    assert.equal(isPremarketWindow(mondayPremarket), true)
+    assert.equal(clockPmSessionDate(mondayPremarket), '2026-12-07')
+    assert.equal(isPremarketWindow(mondayBefore), false)
+    assert.equal(clockPmSessionDate(mondayBefore), '2026-12-04')
+    assert.equal(isPremarketWindow(mondayOpen), false)
+    assert.equal(clockPmSessionDate(mondayOpen), '2026-12-07')
+    assert.equal(clockPmSessionDate(mondayAfter), '2026-12-07')
+    assert.equal(isPremarketWindow(mondayAfter), false)
+    assert.equal(clockPmSessionDate(saturday), '2026-12-04')
+    assert.equal(clockPmSessionDate(sunday), '2026-12-04')
+    assert.equal(isPremarketWindow(saturday), false)
+    assert.equal(isPremarketWindow(christmas), false)
+    assert.equal(clockPmSessionDate(christmas), '2026-12-24')
+    assert.equal(clockPmSessionDate(newYear), '2025-12-31')
+
+    const fridayBars = [bar(2026, 12, 4, 8, 0, 110)]
+    const live = assemblePremarket({
+      nowMs: mondayPremarket,
+      chartBars: [bar(2026, 12, 7, 4, 10, 105)],
+      nasdaqVolume: 10,
+      dailyBars: [daily(2026, 12, 4, 100, 100), daily(2026, 12, 7, 100, 100)],
+    })
+    assert.equal(live.pmLive, true)
+    assert.equal(live.pmVolume, 10)
+
+    const afterOpen = assemblePremarket({
+      nowMs: mondayOpen,
+      chartBars: [bar(2026, 12, 7, 4, 10, 105)],
+      nasdaqVolume: 10,
+      dailyBars: [daily(2026, 12, 4, 100, 100), daily(2026, 12, 7, 100, 100)],
+    })
+    assert.equal(afterOpen.pmLive, false)
+    assert.equal(afterOpen.pmSessionDate, '2026-12-07')
+
+    const weekend = assemblePremarket({
+      nowMs: saturday,
+      chartBars: fridayBars,
+      nasdaqVolume: 10,
+      dailyBars: [daily(2026, 12, 3, 100, 100), daily(2026, 12, 4, 100, 100)],
+    })
+    assert.equal(weekend.pmLive, false)
+    assert.equal(weekend.pmSessionDate, '2026-12-04')
+    assert.equal(weekend.pmVolume, 10)
+    assert.equal(weekend.volumeDateAssumed, false)
+  })
+
+  test('open gap is null before 09:30 and set from the first regular bar after the open', () => {
+    const bars = [
+      bar(2026, 12, 7, 8, 0, 104),
+      bar(2026, 12, 7, 9, 35, 112, 108),
+      bar(2026, 12, 7, 9, 30, 111, 110),
+    ]
+    const dailyBars = [daily(2026, 12, 4, 100, 1_000_000), daily(2026, 12, 7, 111, 1_000_000)]
+    assert.equal(regularOpenHasPassed('2026-12-07', etMs(2026, 12, 7, 9, 29)), false)
+    assert.equal(regularOpenHasPassed('2026-12-07', etMs(2026, 12, 7, 9, 30)), true)
+    const before = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 9, 29),
+      chartBars: bars,
+      nasdaqVolume: null,
+      dailyBars,
+    })
+    assert.equal(before.openGapPct, null)
+    assert.equal(before.openGapDate, null)
+    assert.equal(before.pmGapPct, 4)
+
+    const after = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 10, 0),
+      chartBars: bars,
+      nasdaqVolume: null,
+      dailyBars,
+    })
+    assert.equal(after.openGapPct, 10)
+    assert.equal(after.openGapDate, '2026-12-07')
+    assert.equal(after.pmLive, false)
+
+    const saturday = assemblePremarket({
+      nowMs: etMs(2026, 12, 5, 12, 0),
+      chartBars: [bar(2026, 12, 4, 8, 0, 104), bar(2026, 12, 4, 9, 30, 111, 110)],
+      nasdaqVolume: null,
+      dailyBars: [daily(2026, 12, 3, 100, 1_000_000), daily(2026, 12, 4, 110, 1_000_000)],
+    })
+    assert.equal(saturday.openGapPct, 10)
+    assert.equal(saturday.openGapDate, '2026-12-04')
+  })
+
+  test('Nasdaq volume parsing and pmVolPctAdv20', () => {
+    assert.equal(parseShareVolume('952,737'), 952737)
+    assert.equal(parseShareVolume(' 952,737 '), 952737)
+    assert.equal(parseShareVolume('N/A'), null)
+    assert.equal(parseShareVolume('n/a'), null)
+    assert.equal(parseShareVolume(''), null)
+    assert.equal(parseShareVolume('   '), null)
+    assert.equal(parseShareVolume(null), null)
+    assert.equal(parseShareVolume('0'), 0)
+    assert.equal(parseShareVolume(0), 0)
+    assert.equal(parseShareVolume('1.5'), null)
+    assert.equal(parseShareVolume(-1), null)
+
+    const parsed = parseNasdaqExtended(nasdaqOk('952,737'))
+    assert.equal(parsed.failed, false)
+    assert.equal(parsed.volume, 952737)
+    assert.equal(parsed.high, 349.84)
+    assert.equal(parsed.low, 344.61)
+
+    const empty = parseNasdaqExtended({
+      status: { rCode: 200 },
+      message: 'Currently there are no trades available in this session',
+      data: { infoTable: { rows: [] } },
+    })
+    assert.equal(empty.failed, false)
+    assert.equal(empty.volume, null)
+
+    const badCode = parseNasdaqExtended({
+      status: { rCode: 500 },
+      data: { infoTable: { rows: [{ volume: '952,737' }] } },
+    })
+    assert.equal(badCode.failed, true)
+    assert.equal(badCode.volume, null)
+    assert.equal(parseNasdaqExtended(null).failed, true)
+    assert.equal(parseNasdaqExtended('nope').failed, true)
+    assert.equal(parseNasdaqExtended({ status: { rCode: '200' }, data: { infoTable: { rows: [{ volume: '1,000' }] } } }).volume, 1000)
+
+    const advBars = shareAdvBars(2_000_000, 20)
+    assert.equal(averageDailyShareVolume(advBars), 2_000_000)
+    assert.equal(averageDailyShareVolume([daily(2026, 12, 4, 10, 5)]), null)
+
+    const quote = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [bar(2026, 12, 7, 8, 0, 105)],
+      nasdaqVolume: 952_737,
+      dailyBars: [daily(2026, 12, 4, 100, 2_000_000), daily(2026, 12, 7, 105, 9_000_000)],
+    })
+    assert.equal(quote.pmVolume, 952737)
+    assert.equal(quote.pmVolPctAdv20, 47.64)
+
+    const zero = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [bar(2026, 12, 7, 8, 0, 105)],
+      nasdaqVolume: 0,
+      dailyBars: [daily(2026, 12, 4, 100, 2_000_000), daily(2026, 12, 7, 105, 9_000_000)],
+    })
+    assert.equal(zero.pmVolume, 0)
+    assert.equal(zero.pmVolPctAdv20, 0)
+
+    const noAdv = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [bar(2026, 12, 7, 8, 0, 105)],
+      nasdaqVolume: 100,
+      dailyBars: [],
+    })
+    assert.equal(noAdv.pmGapPct, null)
+    assert.equal(noAdv.pmVolPctAdv20, null)
+    assert.equal(noAdv.pmPrice, 105)
+  })
+
+  test('Nasdaq volume stays off when the Yahoo session date is not the clock date', () => {
+    const mismatched = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [bar(2026, 12, 4, 8, 0, 110)],
+      nasdaqVolume: 5000,
+      dailyBars: [daily(2026, 12, 3, 100, 1_000_000), daily(2026, 12, 4, 100, 1_000_000)],
+    })
+    assert.equal(mismatched.pmSessionDate, '2026-12-04')
+    assert.equal(mismatched.pmVolume, null)
+    assert.equal(mismatched.volumeDateAssumed, false)
+    assert.equal(mismatched.pmLive, false)
+
+    const assumed = assemblePremarket({
+      nowMs: etMs(2026, 12, 7, 8, 0),
+      chartBars: [],
+      nasdaqVolume: 5000,
+      dailyBars: [daily(2026, 12, 4, 100, 1_000_000), daily(2026, 12, 7, 100, 1_000_000)],
+    })
+    assert.equal(assumed.pmSessionDate, '2026-12-07')
+    assert.equal(assumed.pmVolume, 5000)
+    assert.equal(assumed.pmPrice, null)
+    assert.equal(assumed.pmGapPct, null)
+    assert.equal(assumed.volumeDateAssumed, true)
+    assert.equal(assumed.pmVolPctAdv20, 0.5)
+  })
+
+  test('04:00 ET is the pre-market boundary across the March and November DST changes', () => {
+    const marchOpen = etMs(2026, 3, 9, 4, 0)
+    const marchBefore = etMs(2026, 3, 9, 3, 59)
+    const novemberOpen = etMs(2026, 11, 2, 4, 0)
+    const novemberBefore = etMs(2026, 11, 2, 3, 59)
+
+    assert.equal(new Date(marchOpen).getUTCHours(), 8)
+    assert.equal(new Date(marchBefore).getUTCHours(), 7)
+    assert.equal(new Date(novemberOpen).getUTCHours(), 9)
+    assert.equal(new Date(novemberBefore).getUTCHours(), 8)
+
+    assert.equal(isPremarketWindow(marchOpen), true)
+    assert.equal(isPremarketWindow(marchBefore), false)
+    assert.equal(clockPmSessionDate(marchOpen), '2026-03-09')
+    assert.equal(clockPmSessionDate(marchBefore), '2026-03-06')
+    assert.equal(isPremarketWindow(novemberOpen), true)
+    assert.equal(isPremarketWindow(novemberBefore), false)
+    assert.equal(clockPmSessionDate(novemberOpen), '2026-11-02')
+    assert.equal(clockPmSessionDate(novemberBefore), '2026-10-30')
+
+    const marchPrint = latestPmPrint([bar(2026, 3, 9, 4, 0, 11)])
+    assert.equal(marchPrint?.date, '2026-03-09')
+    assert.equal(latestPmPrint([bar(2026, 3, 9, 3, 59, 11)]), null)
+    const novemberPrint = latestPmPrint([bar(2026, 11, 2, 4, 0, 12)])
+    assert.equal(novemberPrint?.date, '2026-11-02')
+    assert.equal(latestPmPrint([bar(2026, 11, 2, 3, 59, 12)]), null)
+  })
+
+  test('Yahoo chart parser reads price and timestamps and ignores the zero pre-market volume', () => {
+    const stamp = sec(2026, 12, 7, 4, 5)
+    const bars = parseYahooPremarketChart({
+      chart: {
+        result: [
+          {
+            timestamp: [stamp],
+            indicators: { quote: [{ open: [101.5], close: [102.25], volume: [0] }] },
+          },
+        ],
+        error: null,
+      },
+    })
+    assert.equal(bars.length, 1)
+    assert.equal(bars[0]!.close, 102.25)
+    assert.equal(bars[0]!.t, stamp * 1000)
+    assert.equal('v' in bars[0]!, false)
+    assert.throws(() => parseYahooPremarketChart({ nope: true }), /Yahoo chart/)
+    assert.equal(nasdaqSymbolSupported('NVDA'), true)
+    assert.equal(nasdaqSymbolSupported('BRK.B'), false)
+    assert.equal(nasdaqSymbolSupported('BF-B'), false)
+    assert.equal(PREMARKET_CONFIG.concurrency, 5)
+    assert.equal(PREMARKET_CONFIG.phaseTimeoutMs, 20_000)
+    assert.equal(PREMARKET_CONFIG.liveTtlMs, 90_000)
+    assert.equal(PREMARKET_CONFIG.finalTtlMs, 6 * 60 * 60 * 1000)
+  })
+
+  test('live cache is 90s and a finished session caches for 6h once the open gap is known', async () => {
+    const urls: string[] = []
+    const headers: Array<Record<string, string>> = []
+    const sleep = async () => {}
+    const log = () => {}
+    const dailyBars = [daily(2026, 12, 4, 100, 2_000_000), daily(2026, 12, 7, 110, 9_000_000)]
+    const chartBars = [bar(2026, 12, 7, 8, 0, 105), bar(2026, 12, 7, 9, 30, 111, 110)]
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input)
+      urls.push(url)
+      headers.push({ ...(init?.headers as Record<string, string>) })
+      if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('952,737'))
+      return jsonResponse(yahooChart(chartBars))
+    }
+    const input = [{ symbol: 'nvda', dailyBars }]
+    // 07:00 plus 90s is still inside 04:00–09:30, so this checks the TTL and not the session change.
+    const liveAt = new Date(etMs(2026, 12, 7, 7, 0))
+    const first = await enrichWithPremarket(input, liveAt, { fetchImpl, sleep, log })
+    assert.equal(first.meta.live, true)
+    assert.equal(first.meta.sessionDate, '2026-12-07')
+    assert.equal(first.meta.gapOk, 1)
+    assert.equal(first.meta.volumeOk, 1)
+    assert.equal(first.meta.failed, 0)
+    assert.equal(first.meta.source, 'yahoo-chart+nasdaq')
+    assert.equal(first.quotes.get('NVDA')?.pmGapPct, 5)
+    assert.equal(first.quotes.get('NVDA')?.openGapPct, null)
+    const liveCalls = urls.length
+    assert.ok(urls.some((url) => url.includes('query1.finance.yahoo.com') && url.includes('includePrePost=true') && url.includes('interval=5m') && url.includes('range=2d')))
+    assert.ok(urls.some((url) => url.includes('api.nasdaq.com') && url.includes('markettype=pre')))
+    assert.equal(headers[0]!['Origin'], 'https://finance.yahoo.com')
+    assert.equal(headers.find((row) => row.Origin === 'https://www.nasdaq.com')?.Accept, 'application/json')
+
+    const cached = await enrichWithPremarket(input, new Date(liveAt.getTime() + 89_000), { fetchImpl, sleep, log })
+    assert.equal(urls.length, liveCalls)
+    assert.equal(cached.quotes.get('NVDA')?.pmPrice, 105)
+
+    const refreshed = await enrichWithPremarket(input, new Date(liveAt.getTime() + 90_000), { fetchImpl, sleep, log })
+    assert.ok(urls.length > liveCalls)
+    assert.equal(refreshed.meta.gapOk, 1)
+
+    clearPremarketCache()
+    urls.length = 0
+    const regularAt = new Date(etMs(2026, 12, 7, 10, 0))
+    const opened = await enrichWithPremarket(input, regularAt, { fetchImpl, sleep, log })
+    assert.equal(opened.meta.live, false)
+    assert.equal(opened.quotes.get('NVDA')?.openGapPct, 10)
+    const regularCalls = urls.length
+    const stillCached = await enrichWithPremarket(input, new Date(regularAt.getTime() + 60 * 60 * 1000), {
+      fetchImpl,
+      sleep,
+      log,
+    })
+    assert.equal(urls.length, regularCalls)
+    assert.equal(stillCached.quotes.get('NVDA')?.openGapPct, 10)
+    await enrichWithPremarket(input, new Date(regularAt.getTime() + PREMARKET_CONFIG.finalTtlMs), { fetchImpl, sleep, log })
+    assert.ok(urls.length > regularCalls)
+  })
+
+  test('regular session refetches until the open gap is known; after hours keeps the final print', async () => {
+    let includeOpen = false
+    const urls: string[] = []
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('1000'))
+      const bars = [bar(2026, 12, 7, 8, 0, 105)]
+      if (includeOpen) bars.push(bar(2026, 12, 7, 9, 30, 111, 110))
+      return jsonResponse(yahooChart(bars))
+    }
+    const input = [{ symbol: 'AAPL', dailyBars: [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 110, 9_000)] }]
+    const opts = { fetchImpl, sleep: async () => {}, log: () => {} }
+    const regularAt = new Date(etMs(2026, 12, 7, 10, 0))
+    const missing = await enrichWithPremarket(input, regularAt, opts)
+    assert.equal(missing.quotes.get('AAPL')?.openGapPct, null)
+    const calls = urls.length
+    await enrichWithPremarket(input, new Date(regularAt.getTime() + 1_000), opts)
+    assert.ok(urls.length > calls)
+
+    includeOpen = true
+    const filled = await enrichWithPremarket(input, new Date(regularAt.getTime() + 2_000), opts)
+    assert.equal(filled.quotes.get('AAPL')?.openGapPct, 10)
+    const afterFill = urls.length
+    await enrichWithPremarket(input, new Date(regularAt.getTime() + 3_000), opts)
+    assert.equal(urls.length, afterFill)
+
+    clearPremarketCache()
+    includeOpen = false
+    urls.length = 0
+    const afterHours = new Date(etMs(2026, 12, 7, 17, 0))
+    await enrichWithPremarket(input, afterHours, opts)
+    const afterCalls = urls.length
+    await enrichWithPremarket(input, new Date(afterHours.getTime() + 60 * 60 * 1000), opts)
+    assert.equal(urls.length, afterCalls)
+  })
+
+  test('429, HTTP 500, garbage JSON, and timeout are nulls and do not throw', async () => {
+    const sleep = async () => {}
+    const log = () => {}
+    const input = [{ symbol: 'MGNI', dailyBars: [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 100, 1_000)] }]
+    const now = new Date(etMs(2026, 12, 7, 8, 0))
+
+    let mode: '429' | '500' | 'garbage' = '429'
+    const fetchImpl: typeof fetch = async (inputUrl) => {
+      const url = String(inputUrl)
+      if (mode === 'garbage') return jsonResponse('not-json', 200)
+      const status = mode === '429' ? 429 : 500
+      if (url.includes('nasdaq.com') && mode === '429') return jsonResponse(nasdaqOk('1'))
+      return jsonResponse({ status: { rCode: status } }, status)
+    }
+
+    const limited = await enrichWithPremarket(input, now, { fetchImpl, sleep, log })
+    assert.equal(limited.meta.failed, 1)
+    assert.ok(limited.meta.http429 > 0)
+    assert.equal(limited.quotes.get('MGNI')?.pmPrice, null)
+    assert.equal(limited.quotes.get('MGNI')?.pmVolume, 1)
+    assert.equal(limited.quotes.get('MGNI')?.volumeDateAssumed, true)
+    assert.equal(limited.meta.volumeDateAssumed, 1)
+
+    clearPremarketCache()
+    mode = '500'
+    const serverError = await enrichWithPremarket(input, now, { fetchImpl, sleep, log })
+    assert.equal(serverError.meta.failed, 1)
+    assert.equal(serverError.meta.http429, 0)
+    assert.equal(serverError.quotes.get('MGNI')?.pmGapPct, null)
+    assert.equal(serverError.quotes.get('MGNI')?.pmVolume, null)
+
+    clearPremarketCache()
+    mode = 'garbage'
+    const garbage = await enrichWithPremarket(input, now, { fetchImpl, sleep, log })
+    assert.equal(garbage.meta.failed, 1)
+    assert.equal(garbage.quotes.get('MGNI')?.pmPrice, null)
+    assert.equal(garbage.quotes.get('MGNI')?.pmVolume, null)
+
+    clearPremarketCache()
+    const hanging: typeof fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal
+        const fail = () => {
+          const err = new Error('aborted')
+          err.name = 'AbortError'
+          reject(err)
+        }
+        if (!signal) return
+        if (signal.aborted) fail()
+        else signal.addEventListener('abort', fail, { once: true })
+      })
+    const timed = await enrichWithPremarket([{ symbol: 'EWTX', dailyBars: [] }], now, {
+      fetchImpl: hanging,
+      sleep,
+      log,
+      phaseTimeoutMs: 30,
+    })
+    assert.equal(timed.meta.failed, 1)
+    assert.equal(timed.quotes.get('EWTX')?.pmGapPct, null)
+    assert.equal(timed.quotes.get('EWTX')?.pmVolume, null)
+  })
+
+  test('dotted tickers skip Nasdaq and a mixed batch counts failures', async () => {
+    const urls: string[] = []
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('100'))
+      if (url.includes('BAD')) return jsonResponse({ chart: { error: { description: 'nope' } } }, 404)
+      return jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 210)]))
+    }
+    const dailyBars = [daily(2026, 12, 4, 200, 1_000), daily(2026, 12, 7, 210, 1_000)]
+    const result = await enrichWithPremarket(
+      [
+        { symbol: 'BRK.B', dailyBars },
+        { symbol: 'GOOD', dailyBars },
+        { symbol: 'BAD', dailyBars },
+      ],
+      new Date(etMs(2026, 12, 7, 8, 0)),
+      { fetchImpl, sleep: async () => {}, log: () => {} },
+    )
+    assert.equal(result.meta.attempted, 3)
+    assert.equal(result.quotes.get('BRK.B')?.pmPrice, 210)
+    assert.equal(result.quotes.get('BRK.B')?.pmVolume, null)
+    assert.equal(result.quotes.get('GOOD')?.pmVolume, 100)
+    assert.equal(result.quotes.get('BAD')?.pmPrice, null)
+    assert.equal(result.meta.failed, 1)
+    assert.equal(urls.some((url) => url.includes('BRK.B') && url.includes('nasdaq.com')), false)
+    assert.equal(urls.some((url) => url.includes('GOOD') && url.includes('nasdaq.com')), true)
+  })
+
+  test('scoreTickers fetches only names above both SMAs and survives a thrown pre-market phase', async () => {
+    const seen: string[][] = []
+    const scored = await scoreTickers(['BELOW', 'ABOVE'], {
+      loadSnapshot: async (symbol) => snapshot(symbol, symbol === 'ABOVE' ? 150 : 50, 220),
+      loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: '2099-06-15' })),
+      loadIntradayRvol: async () => new Map(),
+      loadPremarket: async (inputs) => {
+        seen.push(inputs.map((row) => row.symbol))
+        const aboveBars = inputs.find((row) => row.symbol === 'ABOVE')
+        assert.ok(aboveBars)
+        assert.equal(aboveBars.dailyBars.length, 220)
+        assert.equal(aboveBars.dailyBars[0]!.v, 2_000_000)
+        return {
+          quotes: new Map([
+            [
+              'ABOVE',
+              {
+                pmGapPct: 4.5,
+                pmPrice: 104.5,
+                pmVolume: 1000,
+                pmVolPctAdv20: 0.05,
+                pmSessionDate: '2026-12-07',
+                pmAsOf: etMs(2026, 12, 7, 8, 0),
+                pmLive: true,
+                openGapPct: null,
+                openGapDate: null,
+                volumeDateAssumed: false,
+              },
+            ],
+          ]),
+          meta: {
+            attempted: inputs.length,
+            gapOk: 1,
+            volumeOk: 1,
+            failed: 0,
+            http429: 0,
+            source: 'yahoo-chart+nasdaq',
+            sessionDate: '2026-12-07',
+            live: true,
+            durationMs: 4,
+            volumeDateAssumed: 0,
+          },
+        }
+      },
+    })
+    assert.deepEqual(seen, [['ABOVE']])
+    const above = scored.ideas.find((idea) => idea.ticker === 'ABOVE')
+    const below = scored.ideas.find((idea) => idea.ticker === 'BELOW')
+    assert.ok(above && below)
+    assert.equal(above.pmGapPct, 4.5)
+    assert.equal(above.pmVolume, 1000)
+    assert.equal(above.pmLive, true)
+    assert.equal(above.earningsDate, '2099-06-15')
+    assert.equal(below.pmGapPct, null)
+    assert.equal(below.pmVolume, null)
+    assert.equal(below.pmLive, null)
+    assert.equal(below.earningsDate, '2099-06-15')
+    assert.equal('bars' in above, false)
+    assert.equal(scored.premarket?.gapOk, 1)
+    assert.equal(scored.premarket?.live, true)
+
+    const thrown = await scoreTickers(['BELOW', 'ABOVE'], {
+      loadSnapshot: async (symbol) => snapshot(symbol, symbol === 'ABOVE' ? 150 : 50, 220),
+      loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: '2099-06-15' })),
+      loadPremarket: async () => {
+        throw new Error('pm boom')
+      },
+    })
+    assert.equal(thrown.ideas.length, 2)
+    assert.equal(thrown.premarket?.failed, 1)
+    assert.equal(thrown.premarket?.attempted, 1)
+    assert.equal(thrown.premarket?.source, 'yahoo-chart+nasdaq')
+    for (const idea of thrown.ideas) {
+      assert.equal(idea.pmGapPct, null)
+      assert.equal(idea.pmVolume, null)
+      assert.equal(idea.earningsDate, '2099-06-15')
+    }
+    const aboveThrown = thrown.ideas.find((idea) => idea.ticker === 'ABOVE') as TradingIdea
+    assert.equal(aboveThrown.pmLive, null)
+  })
+})
