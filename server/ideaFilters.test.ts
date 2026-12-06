@@ -7,6 +7,7 @@ import {
   ABOVE_200_DMA_LABEL,
   ABOVE_200_DMA_TOOLTIP,
   FILTERS_STORAGE_KEY,
+  FILTERS_STORAGE_V5_KEY,
   FILTERS_STORAGE_V1_KEY,
   FILTERS_STORAGE_V2_KEY,
   FILTERS_STORAGE_V3_KEY,
@@ -46,7 +47,7 @@ import {
   type TradingIdea,
 } from '../src/types/index.ts'
 
-function idea(partial: Partial<TradingIdea> = {}): TradingIdea {
+function idea(partial: Partial<TradingIdea> & Record<string, unknown> = {}): TradingIdea {
   return {
     ticker: 'AAA',
     name: 'Aaa Corp',
@@ -56,15 +57,13 @@ function idea(partial: Partial<TradingIdea> = {}): TradingIdea {
     aboveSma50: true,
     aboveSma10: true,
     aboveSma20: true,
-    setupStage: 'coiled',
     rvol: 2,
     avgDollarVol: 100_000_000,
     pctFrom52wHigh: -1,
-    setupType: 'Range Breakout',
-    isAPlus: false,
     earningsStatus: 'clear',
     catalyst: null,
-    characteristics: ['20MA Surfer'],
+    characteristics: ['near ATH'],
+    adrPct: 4,
     ...partial,
   } as TradingIdea
 }
@@ -322,60 +321,6 @@ test('passesFilters truth table for each normal-scan control', () => {
       pass: true,
     },
     {
-      name: 'A chip hides a name that is not A',
-      row: idea({ isA: false, isAPlus: false }),
-      f: filters({ requireA: true }),
-      pass: false,
-    },
-    {
-      name: 'A chip keeps isA, including when it is not A+',
-      row: idea({ isA: true, isAPlus: false }),
-      f: filters({ requireA: true }),
-      pass: true,
-    },
-    {
-      name: 'A+ chip hides a plain A',
-      row: idea({ isA: true, isAPlus: false }),
-      f: filters({ requireAPlus: true }),
-      pass: false,
-    },
-    {
-      name: 'A+ chip keeps isAPlus',
-      row: idea({ isA: true, isAPlus: true, isAPlusPlus: true }),
-      f: filters({ requireAPlus: true }),
-      pass: true,
-    },
-    {
-      name: 'A++ chip hides a plain A+',
-      row: idea({ isA: true, isAPlus: true, isAPlusPlus: false }),
-      f: filters({ requireAPlusPlus: true }),
-      pass: false,
-    },
-    {
-      name: 'A++ chip keeps isAPlusPlus',
-      row: idea({ isA: true, isAPlus: true, isAPlusPlus: true }),
-      f: filters({ requireAPlusPlus: true }),
-      pass: true,
-    },
-    {
-      name: 'A++ chip treats a missing flag as false',
-      row: idea({ isA: true, isAPlus: true }),
-      f: filters({ requireAPlusPlus: true }),
-      pass: false,
-    },
-    {
-      name: 'both quality chips off does not filter on the flags',
-      row: idea({ isA: false, isAPlus: false }),
-      f: filters({ requireA: false, requireAPlus: false }),
-      pass: true,
-    },
-    {
-      name: 'both quality chips keep A+ and also plain A',
-      row: idea({ isA: true, isAPlus: false }),
-      f: filters({ requireA: true, requireAPlus: true }),
-      pass: true,
-    },
-    {
       name: 'earnings status hides avoid',
       row: idea({ earningsStatus: 'avoid' }),
       f: filters({ earningsStatuses: ['clear'] }),
@@ -624,11 +569,17 @@ test('migrateStoredFilters fills requireAbove200 and rejects bad shapes', () => 
   assert.equal(migrateStoredFilters({ maxExtensionAdr50: 3 }).maxExtensionAdr50, 3)
   assert.equal(migrateStoredFilters({ maxExtensionAdr50: null }).maxExtensionAdr50, null)
   assert.equal(migrateStoredFilters({ maxExtensionAdr50: '2' }).maxExtensionAdr50, 5)
-  assert.equal(migrateStoredFilters({ aPlusOnly: true }).requireAPlus, true)
-  assert.equal(migrateStoredFilters({ aPlusOnly: true }).requireA, false)
-  assert.equal(migrateStoredFilters({ aPlusOnly: false }).requireAPlus, false)
-  assert.equal(migrateStoredFilters({ aPlusOnly: true, requireAPlus: false }).requireAPlus, false)
-  assert.equal(migrateStoredFilters({ requireA: true }).requireA, true)
+  const droppedGrades = migrateStoredFilters({
+    aPlusOnly: true,
+    requireA: true,
+    requireAPlus: true,
+    requireAPlusPlus: true,
+  })
+  assert.equal('requireA' in droppedGrades, false)
+  assert.equal('requireAPlus' in droppedGrades, false)
+  assert.equal('requireAPlusPlus' in droppedGrades, false)
+  assert.equal('aPlusOnly' in droppedGrades, false)
+  assert.equal(passesFilters(idea(), droppedGrades), true)
   assert.equal(migrateStoredFilters({}).maxPctFromHigh, null)
   assert.equal(migrateStoredFilters({ maxPctFromHigh: 100 }).maxPctFromHigh, null)
   assert.equal(migrateStoredFilters({ maxPctFromHigh: 150 }).maxPctFromHigh, null)
@@ -702,9 +653,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
     ),
     0,
   )
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireA: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireAPlus: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireAPlusPlus: true }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxPctFromHigh: 10 }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxPctFromHigh: null }), 0)
   assert.equal(DEFAULT_FILTERS.maxPctFromHigh, null)
@@ -757,13 +705,10 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(GROUP_VIEW_DEFAULT_FILTERS.maxExtensionAdr50, GROUP_VIEW_MAX_EXTENSION_ADR50)
   assert.equal(GROUP_VIEW_DEFAULT_FILTERS.maxExtensionAdr50, 4)
   assert.ok((MAX_EXTENSION_ADR50_PRESETS as readonly number[]).includes(GROUP_VIEW_MAX_EXTENSION_ADR50))
-  assert.equal(showAll.requireA, false)
-  assert.equal(showAll.requireAPlus, false)
-  assert.equal(showAll.requireAPlusPlus, false)
-  assert.equal(DEFAULT_FILTERS.requireAPlusPlus, false)
-  assert.equal(GROUP_VIEW_DEFAULT_FILTERS.requireAPlusPlus, false)
-  assert.equal(DEFAULT_FILTERS.requireA, false)
-  assert.equal(DEFAULT_FILTERS.requireAPlus, false)
+  assert.equal('requireA' in showAll, false)
+  assert.equal('requireAPlus' in showAll, false)
+  assert.equal('requireAPlusPlus' in DEFAULT_FILTERS, false)
+  assert.equal('requireAPlusPlus' in GROUP_VIEW_DEFAULT_FILTERS, false)
   assert.equal(showAll.hasCatalyst, false)
   assert.equal(showAll.search, '')
   assert.equal(showAll.earningsStatuses.length, ALL_EARNINGS_STATUSES.length)
@@ -884,11 +829,9 @@ test('UI copy and README use the single > 200 SMA filter label', () => {
   const table = readFileSync(resolve(root, 'src/components/IdeasTable.tsx'), 'utf8')
   const readme = readFileSync(resolve(root, 'README.md'), 'utf8')
   assert.equal(ABOVE_200_DMA_LABEL, '> 200 SMA')
-  assert.match(ABOVE_200_DMA_TOOLTIP, /Price above the 200-day SMA — below-200 names are not valid setups/)
-  assert.match(
-    ABOVE_200_DMA_TOOLTIP,
-    /normal scan prefilters below-200 names server-side; toggle off only reveals names present in the payload, group view includes them/,
-  )
+  assert.match(ABOVE_200_DMA_TOOLTIP, /Price above the 200-day SMA/)
+  assert.match(ABOVE_200_DMA_TOOLTIP, /Turn it off to show them/)
+  assert.match(ABOVE_200_DMA_TOOLTIP, /Group view includes them/)
   assert.match(bar, /ABOVE_200_DMA_LABEL/)
   assert.match(bar, /ABOVE_200_DMA_TOOLTIP/)
   assert.equal(SHOW_ALL_GROUP_LABEL, 'Show all (incl. below 200 DMA)')
@@ -908,6 +851,7 @@ test('UI copy and README use the single > 200 SMA filter label', () => {
   assert.doesNotMatch(bar, /opacity-40/)
   assert.match(readme, /## Search/)
   assert.doesNotMatch(readme, /Search & Show all setups/)
+  assert.match(readme, /qm\.scanFilters\.v6/)
   assert.match(readme, /qm\.scanFilters\.v5/)
   assert.match(readme, /qm\.scanFilters\.v3/)
   assert.match(readme, /GET \/api\/market\/idea\/:symbol/)
@@ -952,7 +896,7 @@ test('UI copy and README use the single > 200 SMA filter label', () => {
   assert.match(readme, /ONE filter/)
   assert.match(
     readme,
-    /normal scan prefilters below-200 names server-side; toggle off only reveals names present in the payload, group view includes them/,
+    /scores names below the 200-day and 50-day SMAs and keeps them in the payload/,
   )
 })
 
@@ -1043,7 +987,43 @@ test('stored scan filters drop surfer, stage, and setup keys on the way to v5', 
   assert.doesNotThrow(() => loadStoredScanFilters(corrupt))
   assert.equal(loadStoredScanFilters(corrupt).minRvol, DEFAULT_FILTERS.minRvol)
   assert.ok(corrupt.getItem(FILTERS_STORAGE_V1_KEY))
-  assert.equal(loadStoredScanFilters(null).requireAPlusPlus, false)
+  assert.equal('requireAPlusPlus' in loadStoredScanFilters(null), false)
+})
+
+test('v5 scan filters drop grade chips so they cannot stay active', () => {
+  const store = memoryStore()
+  writeJsonTo(store, FILTERS_STORAGE_V5_KEY, {
+    ...DEFAULT_FILTERS,
+    requireA: true,
+    requireAPlus: true,
+    requireAPlusPlus: true,
+    aPlusOnly: true,
+    stages: ['coiled'],
+    setupTypes: ['Range Breakout'],
+    requireSurfer10: true,
+    showAllSetups: false,
+    minRvol: 1.2,
+    filtersVersion: 5,
+  })
+  const loaded = loadStoredScanFilters(store)
+  assert.equal(store.getItem(FILTERS_STORAGE_V5_KEY), null)
+  assert.equal('requireA' in loaded, false)
+  assert.equal('requireAPlus' in loaded, false)
+  assert.equal('requireAPlusPlus' in loaded, false)
+  assert.equal('aPlusOnly' in loaded, false)
+  assert.equal('stages' in loaded, false)
+  assert.equal('requireSurfer10' in loaded, false)
+  assert.equal(loaded.minRvol, 1.2)
+  assert.equal(loaded.requireAbove200, true)
+  assert.equal(loaded.requireSma50, true)
+  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
+  assert.equal(saved.filtersVersion, 6)
+  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v6')
+  assert.equal(saved.requireA, undefined)
+  assert.equal(saved.requireAPlus, undefined)
+  assert.equal(saved.requireAPlusPlus, undefined)
+  assert.equal(saved.aPlusOnly, undefined)
+  assert.equal(passesFilters(idea(), loaded), true)
 })
 
 test('stage, setup type, and surfer do not hide; dolvol and ext50 still do', () => {
@@ -1104,8 +1084,8 @@ test('stored scan filters promote v2 and v4 to v5 and ignore retired keys', () =
   assert.equal(store.getItem(FILTERS_STORAGE_V2_KEY), null)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
   assert.equal(saved.filtersVersion, FILTERS_STORAGE_VERSION)
-  assert.equal(FILTERS_STORAGE_VERSION, 5)
-  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v5')
+  assert.equal(FILTERS_STORAGE_VERSION, 6)
+  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v6')
   assert.equal(saved.showAllSetups, undefined)
   assert.equal(saved.setupTypes, undefined)
 
@@ -1208,7 +1188,7 @@ test('stored filters older than v4 take Min ADR% default; v4 and v5 keep explici
   assert.equal(loaded.minRvol, 1.5)
   assert.equal(store.getItem(FILTERS_STORAGE_V3_KEY), null)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as { filtersVersion: number; minAdrPct: number | null }
-  assert.equal(saved.filtersVersion, 5)
+  assert.equal(saved.filtersVersion, 6)
   assert.equal(saved.minAdrPct, 3)
 
   saveStoredScanFilters({ ...loaded, minAdrPct: null }, store)

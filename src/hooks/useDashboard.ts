@@ -17,7 +17,6 @@ import { selectGroupViewRows } from '../lib/groupView'
 import { resetLiquidityFilters, useLiquidityFilters } from '../lib/liquidityFilters'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { resetThemeFilters } from '../lib/themeFilters'
-import { stageSortRank } from '../lib/setupStage'
 import type {
   DashboardData,
   GroupPeriod,
@@ -385,7 +384,6 @@ export function useDashboard() {
   })
 
   const filteredIdeas = useMemo(() => {
-    const downtrend = data?.marketRegime?.stDirection === 'Downtrend'
     const groupSource = groupsMeta?.source ?? null
     const filterOpts = groupView
       ? { groupView: true as const, liquidity, themeFilters }
@@ -395,21 +393,11 @@ export function useDashboard() {
       : !data
         ? []
         : selectVisibleIdeas(data.ideas, filters, filterOpts).sort((a, b) => {
-            // Earnings avoid sinks to bottom (hard fail for entry)
             const ea = a.earningsStatus === 'avoid' ? 1 : 0
             const eb = b.earningsStatus === 'avoid' ? 1 : 0
             if (ea !== eb) return ea - eb
-            // Coiled + triggering first (stage rank), then score
-            const sr = stageSortRank(a.setupStage) - stageSortRank(b.setupStage)
-            if (sr !== 0) return sr
-            if (a.isAPlusPlus !== b.isAPlusPlus) return a.isAPlusPlus ? -1 : 1
-            if (a.isAPlus !== b.isAPlus) return a.isAPlus ? -1 : 1
-            if (a.isA !== b.isA) return a.isA ? -1 : 1
             if (a.kyleScore !== b.kyleScore) return b.kyleScore - a.kyleScore
             if (a.aboveSma50 !== b.aboveSma50) return a.aboveSma50 ? -1 : 1
-            // Soft deprioritize new breakouts in Downtrend: push triggering lower when equal score
-            if (downtrend && a.setupStage === 'triggering' && b.setupStage !== 'triggering') return 1
-            if (downtrend && b.setupStage === 'triggering' && a.setupStage !== 'triggering') return -1
             return b.rvol - a.rvol
           })
     const extra = tickerLookup.idea

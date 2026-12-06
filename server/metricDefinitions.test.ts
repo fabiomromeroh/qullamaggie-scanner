@@ -3,39 +3,24 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import {
-  A_CONFIG,
-  APLUS_CONFIG,
   BAR_WINDOWS,
   BASE_LENGTH_PROXY,
   EARNINGS_PROXIMITY,
   KYLE_SCORE_CONFIG,
-  LONG_BASE_MIN_SESSIONS,
   NEAR_ATH_MAX_PCT,
   NEAR_ATH_PCT,
   PRIOR_RUN_PROXY,
-  RANGE_BREAKOUT_CONFIG,
   REGIME_CONFIG,
-  SETUP_TYPE_CONFIG,
   TIGHT_DAYS_PROXY,
-  isAHeuristic,
-  isAPlusHeuristic,
-  isAPlusPlusHeuristic,
   kyleScoreHeuristic,
 } from '../src/lib/metrics.ts'
-import { RANGE_BASE_CONFIG } from '../src/lib/rangeBase.ts'
 import { INTRADAY_RVOL_CONFIG } from '../src/lib/rvolTod.ts'
 import {
   METRIC_DEFS,
-  aPlusPlusRuleText,
-  aPlusRuleText,
-  aRuleText,
   getMetricDef,
   isMetricId,
   kyleScoreRuleText,
   metricTooltipText,
-  rangeBaseRuleText,
-  stageRuleText,
-  surferRuleText,
   tightRuleText,
   type MetricId,
 } from '../src/lib/metricDefinitions.ts'
@@ -51,9 +36,7 @@ import {
   MAX_EXTENSION_ADR50_PRESETS,
   NEAR_HIGHS_PRESETS,
 } from '../src/types/index.ts'
-import { STAGE_CONFIG, setupStageHeuristic } from '../src/lib/setupStage.ts'
 import { CATALYST_CATEGORIES, CATALYST_WINDOW_HOURS } from '../src/lib/catalyst.ts'
-import { SURFER_CONFIG } from '../src/lib/surfer.ts'
 import { TIGHT_CONFIG } from '../src/lib/tightConsolidation.ts'
 import {
   FALLBACK_LEADER_NEAR_HIGH_PCT,
@@ -79,8 +62,8 @@ import {
   USER_WATCHLIST_UNDO_MS,
 } from '../src/lib/userWatchlistStore.ts'
 
-/** Ids that may live in the registry before a surface renders them. */
-const UNUSED_ALLOWLIST: readonly string[] = []
+/** stage15Missing stays in the registry. The count is always 0, so the stats line does not print it. */
+const UNUSED_ALLOWLIST: readonly string[] = ['stage15Missing']
 
 const ID_RE = /['"]([a-z][A-Za-z0-9]*)['"]/g
 
@@ -180,26 +163,13 @@ test('every metric definition has label, short, and how', () => {
 })
 
 test('tooltip text is built from the live scanner constants', () => {
-  assert.ok(metricTooltipText('surfer10').includes(surferRuleText('sma10')))
-  assert.ok(metricTooltipText('surfer20').includes(surferRuleText('sma20')))
-  assert.ok(metricTooltipText('surfer50').includes(surferRuleText('sma50')))
-  includes('surfer10', `${SURFER_CONFIG.windowSessions.sma10}`)
-  includes('surfer10', `${SURFER_CONFIG.kProximity.sma10}`)
-  includes('surfer10', `${SURFER_CONFIG.kBreak.sma10}`)
-  includes('surfer20', `${SURFER_CONFIG.kProximity.sma20}`)
-  includes('surfer20', `${SURFER_CONFIG.maxExtensionAdrMultiple}`)
-  includes('surfer50', `${SURFER_CONFIG.slopeLookback.sma50}`)
-  includes('surfer50', `${SURFER_CONFIG.windowSessions.sma50}`)
-  includes('surfer50', `${SURFER_CONFIG.kProximity.sma50}`)
-  assert.equal(metricTooltipText('surfer10').toLowerCase().includes('touch'), false)
-  assert.equal(metricTooltipText('surfer20').toLowerCase().includes('touch'), false)
-  assert.equal(metricTooltipText('surfer50').toLowerCase().includes('touch'), false)
-  assert.equal(metricTooltipText('surfer10').includes('strict filter'), false)
-  assert.equal(metricTooltipText('surfer20').includes('strict filter'), false)
-  assert.equal(metricTooltipText('surfer50').includes('strict filter'), false)
-  assert.match(metricTooltipText('surfer10'), /Badge 10S/)
-  assert.match(metricTooltipText('stageWatching'), /Stage badge/)
-  assert.match(metricTooltipText('setupRangeBreakout'), /Setup label/)
+  assert.equal(isMetricId('surfer10'), false)
+  assert.equal(isMetricId('setupStage'), false)
+  assert.equal(isMetricId('qualityA'), false)
+  assert.equal(isMetricId('aPlus'), false)
+  assert.equal(isMetricId('aPlusPlus'), false)
+  assert.equal(isMetricId('rangeBase'), false)
+  assert.equal(isMetricId('setupRangeBreakout'), false)
   assert.equal(isMetricId('filterShowAllSetups'), false)
   assert.equal(metricTooltipText('filterActiveCount').includes('Show all setups'), false)
   assert.equal(metricTooltipText('filterReset').includes('Range Breakout only'), false)
@@ -227,47 +197,11 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('catalystStatus', 'pending')
   includes('catalystStatus', 'unchecked')
 
-  assert.ok(metricTooltipText('stageTriggering').includes(stageRuleText('triggering')))
-  assert.ok(metricTooltipText('stageCoiled').includes(stageRuleText('coiled')))
-  assert.ok(metricTooltipText('stageWatching').includes(stageRuleText('watching')))
-  includes('stageTriggering', `${STAGE_CONFIG.triggerRvolNearHigh}`)
-  includes('stageTriggering', `${STAGE_CONFIG.triggerDayPctNearHigh}`)
-  includes('stageTriggering', `${STAGE_CONFIG.triggerRvolStrong}`)
-  includes('stageTriggering', `${STAGE_CONFIG.triggerDayPctStrong}`)
-  includes('stageTriggering', `${STAGE_CONFIG.triggerRvolTight}`)
-  includes('stageTriggering', `${STAGE_CONFIG.triggerDayPctTight}`)
-  includes('stageTriggering', `${STAGE_CONFIG.nearHighPct}`)
-  includes('stageCoiled', `${STAGE_CONFIG.coiledTightDaysMin}`)
-  includes('stageCoiled', `${STAGE_CONFIG.coiledPriorRunMin}`)
-  includes('stageCoiled', `${STAGE_CONFIG.nearHighTightPct}`)
-
-  assert.ok(metricTooltipText('qualityA').includes(aRuleText()))
-  includes('qualityA', `${A_CONFIG.adrMin}`)
-  includes('qualityA', `${A_CONFIG.ext50MaxAdr}`)
-  includes('qualityA', 'coiled')
-  includes('qualityA', 'Range Breakout')
-  includes('qualityA', 'tightConsolidation')
-  assert.ok(metricTooltipText('aPlus').includes(aPlusRuleText()))
-  assert.ok(metricTooltipText('aPlusPlus').includes(aPlusPlusRuleText()))
-  includes('aPlusPlus', `${LONG_BASE_MIN_SESSIONS}`)
-  includes('aPlusPlus', `${KYLE_SCORE_CONFIG.aPlusFloor}`)
   assert.equal(getMetricDef('aboveSma10').label, '> 10 SMA')
   assert.equal(getMetricDef('aboveSma20').label, '> 20 SMA')
   assert.equal(getMetricDef('aboveSma50').label, '> 50 SMA')
-  includes('aPlus', `${NEAR_ATH_MAX_PCT}`)
-  includes('aPlus', `${APLUS_CONFIG.baseQualityMin}`)
-  includes('aPlus', `${APLUS_CONFIG.rangeBaseScoreMin}`)
-  includes('aPlus', `${APLUS_CONFIG.monthSessions}`)
-  includes('aPlus', `${APLUS_CONFIG.baseQualityCap}`)
   assert.equal(NEAR_ATH_MAX_PCT, NEAR_ATH_PCT)
-  assert.ok(metricTooltipText('rangeBase').includes(rangeBaseRuleText()))
-  includes('rangeBase', `${RANGE_BASE_CONFIG.compressionMax}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.containmentMin}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.minSessions}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.above50Min}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.adrSlack}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.monthSessions}`)
-  includes('rangeBase', `${RANGE_BASE_CONFIG.yearSessions}`)
+  includes('nearAth', `${NEAR_ATH_PCT}`)
 
   assert.ok(metricTooltipText('kyleScore').includes(kyleScoreRuleText()))
   includes('kyleScore', `${KYLE_SCORE_CONFIG.below200Score}`)
@@ -277,8 +211,6 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('kyleScore', `${KYLE_SCORE_CONFIG.priorRunHigh}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.adrMin}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.adrMax}`)
-  includes('kyleScore', `${KYLE_SCORE_CONFIG.aPlusFloor}`)
-  includes('kyleScore', `${KYLE_SCORE_CONFIG.aBump}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMin}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMax}`)
 
@@ -341,23 +273,6 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('marketRegimeSt', `${REGIME_CONFIG.upSlopeMinPct}`)
   includes('marketRegimeSt', `${REGIME_CONFIG.downSlopeMaxPct}`)
   includes('marketRegimeSt', `${REGIME_CONFIG.slopeLookbackSessions}`)
-  includes('setupEpisodicPivot', `${SETUP_TYPE_CONFIG.episodicRvol}`)
-  includes('setupEpisodicPivot', `${SETUP_TYPE_CONFIG.episodicDayPct}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.adrMinPct}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.priorLegMinPct}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.rangeOverAdrMax}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.recentRangeSessions}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.higherLowsBaseSessions}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.higherLowsMinRisePct}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.pivotRadius}`)
-  includes('setupRangeBreakout', `${RANGE_BREAKOUT_CONFIG.higherLowsMinPivots}`)
-  includes('setupRangeBreakout', `${PRIOR_RUN_PROXY.runLookback}`)
-  includes('setupRangeBreakout', `${PRIOR_RUN_PROXY.baseLookback}`)
-  assert.equal(metricTooltipText('setupRangeBreakout').includes('8%'), false)
-  assert.equal(metricTooltipText('setupRangeBreakout').includes('RVOL >= 1.2'), false)
-  assert.equal(metricTooltipText('setupRangeBreakout').includes('RVOL ≥ 1.2'), false)
-  assert.equal('rangeHighPct' in SETUP_TYPE_CONFIG, false)
-  assert.equal('rangeRvol' in SETUP_TYPE_CONFIG, false)
   includes('nearAth', `${NEAR_ATH_PCT}`)
   includes('groupPerf1d', `${PERIOD_SESSIONS['1w']}`)
   includes('groupPerf1w', `${PERIOD_SESSIONS['1w']}`)
@@ -424,60 +339,8 @@ test('tooltip placement clamps and flips', () => {
   assert.equal(neither.placement, 'below')
 })
 
-test('stage, A+, and kyle score boundaries stay on the exported constants', () => {
-  const coiled = {
-    aboveSma200: true,
-    aboveSma10: true,
-    aboveSma20: false,
-    pctFrom52wHigh: -STAGE_CONFIG.nearHighPct,
-    tightDays: STAGE_CONFIG.coiledTightDaysMin,
-    rvol: 1,
-    dayPct: 0,
-    priorRunPct: STAGE_CONFIG.coiledPriorRunMin,
-    tightConsolidation: false,
-  }
-  assert.equal(setupStageHeuristic(coiled), 'coiled')
-  assert.equal(
-    setupStageHeuristic({ ...coiled, tightDays: STAGE_CONFIG.coiledTightDaysMin - 1 }),
-    'watching',
-  )
-  assert.equal(
-    setupStageHeuristic({
-      ...coiled,
-      rvol: STAGE_CONFIG.triggerRvolNearHigh,
-      dayPct: STAGE_CONFIG.triggerDayPctNearHigh,
-      pctFrom52wHigh: -STAGE_CONFIG.nearHighPct,
-    }),
-    'triggering',
-  )
-  assert.equal(
-    setupStageHeuristic({
-      ...coiled,
-      pctFrom52wHigh: -50,
-      tightDays: 0,
-      priorRunPct: 0,
-      aboveSma10: false,
-      aboveSma20: false,
-      rvol: STAGE_CONFIG.triggerRvolStrong,
-      dayPct: STAGE_CONFIG.triggerDayPctStrong,
-    }),
-    'triggering',
-  )
-  assert.equal(
-    setupStageHeuristic({
-      ...coiled,
-      rvol: STAGE_CONFIG.triggerRvolTight,
-      dayPct: STAGE_CONFIG.triggerDayPctTight,
-      pctFrom52wHigh: -STAGE_CONFIG.nearHighTightPct,
-      tightDays: 0,
-      priorRunPct: 0,
-      aboveSma10: false,
-      aboveSma20: false,
-    }),
-    'triggering',
-  )
-
-  const sample = {
+test('kyle score boundaries stay on the exported constants', () => {
+  const stacked = {
     aboveSma200: true,
     aboveSma50: true,
     aboveSma10: true,
@@ -486,33 +349,23 @@ test('stage, A+, and kyle score boundaries stay on the exported constants', () =
     rvol: 1.6,
     adrPct: 3,
     priorRunPct: 40,
-    extensionAdr50: 1,
-    setupStage: 'coiled' as const,
-    setupType: 'Range Breakout' as const,
-    tightConsolidation: true,
-    rangeBaseOk: false,
-    earningsStatus: 'clear' as const,
-    hasCatalyst: true,
-    catalystStatus: 'checked' as const,
-    baseLengthDays: 63,
-    rangeBaseLengthSessions: 0,
-    rangeBaseScore: 0.2,
   }
-  assert.equal(isAHeuristic(sample), true)
-  assert.equal(isAPlusHeuristic(sample), true)
-  assert.equal(isAPlusPlusHeuristic(sample), true)
-  assert.equal(isAPlusPlusHeuristic({ ...sample, baseLengthDays: LONG_BASE_MIN_SESSIONS - 1 }), false)
-  assert.equal(isAHeuristic({ ...sample, tightConsolidation: false }), false)
-  assert.equal(isAHeuristic({ ...sample, setupType: 'Continuation' }), false)
-  assert.equal(kyleScoreHeuristic({ ...sample, isA: true, isAPlus: true }), 5)
+  assert.equal(kyleScoreHeuristic(stacked), KYLE_SCORE_CONFIG.clampMax)
   assert.equal(
-    kyleScoreHeuristic({ ...sample, aboveSma200: false, isA: false, isAPlus: false }),
+    kyleScoreHeuristic({ ...stacked, aboveSma200: false }),
     KYLE_SCORE_CONFIG.below200Score,
   )
-  assert.equal(isAHeuristic({ ...sample, adrPct: A_CONFIG.adrMin - 0.1 }), false)
-  assert.equal(isAPlusHeuristic({ ...sample, adrPct: A_CONFIG.adrMin - 0.1 }), false)
-  assert.equal(isAHeuristic({ ...sample, earningsStatus: 'avoid' }), false)
-  assert.equal(isAPlusHeuristic({ ...sample, hasCatalyst: false }), false)
+  const bare = {
+    aboveSma200: true,
+    aboveSma50: false,
+    aboveSma10: false,
+    aboveSma20: false,
+    pctFrom52wHigh: -40,
+    rvol: 0.5,
+    adrPct: 1,
+    priorRunPct: 0,
+  }
+  assert.equal(kyleScoreHeuristic(bare), KYLE_SCORE_CONFIG.base)
 })
 
 test('MetricTip source keeps one shared portal and a focusable trigger', () => {

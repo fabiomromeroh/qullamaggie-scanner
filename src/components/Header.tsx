@@ -5,7 +5,6 @@ import { MetricTip } from './MetricTip'
 interface HeaderProps {
   asOf: string
   ideaCount: number
-  aPlusCount: number
   onRefresh: () => void
   loading: boolean
   source?: 'live' | 'demo'
@@ -15,14 +14,11 @@ interface HeaderProps {
   stage15Count?: number
   shortlistCount?: number
   emergencyFallback?: boolean
-  coiledCount?: number
-  triggeringCount?: number
 }
 
 export function Header({
   asOf,
   ideaCount,
-  aPlusCount,
   onRefresh,
   loading,
   source,
@@ -32,8 +28,6 @@ export function Header({
   stage15Count,
   shortlistCount,
   emergencyFallback,
-  coiledCount,
-  triggeringCount,
 }: HeaderProps) {
   const downtrend = marketRegime?.stDirection === 'Downtrend'
   const asOfLabel = (() => {
@@ -60,7 +54,7 @@ export function Header({
               Qullamaggie Ideas
             </h1>
             <p className="hidden text-[11px] text-terminal-muted sm:block">
-              Group RS → range setups → A+ with catalyst · US equities · Kyle-style proxies (bars)
+              Group RS → liquid leaders · US equities · Kyle-style proxies (bars)
             </p>
           </div>
         </div>
@@ -96,7 +90,7 @@ export function Header({
                     id="marketRegimeWarn"
                     className="rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] text-terminal-amber"
                   >
-                    Soft warn · breakouts deprioritized
+                    Soft warn · QQQ downtrend
                   </MetricTip>
                 ) : null}
                 <span className="text-terminal-border-bright">|</span>
@@ -145,26 +139,6 @@ export function Header({
             <MetricTip id="shownCount">
               Shown <span className="text-terminal-fg">{ideaCount}</span>
             </MetricTip>
-            {typeof coiledCount === 'number' ? (
-              <>
-                <span className="text-terminal-border-bright">|</span>
-                <MetricTip id="stageCoiled" className="text-terminal-purple">
-                  Coil {coiledCount}
-                </MetricTip>
-              </>
-            ) : null}
-            {typeof triggeringCount === 'number' ? (
-              <>
-                <span className="text-terminal-border-bright">|</span>
-                <MetricTip id="stageTriggering" className="text-terminal-amber">
-                  Trig {triggeringCount}
-                </MetricTip>
-              </>
-            ) : null}
-            <span className="text-terminal-border-bright">|</span>
-            <MetricTip id="aPlus">
-              A+ <span className="text-terminal-a-plus">{aPlusCount}</span>
-            </MetricTip>
             <span className="text-terminal-border-bright">|</span>
             <MetricTip id="asOf" extra={source === 'live' ? 'Live' : source}>
               As of {asOfLabel} IST
@@ -187,26 +161,6 @@ export function Header({
         <MetricTip id="shownCount">
           Shown <span className="text-terminal-fg">{ideaCount}</span>
         </MetricTip>
-        <span className="text-terminal-border-bright">·</span>
-        <MetricTip id="aPlus">
-          A+ <span className="text-terminal-a-plus">{aPlusCount}</span>
-        </MetricTip>
-        {typeof coiledCount === 'number' ? (
-          <>
-            <span className="text-terminal-border-bright">·</span>
-            <MetricTip id="stageCoiled" className="text-terminal-purple">
-              Coil {coiledCount}
-            </MetricTip>
-          </>
-        ) : null}
-        {typeof triggeringCount === 'number' ? (
-          <>
-            <span className="text-terminal-border-bright">·</span>
-            <MetricTip id="stageTriggering" className="text-terminal-amber">
-              Trig {triggeringCount}
-            </MetricTip>
-          </>
-        ) : null}
         {marketRegime ? (
           <>
             <span className="text-terminal-border-bright">·</span>

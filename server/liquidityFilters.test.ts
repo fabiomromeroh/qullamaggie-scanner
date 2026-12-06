@@ -96,13 +96,10 @@ test('scanner $20M toggle coexists with Min DolVol (stricter floor wins)', () =>
     aboveSma50: true,
     aboveSma10: true,
     aboveSma20: true,
-    setupStage: 'coiled',
     rvol: 2,
     price: 20,
     avgDollarVol: 25_000_000,
     pctFrom52wHigh: -1,
-    setupType: 'Range Breakout',
-    isAPlus: false,
     earningsStatus: 'clear',
     catalyst: null,
   } as TradingIdea

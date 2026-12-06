@@ -1,13 +1,3 @@
-export type SetupType = 'Range Breakout' | 'Episodic Pivot' | 'Continuation'
-
-/**
- * Setup readiness stage (derived from Kyle-style proxies).
- * - watching: above 200 SMA, building base / on radar
- * - coiled: tight days + near highs + MA surfer
- * - triggering: elevated RVOL / breakout-day heuristic
- */
-export type SetupStage = 'watching' | 'coiled' | 'triggering'
-
 /**
  * Earnings proximity (critical trading rule).
  * - avoid: same day or next trading day (hard fail for entry)
@@ -29,14 +19,7 @@ export interface MarketRegime {
 }
 
 /** Characteristics-style tags derived from live bars / catalyst text. */
-export type CharacteristicTag =
-  | '10MA Surfer'
-  | '20MA Surfer'
-  | '50MA Surfer'
-  | 'near ATH'
-  | 'Earnings'
-  | 'GAP'
-  | 'Below 200MA'
+export type CharacteristicTag = 'near ATH' | 'Earnings' | 'GAP' | 'Below 200MA'
 
 export interface IndustryGroup {
   id: string
@@ -130,12 +113,12 @@ export interface ScanFreshness {
    */
   barsAsOf: string | null
   /**
-   * Tickers in the stage-1 universe before SMA filtering.
+   * Tickers in the stage-1 universe before the stage-1 cap.
    * Leading-groups scans use the unique top-12 member count before the stage-1 cap.
    * Null when that count was not recorded.
    */
   universeSize: number | null
-  /** Tickers that reached deep scoring (stage 1.5 survivors / shortlist). */
+  /** Tickers sent to deep scoring (the Stage-1 list, including names below the 200 and 50 SMAs). */
   scannedCount: number | null
   /** Ideas returned (scan hits). */
   passedCount: number | null
@@ -255,7 +238,8 @@ export interface TradingIdea {
   /**
    * Effective relative volume. Time-of-day RVOL when `rvolSource` is `tod`,
    * otherwise the 10-day daily fallback (`rvolDaily10`). Filters, kyleScore,
-   * Episodic Pivot, catalyst candidates, and sorting read this field.
+   * catalyst candidates, and sorting read this field. The time-of-day pass
+   * runs only for names above both the 200-day and 50-day SMAs.
    */
   rvol: number
   /** Latest daily volume / average of the prior 20 sessions. Not the effective value. */
@@ -289,7 +273,6 @@ export interface TradingIdea {
    * Null when price ≤ 0, sma50 is missing/non-finite, or adrPct ≤ 0. Rounded to 2 decimals.
    */
   extensionAdr50: number | null
-  setupType: SetupType
   /**
    * Display string for the top catalyst headline. The scan stores null;
    * the server fills this when it merges a checked news result.
@@ -325,24 +308,7 @@ export interface TradingIdea {
    * scan universe.
    */
   outsideScan?: boolean
-  /**
-   * Constructive setup. No catalyst required. A+ implies A.
-   * See `isAHeuristic` in src/lib/metrics.ts.
-   */
-  isA: boolean
-  /**
-   * A, plus a checked catalyst, the near-ATH band, and a longer base.
-   * Pending or unchecked catalyst status is not a catalyst. See `isAPlusHeuristic`.
-   */
-  isAPlus: boolean
-  /**
-   * A+ whose base is at least {@link LONG_BASE_MIN_SESSIONS} sessions
-   * (max of baseLengthDays and range-base lengthSessions). See `isAPlusPlusHeuristic`.
-   * Implies isAPlus and isA. Kyle score uses the A+ floor.
-   */
-  isAPlusPlus: boolean
   notes: string
-  whyQualifies: string
   suggestedEntry: number | null
   suggestedStop: number | null
   sparkline: SparkPoint[]
@@ -374,16 +340,11 @@ export interface TradingIdea {
   dollarVolume: number
   /**
    * Heuristic quality 3–5 (not Kyle's official Rating).
-   * Used for sorting; A+ implies high score.
+   * Below the 200-day SMA the score is 1. Used for sorting. It does not read a grade.
    */
   kyleScore: number
   /** Characteristics-style badges (never invent Earnings/GAP without catalyst text). */
   characteristics: CharacteristicTag[]
-  /**
-   * Setup readiness: watching | coiled | triggering.
-   * Only set when aboveSma200; below 200 → excluded from scan results.
-   */
-  setupStage: SetupStage
   /** ~126 trading-day performance (close vs ~6 months ago). */
   perf6M: number
   /** ISO date (YYYY-MM-DD) of next earnings, if known. */
@@ -393,21 +354,8 @@ export interface TradingIdea {
   /** avoid = same/next trading day; alert ≈ 2 days; clear otherwise. */
   earningsStatus: EarningsStatus
   /**
-   * Strict 10MA surfer: price rides SMA10 within an ADR-scaled distance
-   * (see src/lib/surfer.ts). Distinct from `aboveSma10` (price merely above the SMA).
-   */
-  surfer10: boolean
-  surfer20: boolean
-  surfer50: boolean
-  /** ADR-relative distance, near-bar count, slope, and recovery per MA. */
-  surferDetail?: {
-    sma10: SurferMaSnapshot
-    sma20: SurferMaSnapshot
-    sma50: SurferMaSnapshot
-  }
-  /**
    * Strict tight consolidation (see src/lib/tightConsolidation.ts).
-   * Requires price above the 50-day and 200-day SMAs. Independent of surfer.
+   * Requires price above the 50-day and 200-day SMAs.
    */
   tightConsolidation: boolean
   /** Compact ratios for the Tight badge tooltip and detail panel. */
@@ -421,76 +369,6 @@ export interface TradingIdea {
     aboveSma200: boolean
     failedReasons?: string[]
   }
-  /**
-   * Range Breakout gate values from the same pass as setupType.
-   * `passed` means all five gates passed. Episodic Pivot is still applied
-   * first, so `passed` can be true when setupType is Episodic Pivot.
-   */
-  rangeBreakoutDetail?: RangeBreakoutDetail
-  /**
-   * 0–1 range-base score from src/lib/rangeBase.ts.
-   * 0 when the series cannot be scored. The A+ base gate can read this.
-   */
-  rangeBaseScore: number
-  /**
-   * Range-base gate values. `ok` is the constructive path used by isA.
-   * `lengthSessions` is 0 when no window cleared containment, the 50 SMA
-   * fraction, the band-width cap, and the minimum length.
-   */
-  rangeBaseDetail?: RangeBaseDetail
-}
-
-/**
- * Range base that tolerates imperfect highs and lows.
- * `compression` is recentRangePct / adrPct over the recent window (null when ADR% is not positive).
- * `containment` is the fraction of newer-half bars inside the older-half band plus ADR slack.
- * `lengthScore` is 0–1 on a log scale from a month of sessions to a year.
- */
-export interface RangeBaseDetail {
-  ok: boolean
-  /** 0–1. Higher-low bonus included, then clamped. */
-  score: number
-  compression: number | null
-  containment: number
-  lengthSessions: number
-  lengthScore: number
-  above50Frac: number
-  higherLows: boolean
-  failedReasons: string[]
-}
-
-/** Which higher-low check passed. Half-window wins when both pass. */
-export type HigherLowsRule = 'half' | 'swing'
-
-/** Stored on the idea so the detail panel can show each Range Breakout gate. */
-export interface RangeBreakoutDetail {
-  adrPct: number
-  aboveSma50: boolean
-  priorRunPct: number
-  /** (max high − min low) / latest close × 100 over recentRangeSessions. Null if it cannot be computed. */
-  recentRangePct: number | null
-  /** recentRangePct / adrPct. Null when ADR% is not positive. Rounded to 2 decimals; the gate uses this value. */
-  rangeOverAdr: number | null
-  hasHigherLows: boolean
-  /** `half` when the floor rose, else `swing` when the staircase rose, else null. */
-  higherLowsRule: HigherLowsRule | null
-  passed: boolean
-}
-
-/** One MA on `surferDetail`. Mirrors src/lib/surfer.ts without importing it (cycle). */
-export interface SurferMaSnapshot {
-  ok: boolean
-  distancePct: number
-  distanceAdr: number
-  nearBars: number
-  windowBars: number
-  minDistancePct: number
-  maxCloseBelowPct: number
-  recovered: boolean
-  slopePct: number
-  adrPct: number
-  proximityPct: number
-  reason?: string
 }
 
 /** Coverage of the 48h catalyst lookup. Attached at response time, not in the scan file. */
@@ -516,11 +394,11 @@ export interface DashboardData {
   marketRegime?: MarketRegime | null
   /** Scan universe size attempted (live). */
   scanUniverseSize?: number
-  /** Symbols that returned a valid above-200 idea. */
+  /** Symbols that returned an idea with enough history, including names below the 200-day SMA. */
   scanHitCount?: number
   /** Fetch failures during scan. */
   scanFailCount?: number
-  /** Excluded solely for failing 200 SMA. */
+  /** Scored ideas whose bar-based price is not above the 200-day SMA. They stay in the payload. */
   scanBelow200Count?: number
   /** Stage-1 universe source (`leading-groups-top12`, Yahoo, or emergency). */
   stage1Source?: string
@@ -529,19 +407,26 @@ export interface DashboardData {
    * `null` when that build failed and the Yahoo path ran.
    */
   leadingGroupsMeta?: LeadingGroupsMeta | null
-  /** Stage-1 ticker count before SMA prefilter. */
+  /** Stage-1 ticker count sent to deep scoring. */
   stage1Count?: number
-  /** Stage 1.5 survivors (above 200 SMA AND above 50 SMA via Yahoo quotes). */
+  /**
+   * Scored names above both the 200-day and 50-day SMAs (bar flags from
+   * computeIdeaMetrics). Not a prefilter survivor count.
+   */
   stage15Count?: number
-  /** Deep-scan shortlist size (usually == stage15Count). */
+  /** Names sent through deep scoring (the Stage-1 list). */
   shortlistCount?: number
+  /** Ideas computeIdeaMetrics returned. Same as scanHitCount. */
+  scoredCount?: number
+  /** Same count as stage15Count. Logged so a live scan can be compared with the old prefilter. */
+  aboveBothSmaCount?: number
   /** True when Stage-1 Yahoo failed and emergency SCAN_UNIVERSE was used. */
   emergencyFallback?: boolean
   /** Last full scan wall time in ms. */
   scanDurationMs?: number
   /** Stage-1 filter snapshot for UI/debug. */
   stage1Filters?: Record<string, unknown>
-  /** Stage 1.5 SMA prefilter snapshot. */
+  /** How the 200/50 SMA counts on this payload were produced (bar flags, not a quote prefilter). */
   stage15Filters?: Record<string, unknown>
   stage15BelowSma200Count?: number
   stage15BelowSma50Count?: number
@@ -575,7 +460,7 @@ export type MaxExtensionAdr50Preset = (typeof MAX_EXTENSION_ADR50_PRESETS)[numbe
 
 /**
  * Min ADR% presets for the ADR% filter. Labelled "> N" in the UI but the gate
- * is inclusive (adrPct >= N) to match the existing ADR% >= 3 Range Breakout rule.
+ * is inclusive (adrPct >= N).
  */
 export const MIN_ADR_PCT_PRESETS = [3, 4, 5, 6] as const
 
@@ -609,28 +494,9 @@ export interface IdeaFilters {
   /**
    * Hide names whose ADR% is below this value (inclusive: adrPct >= N passes).
    * `null` is Any. Presets {@link MIN_ADR_PCT_PRESETS}; default
-   * {@link DEFAULT_MIN_ADR_PCT}. Independent of the Range Breakout (ADR% >= 3)
-   * and A (ADR% >= 2.5) gates. A row without a finite adrPct is kept.
+   * {@link DEFAULT_MIN_ADR_PCT}. A row without a finite adrPct is kept.
    */
   minAdrPct: number | null
-  /**
-   * Keep rows with `isA`. Off by default.
-   * Combined with `requireAPlus` and `requireAPlusPlus` as a union: a row
-   * stays if it matches any selected tier. All off means no quality filter.
-   * A+ implies A, and A++ implies A+, so the wider chip already includes
-   * the stricter tier.
-   */
-  requireA: boolean
-  /**
-   * Keep rows with `isAPlus` (includes A++). Off by default.
-   * A stored `aPlusOnly: true` migrates here.
-   */
-  requireAPlus: boolean
-  /**
-   * Keep rows with `isAPlusPlus` only. Off by default.
-   * The A+ chip still keeps these rows because isAPlus stays true.
-   */
-  requireAPlusPlus: boolean
   hasCatalyst: boolean
   /**
    * Above 200 DMA: require price above the 200-day SMA (`aboveSma200`).
@@ -650,13 +516,6 @@ export interface IdeaFilters {
   groupId: string | null
   search: string
 }
-
-/** Classification labels. Not a scanner filter. */
-export const ALL_SETUP_TYPES: SetupType[] = [
-  'Range Breakout',
-  'Episodic Pivot',
-  'Continuation',
-]
 
 export const ALL_EARNINGS_STATUSES: EarningsStatus[] = ['clear', 'alert', 'avoid']
 
@@ -684,9 +543,6 @@ export const DEFAULT_FILTERS: IdeaFilters = {
   maxExtensionAdr50: 5,
   /** ADR% >= 3 (shown as "> 3"). Group view uses the same default. */
   minAdrPct: DEFAULT_MIN_ADR_PCT,
-  requireA: false,
-  requireAPlus: false,
-  requireAPlusPlus: false,
   hasCatalyst: false,
   requireAbove200: true,
   requireSma50: true,
@@ -704,9 +560,7 @@ export const DEFAULT_FILTERS: IdeaFilters = {
  * members. Above 200 DMA stays on. Min DolVol uses
  * {@link DEFAULT_MIN_AVG_DOLLAR_VOL}. Max ADR extension from 50 SMA is
  * {@link GROUP_VIEW_MAX_EXTENSION_ADR50}.
- * Stage, setup type, and surfer badges are display-only and are not gates.
- *
- * Group-view filters are not persisted (`qm.scanFilters.v5` stores the normal
+ * Group-view filters are not persisted (`qm.scanFilters.v6` stores the normal
  * scan only). Opening or changing a group resets this object via
  * applyFilterChange, so no storage migration is needed.
  */
@@ -720,9 +574,6 @@ export const GROUP_VIEW_DEFAULT_FILTERS: IdeaFilters = {
    */
   maxExtensionAdr50: GROUP_VIEW_MAX_EXTENSION_ADR50,
   minAdrPct: DEFAULT_MIN_ADR_PCT,
-  requireA: false,
-  requireAPlus: false,
-  requireAPlusPlus: false,
   requireAbove200: true,
   requireSma50: false,
   requireSma10: false,

@@ -1,14 +1,17 @@
 /**
- * Three-stage US liquid equity scan.
+ * US liquid equity scan.
  * Stage 1: members of the top-12 Finviz leading groups for the selected period.
  *          Yahoo screener if that universe cannot be built (universe floor
  *          price ≥ $1 and avg vol ≥ 100K; $5 / 100K / $20M are client UI toggles).
- * Stage 1.5: cheap Yahoo quote SMA prefilter (above 200 AND above 50).
- * Stage 2: deep Kyle/Qullamaggie metrics on survivors (Yahoo-first cascade).
+ * Stage 2: deep Kyle/Qullamaggie metrics on every Stage 1 name with at least
+ *          200 daily bars. aboveSma200 / aboveSma50 are bar flags. The client
+ *          chips hide names below those averages. Names below either average
+ *          skip the intraday RVOL pass and the catalyst lookup.
  */
 import type { GroupPeriod, IndustryGroup, IntradayRvolMeta, LeadingGroupsMeta, ScanFreshness, TradingIdea } from '../src/types/index.ts'
 import { barsAsOfFromEpochs } from '../src/lib/scanFreshness.ts'
 import {
+  aboveBothSma,
   applyEarningsToIdea,
   applyIntradayRvol,
   computeIdeaMetrics,
@@ -20,7 +23,6 @@ import { FALLBACK_LEADER_NEAR_HIGH_PCT } from '../src/lib/groupPeriod.ts'
 import {
   fetchEarningsBatch,
   fetchSymbolSnapshot,
-  runSmaPrefilter,
   type SymbolSnapshot,
 } from './marketProxy.ts'
 import {
@@ -91,16 +93,22 @@ export interface ScoreTickersOptions {
   /** Per-symbol name and industry when the caller already knows them. */
   describe?: (symbol: string) => { name: string; groupId: string; groupName: string }
   /**
-   * Default false: names below the 200 SMA are counted and dropped before the
-   * earnings pass, matching the full scan. Group drill-down sets true so those
-   * names are returned and flagged (`aboveSma200` false, tag `Below 200MA`).
-   */
-  includeBelowSma200?: boolean
-  /**
    * Full scan only. Group drill-down leaves this off and stays on the daily
-   * fallback (`rvolSource: 'daily'`). Runs after metrics and before earnings.
+   * fallback (`rvolSource: 'daily'`). Only names above both the 200-day and
+   * 50-day SMAs are fetched. The rest keep the daily 10-day RVOL.
    */
   intradayRvol?: boolean
+  /** Test seam. Production uses fetchSymbolSnapshot. */
+  loadSnapshot?: (symbol: string) => Promise<SymbolSnapshot>
+  /** Test seam. Production uses enrichWithIntradayRvol. */
+  loadIntradayRvol?: (
+    symbols: string[],
+    asOf: Date,
+  ) => Promise<Map<string, { rvolTod: number | null; reason?: string }>>
+  /** Test seam. Production uses fetchEarningsBatch. */
+  loadEarnings?: (
+    symbols: string[],
+  ) => Promise<Array<{ symbol: string; earningsDate: string | null }>>
 }
 
 export interface ScoreTickersResult {
@@ -113,15 +121,15 @@ export interface ScoreTickersResult {
   intradayRvol?: IntradayRvolMeta
   /**
    * Unix milliseconds of the last daily bar on each symbol `computeIdeaMetrics`
-   * scored, including names later dropped for the 200 SMA. `DailyBar.t` is
-   * unix seconds; this value is that max `t` × 1000. Metrics are unchanged.
+   * scored. `DailyBar.t` is unix seconds; this value is that max `t` × 1000.
    */
   lastBarEpochMs?: number[]
 }
 
 /**
  * Stage-2 scoring used by the full scan and by group drill-down:
- * fetchSymbolSnapshot → computeIdeaMetrics → fetchEarningsBatch / applyEarningsToIdea.
+ * snapshot → computeIdeaMetrics → earnings batch.
+ * Names below the 200-day SMA stay in the result (`aboveSma200` false).
  * Concurrency and gap are the scan's STAGE2_* settings. Snapshot cache in
  * marketProxy is reused when a symbol was fetched recently.
  */
@@ -129,12 +137,13 @@ export async function scoreTickers(
   symbols: string[],
   opts?: ScoreTickersOptions,
 ): Promise<ScoreTickersResult> {
-  const includeBelow = opts?.includeBelowSma200 === true
+  const loadSnapshot =
+    opts?.loadSnapshot ?? ((symbol: string) => fetchSymbolSnapshot(symbol, { preferYahoo: true }))
   const settled = await mapPool(
     symbols,
     STAGE2_CONCURRENCY,
     async (symbol) => {
-      const snap = await fetchSymbolSnapshot(symbol, { preferYahoo: true })
+      const snap = await loadSnapshot(symbol)
       const described = opts?.describe?.(symbol)
       const idea = computeIdeaMetrics(
         {
@@ -161,10 +170,7 @@ export async function scoreTickers(
     const symbol = symbols[i]!
     if (result.status === 'fulfilled') {
       if (result.value.lastBarEpochMs != null) lastBarEpochMs.push(result.value.lastBarEpochMs)
-      if (!result.value.idea.aboveSma200) {
-        belowSma200Count += 1
-        if (!includeBelow) continue
-      }
+      if (!result.value.idea.aboveSma200) belowSma200Count += 1
       ideas.push(result.value.idea)
     } else {
       const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
@@ -175,9 +181,11 @@ export async function scoreTickers(
   let intradayRvol: IntradayRvolMeta | undefined
   if (opts?.intradayRvol) {
     const asOf = new Date()
+    const eligible = ideas.filter((idea) => aboveBothSma(idea))
     try {
-      const bySymbol = await enrichWithIntradayRvol(
-        ideas.map((idea) => idea.ticker),
+      const loadIntraday = opts.loadIntradayRvol ?? enrichWithIntradayRvol
+      const bySymbol = await loadIntraday(
+        eligible.map((idea) => idea.ticker),
         asOf,
       )
       let tod = 0
@@ -185,6 +193,10 @@ export async function scoreTickers(
       let errors = 0
       for (let i = 0; i < ideas.length; i++) {
         const idea = ideas[i]!
+        if (!aboveBothSma(idea)) {
+          daily += 1
+          continue
+        }
         const row = bySymbol.get(idea.ticker.toUpperCase())
         if (!row || row.reason === 'error' || row.reason === 'timeout') errors += 1
         const next = applyIntradayRvol(idea, row?.rvolTod ?? null)
@@ -213,7 +225,8 @@ export async function scoreTickers(
   let earningsError: string | undefined
   try {
     if (ideas.length) {
-      const earnRows = await fetchEarningsBatch(ideas.map((idea) => idea.ticker))
+      const loadEarnings = opts?.loadEarnings ?? fetchEarningsBatch
+      const earnRows = await loadEarnings(ideas.map((idea) => idea.ticker))
       const earnMap = new Map(
         earnRows.map((row) => [row.symbol.toUpperCase(), row.earningsDate] as const),
       )
@@ -346,7 +359,7 @@ export async function runFullScan(
   let hits: ScreenerHit[] = []
   let leadingGroupsMeta: LeadingGroupsMeta | null = null
   let lookup: ((symbol: string) => IdeaGroupLabel | null) | null = null
-  /** Unique top-12 members before the stage-1 cap and the SMA prefilter. */
+  /** Unique top-12 members before the stage-1 cap. */
   let universeSizeBeforeFilter: number | null = null
   let groupsPeriodForFreshness: GroupPeriod | null = null
   let groupsFetchedAt: string | null = null
@@ -405,56 +418,11 @@ export async function runFullScan(
 
   const stage1Hits = hits.slice(0, STAGE1_CAP)
   const hitBySym = new Map(stage1Hits.map((h) => [h.symbol.toUpperCase(), h]))
-
-  let stage15Count = stage1Hits.length
-  let stage15Below200 = 0
-  let stage15Below50 = 0
-  let stage15Missing = 0
-  let stage15QuoteFails = 0
-  let stage15Filters: Record<string, unknown> = {
-    requireAbove200Sma: true,
-    requireAbove50Sma: true,
-  }
-
-  let shortlist = stage1Hits
-  try {
-    const pre = await runSmaPrefilter(stage1Hits.map((h) => h.symbol))
-    stage15Count = pre.stage15Count
-    stage15Below200 = pre.belowSma200Count
-    stage15Below50 = pre.belowSma50Count
-    stage15Missing = pre.missingSmaCount
-    stage15QuoteFails = pre.quoteFailCount
-    stage15Filters = pre.filters
-    const keep = new Set(pre.survivors)
-    shortlist = stage1Hits.filter((h) => keep.has(h.symbol.toUpperCase()))
-    console.log(
-      JSON.stringify({
-        scan: 'stage1.5',
-        stage1: stage1Hits.length,
-        stage15: shortlist.length,
-        below200: stage15Below200,
-        below50: stage15Below50,
-        missingSma: stage15Missing,
-        quoteFails: stage15QuoteFails,
-      }),
-    )
-  } catch (err) {
-    errors.push(`stage1.5: ${err instanceof Error ? err.message : String(err)}`)
-    // Fail closed: do not deep-scan Stage-1 names without a successful SMA prefilter.
-    shortlist = []
-    stage15Count = 0
-  }
-
-  if (!shortlist.length) {
-    throw new Error(
-      `Stage 1.5 SMA prefilter produced zero survivors (stage1=${stage1Hits.length}, below200=${stage15Below200}, below50=${stage15Below50}, missing=${stage15Missing}). ${errors.slice(0, 3).join(' | ')}`,
-    )
-  }
+  const shortlist = stage1Hits
 
   const scored = await scoreTickers(
     shortlist.map((hit) => hit.symbol),
     {
-      includeBelowSma200: false,
       intradayRvol: true,
       describe(symbol) {
         const group = resolveGroup(hitBySym.get(symbol.toUpperCase()), symbol)
@@ -465,7 +433,14 @@ export async function runFullScan(
     },
   )
   const ideas = scored.ideas
-  const below200 = scored.belowSma200Count
+  let aboveBoth = 0
+  let below200 = 0
+  let below50 = 0
+  for (const idea of ideas) {
+    if (idea.aboveSma200 !== true) below200 += 1
+    if (idea.aboveSma50 !== true) below50 += 1
+    if (aboveBothSma(idea)) aboveBoth += 1
+  }
   const failCount = scored.failed.length
   for (const failure of scored.failed) {
     if (errors.length < 40) errors.push(`${failure.ticker}: ${failure.reason}`)
@@ -484,7 +459,7 @@ export async function runFullScan(
 
   if (!ideas.length) {
     throw new Error(
-      `Scan produced zero ideas (stage1=${stage1Hits.length}, stage15=${shortlist.length}, below200=${below200}, fails=${failCount}). ${errors.slice(0, 3).join(' | ')}`,
+      `Scan produced zero ideas (stage1=${stage1Hits.length}, scored=0, fails=${failCount}). ${errors.slice(0, 3).join(' | ')}`,
     )
   }
 
@@ -493,7 +468,7 @@ export async function runFullScan(
     asOf,
     barsAsOf: barsAsOfFromEpochs(scored.lastBarEpochMs ?? []),
     universeSize: universeSizeBeforeFilter ?? stage1Hits.length,
-    scannedCount: shortlist.length,
+    scannedCount: stage1Hits.length,
     passedCount: ideas.length,
     groupsPeriod: groupsPeriodForFreshness,
     groupsFetchedAt,
@@ -515,14 +490,20 @@ export async function runFullScan(
       stage1Source,
       leadingGroupsMeta,
       stage1Count: stage1Hits.length,
-      stage15Count,
-      shortlistCount: shortlist.length,
+      stage15Count: aboveBoth,
+      shortlistCount: stage1Hits.length,
+      scoredCount: ideas.length,
+      aboveBothSmaCount: aboveBoth,
       stage1Filters,
-      stage15Filters,
-      stage15BelowSma200Count: stage15Below200,
-      stage15BelowSma50Count: stage15Below50,
-      stage15MissingSmaCount: stage15Missing,
-      stage15QuoteFailCount: stage15QuoteFails,
+      stage15Filters: {
+        source: 'bar-flags',
+        requireAbove200Sma: false,
+        requireAbove50Sma: false,
+      },
+      stage15BelowSma200Count: below200,
+      stage15BelowSma50Count: below50,
+      stage15MissingSmaCount: 0,
+      stage15QuoteFailCount: 0,
       scanDurationMs: Date.now() - t0,
       errors: errors.slice(0, 50),
       emergencyFallback,
@@ -530,6 +511,15 @@ export async function runFullScan(
       scanFreshness,
     },
   }
+
+  console.log(
+    JSON.stringify({
+      scan: 'scored',
+      scored: ideas.length,
+      aboveBoth,
+      ms: payload.meta.scanDurationMs,
+    }),
+  )
 
   saveScanCache(payload)
   void import('./catalystService.ts')
@@ -565,6 +555,8 @@ export async function triggerScan(
         period: result.meta.leadingGroupsMeta?.period ?? period,
         stage1: result.meta.stage1Count,
         stage15: result.meta.stage15Count,
+        scored: result.meta.scoredCount,
+        aboveBoth: result.meta.aboveBothSmaCount,
         hits: result.scanHitCount,
         source: result.meta.stage1Source,
         leadingGroups: result.meta.leadingGroupsMeta?.groups.length ?? 0,

@@ -361,27 +361,6 @@ export function FiltersBar({
       </FilterGroup>
 
       <FilterGroup label="Other">
-        <CheckChip
-          id="qualityA"
-          label="A"
-          tone="goldLite"
-          checked={filters.requireA}
-          onChange={(checked) => onChange({ ...filters, requireA: checked })}
-        />
-        <CheckChip
-          id="aPlus"
-          label="A+"
-          tone="gold"
-          checked={filters.requireAPlus}
-          onChange={(checked) => onChange({ ...filters, requireAPlus: checked })}
-        />
-        <CheckChip
-          id="aPlusPlus"
-          label="A++"
-          tone="goldBright"
-          checked={Boolean(filters.requireAPlusPlus)}
-          onChange={(checked) => onChange({ ...filters, requireAPlusPlus: checked })}
-        />
         <label {...metricTipAttrs('hasCatalyst')} className={chipClass(filters.hasCatalyst, 'green')}>
           <input
             type="checkbox"

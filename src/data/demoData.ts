@@ -3,11 +3,9 @@
  * Loaded ONLY when VITE_MARKET_DATA_MODE=demo (local UI work).
  * Never used as a silent fallback for live failures.
  */
-import type { CharacteristicTag, DashboardData, IndustryGroup, RangeBaseDetail, TradingIdea, SparkPoint } from '../types'
+import type { DashboardData, IndustryGroup, TradingIdea, SparkPoint } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from '../lib/extensionAdr'
-import { deriveCharacteristics, isAHeuristic, isAPlusHeuristic, isAPlusPlusHeuristic, kyleScoreHeuristic } from '../lib/metrics'
-import { rangeBaseLengthScore } from '../lib/rangeBase'
-import { setupStageHeuristic } from '../lib/setupStage'
+import { deriveCharacteristics, kyleScoreHeuristic } from '../lib/metrics'
 
 function spark(
   start: number,
@@ -137,11 +135,9 @@ export const DEMO_GROUPS: IndustryGroup[] = [
 type DemoIdeaSeed = Omit<
   TradingIdea,
   | 'sma10' | 'sma20' | 'aboveSma10' | 'aboveSma20' | 'priorRunPct' | 'tightDays'
-  | 'baseLengthDays' | 'dollarVolume' | 'kyleScore' | 'characteristics' | 'setupStage'
+  | 'baseLengthDays' | 'dollarVolume' | 'kyleScore' | 'characteristics'
   | 'perf6M' | 'earningsDate' | 'daysToEarnings' | 'earningsStatus'
-  | 'surfer10' | 'surfer20' | 'surfer50' | 'surferDetail'
   | 'tightConsolidation' | 'tightDetail' | 'extensionAdr50'
-  | 'isA' | 'isAPlusPlus' | 'rangeBaseScore' | 'rangeBaseDetail'
   | 'rvol20' | 'rvolDaily10' | 'rvolTod' | 'rvolSource'
 >
 
@@ -150,35 +146,17 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
   const aboveSma20 = idea.aboveSma50
   const priorRunPct = Math.max(idea.perf3M, idea.perf1M * 1.5)
   const tightDays = idea.adrPct <= 4 ? 9 : idea.adrPct <= 5.5 ? 6 : 3
-  const baseLengthDays = idea.setupType === 'Range Breakout' ? Math.max(8, tightDays) : Math.max(3, tightDays - 2)
-  const surfer10 = aboveSma10 && tightDays >= 6
-  const surfer20 = aboveSma20 && tightDays >= 5
-  const surfer50 = idea.aboveSma50 && idea.pctFrom52wHigh >= -8
+  // Demo has no bars, so this is not baseLengthDaysProxy. A quiet name gets a longer count.
+  const baseLengthDays = tightDays >= 8 ? Math.max(8, tightDays) : Math.max(3, tightDays - 2)
   const tightConsolidation =
     tightDays >= 8 && idea.pctFrom52wHigh >= -10 && idea.aboveSma50 && idea.aboveSma200
-  const characteristics: CharacteristicTag[] = deriveCharacteristics({
+  const characteristics = deriveCharacteristics({
     aboveSma200: idea.aboveSma200,
     pctFrom52wHigh: idea.pctFrom52wHigh,
     catalyst: idea.catalyst,
-    surfer10,
-    surfer20,
-    surfer50,
   })
   const priorRounded = Math.round(priorRunPct * 10) / 10
-  const setupStage =
-    setupStageHeuristic({
-      aboveSma200: idea.aboveSma200,
-      aboveSma10,
-      aboveSma20,
-      pctFrom52wHigh: idea.pctFrom52wHigh,
-      tightDays,
-      rvol: idea.rvol,
-      dayPct: idea.dayPct,
-      priorRunPct: priorRounded,
-      tightConsolidation,
-    }) ?? 'watching'
   const perf6M = Math.round(Math.max(idea.perf3M * 1.6, idea.perf1M * 3) * 10) / 10
-  // Demo earnings: A+ names further out (clear); one alert/avoid for UI coverage via ticker hash
   let earningsDate: string | null = null
   let daysToEarnings: number | null = 25
   let earningsStatus: TradingIdea['earningsStatus'] = 'clear'
@@ -198,41 +176,6 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
   const extensionAdr50 = roundExtensionAdr50(extensionAdrFrom50(idea.price, idea.sma50, idea.adrPct))
   const hasCatalyst = Boolean(idea.catalyst)
   const catalystStatus = hasCatalyst ? 'checked' as const : 'unchecked' as const
-  // Demo has no bars. Range Breakout seeds get a quarter-length structural base
-  // so the live A / A+ rules can still light the badge. Live scans use evaluateRangeBase.
-  const rangeOk = idea.setupType === 'Range Breakout' && idea.aboveSma50 && idea.aboveSma200
-  const lengthSessions = rangeOk ? 63 : 0
-  const rangeBaseDetail: RangeBaseDetail = {
-    ok: rangeOk,
-    score: rangeOk ? 0.9 : 0.2,
-    compression: rangeOk ? 2.2 : 8,
-    containment: rangeOk ? 0.92 : 0.3,
-    lengthSessions,
-    lengthScore: rangeBaseLengthScore(lengthSessions),
-    above50Frac: idea.aboveSma50 ? 0.9 : 0.2,
-    higherLows: rangeOk,
-    failedReasons: rangeOk ? [] : ['containment'],
-  }
-  const quality = {
-    aboveSma200: idea.aboveSma200,
-    aboveSma50: idea.aboveSma50,
-    adrPct: idea.adrPct,
-    extensionAdr50,
-    setupStage,
-    tightConsolidation,
-    rangeBaseOk: rangeBaseDetail.ok,
-    earningsStatus,
-    pctFrom52wHigh: idea.pctFrom52wHigh,
-    hasCatalyst,
-    catalystStatus,
-    baseLengthDays,
-    rangeBaseLengthSessions: lengthSessions,
-    rangeBaseScore: rangeBaseDetail.score,
-    setupType: idea.setupType,
-  }
-  const isA = isAHeuristic(quality)
-  const isAPlus = isAPlusHeuristic(quality)
-  const isAPlusPlus = isAPlusPlusHeuristic(quality)
   const kyleScore = kyleScoreHeuristic({
     aboveSma200: idea.aboveSma200,
     aboveSma50: idea.aboveSma50,
@@ -242,8 +185,6 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     rvol: idea.rvol,
     adrPct: idea.adrPct,
     priorRunPct: priorRounded,
-    isA,
-    isAPlus,
   })
   return {
     ...idea,
@@ -251,9 +192,6 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     rvolDaily10: idea.rvol,
     rvolTod: null,
     rvolSource: 'daily',
-    isA,
-    isAPlus,
-    isAPlusPlus,
     extensionAdr50,
     sma10: Math.round(idea.price * 0.98 * 100) / 100,
     sma20: Math.round(idea.price * 0.96 * 100) / 100,
@@ -265,19 +203,10 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     dollarVolume: idea.avgDollarVol,
     kyleScore,
     characteristics,
-    setupStage,
     perf6M,
     earningsDate,
     daysToEarnings,
     earningsStatus,
-    surfer10,
-    surfer20,
-    surfer50,
-    surferDetail: {
-      sma10: demoSurferMa(surfer10, idea.adrPct, 15, 0.35),
-      sma20: demoSurferMa(surfer20, idea.adrPct, 15, 0.5),
-      sma50: demoSurferMa(surfer50, idea.adrPct, 25, 0.75),
-    },
     tightConsolidation,
     tightDetail: {
       rangeRatio: tightConsolidation ? 0.45 : 0.9,
@@ -293,27 +222,6 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     catalystDirection: idea.catalyst ? 'positive' : undefined,
     catalystHeadline: idea.catalyst ?? undefined,
     catalystStatus,
-    rangeBaseScore: rangeBaseDetail.score,
-    rangeBaseDetail,
-  }
-}
-
-/** Demo shape only. Live surfers are computed from bars in src/lib/surfer.ts. */
-function demoSurferMa(ok: boolean, adr: number, windowBars: number, kProximity: number) {
-  const distancePct = ok ? 0.8 : 4.5
-  const distanceAdr = adr > 0 ? Math.round((distancePct / adr) * 100) / 100 : 0
-  return {
-    ok,
-    distancePct,
-    distanceAdr,
-    nearBars: ok ? 8 : 2,
-    windowBars,
-    minDistancePct: ok ? -0.2 : 3,
-    maxCloseBelowPct: ok ? 0.1 : 2,
-    recovered: ok,
-    slopePct: ok ? 1.2 : -0.4,
-    adrPct: adr,
-    proximityPct: Math.round(kProximity * adr * 100) / 100,
   }
 }
 
@@ -337,13 +245,9 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'AI demand narrative + next earnings in ~3 weeks',
-    isAPlus: true,
     notes:
       'Tight 3-week consolidation under prior high. Volume drying up into resistance. Classic Qullamaggie range ahead of breakout.',
-    whyQualifies:
-      'Top group RS, liquid leader, ADR healthy, within ~5% of 52w high, A+ range with clear catalyst window.',
     suggestedEntry: 131.0,
     suggestedStop: 118.5,
     sparkline: spark(95, 40, 0.008, 1.2),
@@ -367,12 +271,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: null,
-    isAPlus: false,
     notes: 'Pullback to 10/21 EMA cluster after strong run. Watching for continuation from support.',
-    whyQualifies:
-      'Semi leader, strong 3M RS, constructive pullback. Not A+ until catalyst or tighter range.',
     suggestedEntry: 182.0,
     suggestedStop: 168.0,
     sparkline: spark(140, 40, 0.006, 1.0),
@@ -396,12 +296,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 17.3,
     pctAboveSma50: 8.9,
-    setupType: 'Episodic Pivot',
     catalyst: 'Surprise AI server order commentary (DEMO)',
-    isAPlus: true,
     notes: 'High ADR name. EP-style thrust on elevated RVOL. Needs follow-through volume.',
-    whyQualifies:
-      'Episodic pivot characteristics: gap + volume + narrative. Elevated risk — size small.',
     suggestedEntry: 54.5,
     suggestedStop: 47.0,
     sparkline: spark(35, 40, 0.01, 2.5),
@@ -425,11 +321,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: null,
-    isAPlus: false,
     notes: '4-week coil. Prefer A+ only — waiting for catalyst or cleaner volume signature.',
-    whyQualifies: 'Group leader RS, liquid, forming range. Catalyst missing → not A+.',
     suggestedEntry: 155.0,
     suggestedStop: 138.0,
     sparkline: spark(110, 40, 0.007, 1.4),
@@ -453,11 +346,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'Industry conference + product cycle narrative (DEMO)',
-    isAPlus: true,
     notes: 'Tight range under ATH zone. Cyber group constructive. Prefer breakout on RVOL >1.5.',
-    whyQualifies: 'Near highs, A+ range, liquid, catalyst present, group RS improving.',
     suggestedEntry: 318.0,
     suggestedStop: 295.0,
     sparkline: spark(260, 40, 0.005, 0.9),
@@ -481,11 +371,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: null,
-    isAPlus: false,
     notes: 'Slower mover than CRWD. Watching for relative strength reclaim.',
-    whyQualifies: 'Liquid cyber name with constructive structure; RVOL soft today.',
     suggestedEntry: 355.0,
     suggestedStop: 330.0,
     sparkline: spark(300, 40, 0.003, 0.7),
@@ -509,11 +396,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'AI networking / edge narrative (DEMO)',
-    isAPlus: true,
     notes: 'Strong RS software name coiling after thrust. Volume picking up into breakout zone.',
-    whyQualifies: 'High RS, A+ range, catalyst theme, healthy ADR and liquidity.',
     suggestedEntry: 101.0,
     suggestedStop: 91.5,
     sparkline: spark(70, 40, 0.009, 1.3),
@@ -537,11 +421,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: null,
-    isAPlus: false,
     notes: 'Base forming. Prefer closer to highs before chasing.',
-    whyQualifies: 'Software RS basket; setup immature vs NET.',
     suggestedEntry: 138.0,
     suggestedStop: 124.0,
     sparkline: spark(110, 40, 0.005, 1.1),
@@ -565,11 +446,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Episodic Pivot',
     catalyst: 'Ad platform / AI monetization beat narrative (DEMO)',
-    isAPlus: true,
     notes: 'Momentum monster. EP-like expansion days. Trail aggressively; volatility elevated.',
-    whyQualifies: 'Near highs, huge RS, catalyst, liquid — classic A+ momentum.',
     suggestedEntry: 392.0,
     suggestedStop: 355.0,
     sparkline: spark(220, 40, 0.012, 1.8),
@@ -593,11 +471,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: null,
-    isAPlus: false,
     notes: 'Crowded name. Range is OK but farther from highs — demote until closer.',
-    whyQualifies: 'Liquid software momentum; distance from highs and no catalyst keep it off A+.',
     suggestedEntry: 44.5,
     suggestedStop: 38.0,
     sparkline: spark(28, 40, 0.01, 1.6),
@@ -621,11 +496,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'Engine cycle / order book commentary (DEMO)',
-    isAPlus: true,
     notes: 'Cleaner aero leader. Tight range near highs with sector tailwind.',
-    whyQualifies: 'Group RS rising, near highs, catalyst, A+ structure.',
     suggestedEntry: 192.0,
     suggestedStop: 178.0,
     sparkline: spark(155, 40, 0.005, 0.8),
@@ -649,11 +521,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: null,
-    isAPlus: false,
     notes: 'Strong aero secondary. Looking for continuation from VCP-style contraction.',
-    whyQualifies: 'Group strength + constructive base; catalyst absent.',
     suggestedEntry: 101.0,
     suggestedStop: 92.5,
     sparkline: spark(75, 40, 0.007, 1.0),
@@ -677,11 +546,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'Public safety / software attach narrative (DEMO)',
-    isAPlus: true,
     notes: 'High-quality growth aero/defense hybrid. Range under resistance.',
-    whyQualifies: 'A+ range, catalyst, liquid enough, group participation.',
     suggestedEntry: 420.0,
     suggestedStop: 385.0,
     sparkline: spark(320, 40, 0.006, 1.1),
@@ -705,11 +571,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Episodic Pivot',
     catalyst: 'Obesity pipeline update (DEMO — fictional catalyst)',
-    isAPlus: true,
     notes: 'Biotech EP: huge RVOL + narrative. Binary risk — only A+ if sizing tiny.',
-    whyQualifies: 'Episodic pivot criteria met on DEMO catalyst; group selective strength.',
     suggestedEntry: 72.0,
     suggestedStop: 58.0,
     sparkline: spark(40, 40, 0.014, 2.8),
@@ -733,11 +596,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: null,
-    isAPlus: false,
     notes: 'More stable biotech profile. Range OK; waiting for catalyst.',
-    whyQualifies: 'Liquid biotech with structure; not A+ without catalyst.',
     suggestedEntry: 150.0,
     suggestedStop: 136.0,
     sparkline: spark(120, 40, 0.004, 1.0),
@@ -761,11 +621,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: 'Commercial launch momentum (DEMO)',
-    isAPlus: true,
     notes: 'Momentum biotech continuing after prior thrust. Trail stops.',
-    whyQualifies: 'Near highs, catalyst, strong RS — A+ continuation.',
     suggestedEntry: 76.5,
     suggestedStop: 66.0,
     sparkline: spark(48, 40, 0.011, 1.9),
@@ -789,11 +646,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: null,
-    isAPlus: false,
     notes: 'Mega-cap leader. Tight range but slower ADR — position size can be larger.',
-    whyQualifies: 'Near highs, liquid group leader; no discrete catalyst → not A+.',
     suggestedEntry: 202.0,
     suggestedStop: 190.0,
     sparkline: spark(175, 40, 0.003, 0.6),
@@ -817,11 +671,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Continuation',
     catalyst: 'LatAm commerce / fintech strength (DEMO)',
-    isAPlus: true,
     notes: 'High-quality growth compounder with momentum. Watching continuation from flag.',
-    whyQualifies: 'Group participation, catalyst theme, liquid, constructive structure.',
     suggestedEntry: 2200.0,
     suggestedStop: 2000.0,
     sparkline: spark(1750, 40, 0.005, 0.9),
@@ -845,11 +696,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Episodic Pivot',
     catalyst: 'Crypto beta + regulatory headline (DEMO)',
-    isAPlus: false,
     notes: 'Volatile EP candidate. Farther from highs — treat as secondary until range tightens.',
-    whyQualifies: 'EP traits present but distance from highs and crypto beta risk demote grade.',
     suggestedEntry: 255.0,
     suggestedStop: 225.0,
     sparkline: spark(160, 40, 0.012, 2.2),
@@ -873,11 +721,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: true,
     pctAboveSma200: 12.0,
     pctAboveSma50: 5.0,
-    setupType: 'Range Breakout',
     catalyst: 'Retail engagement / product launch cycle (DEMO)',
-    isAPlus: true,
     notes: 'Fintech momentum name building a range. Prefer breakout with RVOL confirmation.',
-    whyQualifies: 'Liquid, catalyst, group RS, A+ range characteristics.',
     suggestedEntry: 54.0,
     suggestedStop: 47.5,
     sparkline: spark(35, 40, 0.01, 1.5),
@@ -901,11 +746,8 @@ export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [
     aboveSma50: false,
     pctAboveSma200: -11.1,
     pctAboveSma50: -4.0,
-    setupType: 'Range Breakout',
     catalyst: null,
-    isAPlus: false,
     notes: 'Group RS weak. Only on list as contrast — avoid until group improves.',
-    whyQualifies: 'Fails group-first filter; kept for demo of weak group vs strong groups.',
     suggestedEntry: null,
     suggestedStop: null,
     sparkline: spark(24, 40, 0.002, 1.2),

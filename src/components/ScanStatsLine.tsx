@@ -7,8 +7,8 @@ import { MetricTip } from './MetricTip'
 export function ScanStatsLine({ data }: { data: DashboardData }) {
   const freshnessLine = formatScanFreshnessLine(data.scanFreshness)
   if (data.scanUniverseSize == null && !freshnessLine) return null
-  const deep = data.shortlistCount ?? data.stage15Count ?? data.scanUniverseSize
-  const showPrefilter =
+  const deep = data.shortlistCount ?? data.scoredCount ?? data.scanUniverseSize
+  const showSmaCounts =
     data.stage15BelowSma200Count != null || data.stage15BelowSma50Count != null
   return (
     <>
@@ -39,14 +39,11 @@ export function ScanStatsLine({ data }: { data: DashboardData }) {
               </MetricTip>
             </>
           ) : null}
-          {showPrefilter ? (
+          {showSmaCounts ? (
             <>
               <span aria-hidden>·</span>
-              <MetricTip id="stage15Below200">prefilter −200:{data.stage15BelowSma200Count ?? 0}</MetricTip>
+              <MetricTip id="stage15Below200">−200:{data.stage15BelowSma200Count ?? 0}</MetricTip>
               <MetricTip id="stage15Below50">−50:{data.stage15BelowSma50Count ?? 0}</MetricTip>
-              <MetricTip id="stage15Missing">
-                miss:{data.stage15MissingSmaCount ?? '—'}
-              </MetricTip>
             </>
           ) : null}
         </span>

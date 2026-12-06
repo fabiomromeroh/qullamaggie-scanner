@@ -98,11 +98,10 @@ test('getIdeaForSymbol scores one ticker, labels the Finviz group, and caches 10
   let calls = 0
   const scoreTickers = async (
     symbols: string[],
-    opts?: { includeBelowSma200?: boolean; describe?: (symbol: string) => { name: string; groupId: string; groupName: string } },
+    opts?: { describe?: (symbol: string) => { name: string; groupId: string; groupName: string } },
   ) => {
     calls += 1
     assert.deepEqual(symbols, ['MRNA'])
-    assert.equal(opts?.includeBelowSma200, true)
     const described = opts?.describe?.('MRNA')
     assert.equal(described?.groupId, 'biotechnology')
     assert.equal(described?.groupName, 'Biotechnology')

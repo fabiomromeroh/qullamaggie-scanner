@@ -50,12 +50,8 @@ function idea(partial: Partial<TradingIdea>): TradingIdea {
     pctAboveSma200: 1,
     pctAboveSma50: 1,
     extensionAdr50: 0.3,
-    setupType: 'Continuation',
     catalyst: null,
-    isA: false,
-    isAPlus: false,
     notes: '',
-    whyQualifies: '',
     suggestedEntry: null,
     suggestedStop: null,
     sparkline: [],
@@ -69,16 +65,11 @@ function idea(partial: Partial<TradingIdea>): TradingIdea {
     dollarVolume: 1,
     kyleScore: 3,
     characteristics: [],
-    setupStage: 'watching',
     perf6M: 1,
     earningsDate: null,
     daysToEarnings: null,
     earningsStatus: 'clear',
-    surfer10: false,
-    surfer20: false,
-    surfer50: false,
     tightConsolidation: false,
-    rangeBaseScore: 0,
     ...partial,
   } as TradingIdea
 }
@@ -448,31 +439,35 @@ test('token bucket stays inside 25 per minute and the queue stays at concurrency
 })
 
 test('candidate priority, cap, cache ttl, stale-on-error, and response merge', () => {
+  const above = { aboveSma200: true as const, aboveSma50: true as const }
   const rows = [
-    { ticker: 'WATCH', setupStage: 'watching', rvol: 9, dayPct: 0, isAPlus: false },
-    { ticker: 'COIL', setupStage: 'coiled', rvol: 1, dayPct: 0, isAPlus: false },
-    { ticker: 'TRIG', setupStage: 'triggering', rvol: 1.1, dayPct: 0, isAPlus: false },
-    { ticker: 'LOUD', setupStage: 'watching', rvol: 0.4, dayPct: 6, isAPlus: false },
-    { ticker: 'QUIET', setupStage: 'watching', rvol: 0.2, dayPct: 0.1, isAPlus: false },
+    { ticker: 'RVOL', ...above, rvol: 9, dayPct: 0, tightConsolidation: false },
+    { ticker: 'TIGHT', ...above, rvol: 0.2, dayPct: 0, tightConsolidation: true },
+    { ticker: 'LOUD', ...above, rvol: 0.4, dayPct: 6, tightConsolidation: false },
+    { ticker: 'QUIET', ...above, rvol: 0.2, dayPct: 0.1, tightConsolidation: false },
+    { ticker: 'BELOW', aboveSma200: false, aboveSma50: false, rvol: 9, dayPct: 8, tightConsolidation: true },
   ]
+  assert.equal(isCatalystCandidate(rows[3]!), false)
+  assert.equal(isCatalystCandidate(rows[2]!), true)
   assert.equal(isCatalystCandidate(rows[4]!), false)
-  assert.equal(isCatalystCandidate(rows[3]!), true)
   assert.equal(
     isCatalystCandidate({
       ticker: 'STRUCT',
-      setupStage: 'watching',
+      aboveSma200: true,
+      aboveSma50: true,
       rvol: 0.2,
       dayPct: 0.1,
-      isA: true,
-      isAPlus: false,
+      tightConsolidation: false,
     }),
-    true,
+    false,
   )
   const picked = selectCatalystCandidates(rows, { cap: 3 })
-  assert.deepEqual(picked.map((row) => row.ticker), ['TRIG', 'COIL', 'WATCH'])
+  assert.deepEqual(picked.map((row) => row.ticker), ['TIGHT', 'RVOL', 'LOUD'])
   const all = selectCatalystCandidates(rows, { includeAll: true, cap: 120 })
   assert.equal(all.length, rows.length)
-  assert.equal(all[0]!.ticker, 'TRIG')
+  // includeAll still sorts tight names first, then higher RVOL. It does not apply the SMA gate.
+  assert.equal(all[0]!.ticker, 'BELOW')
+  assert.equal(all[1]!.ticker, 'TIGHT')
 
   clearCatalystStore()
   const now = 1_000_000
@@ -481,34 +476,34 @@ test('candidate priority, cap, cache ttl, stale-on-error, and response merge', (
     now,
   )
   seedCatalystCache('NVDA', evaluation, { now, status: 'checked' })
-  const hit = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', setupStage: 'coiled' })], now)
+  const hit = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', rvol: 2 })], now)
   assert.equal(hit.ideas[0]!.catalystStatus, 'checked')
   assert.equal(hit.ideas[0]!.hasCatalyst, true)
   assert.equal(hit.ideas[0]!.catalyst, evaluation.topHeadline)
   assert.equal(hit.meta.checked, 1)
   assert.equal(hit.meta.pending, 0)
 
-  const expired = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', setupStage: 'coiled' })], now + CATALYST_FETCH.ttlMs + 1)
+  const expired = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', rvol: 2 })], now + CATALYST_FETCH.ttlMs + 1)
   assert.equal(expired.ideas[0]!.catalystStatus, 'pending')
   assert.equal(expired.ideas[0]!.hasCatalyst, false)
 
   seedCatalystCache('NVDA', evaluation, { now, status: 'checked' })
   noteCatalystRefreshFailure('NVDA', now + 1000)
-  const stale = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', setupStage: 'coiled' })], now + 1000)
+  const stale = mergeCatalystIntoIdeas([idea({ ticker: 'NVDA', rvol: 2 })], now + 1000)
   assert.equal(stale.ideas[0]!.catalystStatus, 'checked')
   assert.equal(stale.ideas[0]!.hasCatalyst, true)
   const afterNegative = mergeCatalystIntoIdeas(
-    [idea({ ticker: 'NVDA', setupStage: 'coiled' })],
+    [idea({ ticker: 'NVDA', rvol: 2 })],
     now + 1000 + CATALYST_FETCH.negativeTtlMs + 1,
   )
   assert.equal(afterNegative.ideas[0]!.catalystStatus, 'pending')
 
   clearCatalystStore()
   seedCatalystCache('ERR', null, { now, status: 'error' })
-  const failed = mergeCatalystIntoIdeas([idea({ ticker: 'ERR', setupStage: 'triggering' })], now)
+  const failed = mergeCatalystIntoIdeas([idea({ ticker: 'ERR', rvol: 2 })], now)
   assert.equal(failed.ideas[0]!.catalystStatus, 'error')
   assert.equal(failed.meta.failed, 1)
-  const quiet = mergeCatalystIntoIdeas([idea({ ticker: 'ZZZ', setupStage: 'watching', rvol: 0.2, dayPct: 0 })], now)
+  const quiet = mergeCatalystIntoIdeas([idea({ ticker: 'ZZZ', rvol: 0.2, dayPct: 0 })], now)
   assert.equal(quiet.ideas[0]!.catalystStatus, 'unchecked')
   assert.equal(quiet.ideas[0]!.hasCatalyst, false)
   assert.equal(quiet.ideas[0]!.catalyst, null)

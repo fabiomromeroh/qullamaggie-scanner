@@ -68,7 +68,7 @@ test('TIGHT_CONFIG documents the tunable constants', () => {
   assert.equal(TIGHT_CONFIG.highLookback, 252)
   assert.equal(TIGHT_CONFIG.sma50Period, 50)
   assert.equal(TIGHT_CONFIG.sma200Period, 200)
-  assert.equal(TIGHT_CONFIG.useInCoiled, true)
+
   assert.equal('smaFast' in TIGHT_CONFIG, false)
   assert.equal('smaSlow' in TIGHT_CONFIG, false)
 })
@@ -180,7 +180,7 @@ test('each TIGHT_CONFIG constant is exercised', () => {
   const lookback = evaluateTightConsolidation(bars, undefined, withCfg({ highLookback: 50 }))
   assert.equal(typeof lookback.nearHigh, 'boolean')
 
-  assert.equal(TIGHT_CONFIG.useInCoiled, true)
+
 })
 
 test('real Yahoo daily bars produce internally consistent tight results', () => {

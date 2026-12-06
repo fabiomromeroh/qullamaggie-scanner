@@ -3,9 +3,9 @@
 Dark, desktop-first scanner + watchlist for a swing trader who follows **Kristjan Qullamaggie** / **Kyle (@kyletrades_)** breakout process:
 
 1. Hunt **strong uptrending industry groups** first  
-2. **Scan** a liquid US universe for leaders forming a **coil / base about to break**  
-3. Surface **setup readiness** (`watching` → `coiled` → `triggering`) and maintain a **manual watchlist**  
-4. Prefer **A+ setups with a real catalyst** (an important headline inside 48 hours, or earnings reported in that window — never invented)
+2. **Scan** a liquid US universe for leaders  
+3. Maintain a **manual watchlist**  
+4. Surface a **real catalyst** when one exists (an important headline inside 48 hours, or earnings reported in that window — never invented)
 
 > **Default mode is live market data.** Demo seed rows load only when you explicitly set `VITE_MARKET_DATA_MODE=demo`. Live failures show an error UI — they never silently fall back to fake prices.
 
@@ -21,7 +21,7 @@ npm run dev
 
 Open the URL Vite prints (usually `http://localhost:5173`).
 
-**Run a scan:** open the app (or click **Refresh**). Live mode runs Stage 1 (Yahoo liquid screen) → Stage 1.5 (above 200+50 SMA quotes) → Stage 2 deep Kyle metrics. Pin a results row or type tickers in the Watchlist panel to keep names across refresh.
+**Run a scan:** open the app (or click **Refresh**). Live mode runs Stage 1 (leading groups, liquid names) → deep score of every name with enough daily bars → client chips for the 200-day and 50-day SMAs. Pin a results row or type tickers in the Watchlist panel to keep names across refresh.
 
 Production build:
 
@@ -36,7 +36,7 @@ Optional: copy `dist/` into the Windows package at `/workspace/qullamaggie-dashb
 
 Every calculated label in the dashboard (table headers and cells, filter chips, the detail panel, group strength, the watchlist, the header, and the chart) opens a definition from `src/lib/metricDefinitions.ts`.
 
-Add one by extending `METRIC_DEFS` with a `label`, a one-line `short`, and a `how` (one to three sentences). Where a threshold already exists, interpolate that constant (`SURFER_CONFIG`, `TIGHT_CONFIG`, `STAGE_CONFIG`, `A_CONFIG`, `APLUS_CONFIG`, `RANGE_BASE_CONFIG`, `KYLE_SCORE_CONFIG`, and the other exported configs) instead of typing the number again. Then render `<MetricTip id="yourId">` or spread `metricTipAttrs('yourId')` on a control that is already focusable. Pass `extra` when a row has a live detail (distance versus its average, a headline, an earnings date) that should sit under the shared definition.
+Add one by extending `METRIC_DEFS` with a `label`, a one-line `short`, and a `how` (one to three sentences). Where a threshold already exists, interpolate that constant (`TIGHT_CONFIG`, `KYLE_SCORE_CONFIG`, and the other exported configs) instead of typing the number again. Then render `<MetricTip id="yourId">` or spread `metricTipAttrs('yourId')` on a control that is already focusable. Pass `extra` when a row has a live detail (distance versus its average, a headline, an earnings date) that should sit under the shared definition.
 
 Hover opens the tip after a short delay. Tab focuses the trigger and shows it immediately. Escape hides it. A tap on a touch screen toggles it, and a tap elsewhere closes it. One tooltip is shared for the whole page, so a large ideas table does not mount a popover per cell. Column-resize drags do not open it.
 
@@ -58,7 +58,7 @@ If the key is missing or Finnhub errors/rate-limits, the proxy falls through the
 
 ## How scanning works
 
-Three-stage **server-side** scan (Stage 1 → Stage 1.5 SMA → Stage 2). The browser never walks thousands of symbols on page load — it only reads `GET /api/market/dashboard` (file cache).
+**Server-side** scan (Stage 1 liquid universe → deep score of every name with at least 200 daily bars). The browser never walks thousands of symbols on page load — it only reads `GET /api/market/dashboard` (file cache).
 
 ### Stage 1 — top Finviz groups (default universe)
 
@@ -98,26 +98,18 @@ Observed in a workspace smoke test (2026-09-18): custom EquityQuery returned cru
 
 If that also fails, Stage 1 uses the tiny emergency `SCAN_UNIVERSE` (~100 names) and labels the dashboard **Emergency universe**.
 
-### Stage 1.5 — SMA prefilter (cheap Yahoo quotes)
+### 200-day and 50-day SMA flags
 
-Before any full bar history download, Stage 1.5 batches Yahoo `/v7/finance/quote` for Stage-1 symbols and keeps only names where:
+The scan does not drop names for sitting under the 200-day or 50-day SMA. `computeIdeaMetrics` sets `aboveSma200` and `aboveSma50` from the same daily bars it already downloads (`price > sma`). Names with fewer than 200 daily bars are still dropped (not enough history for the 200-day average). `stage15Count` is how many scored ideas are above both averages. `stage15BelowSma200Count` and `stage15BelowSma50Count` count the scored ideas under each average. `shortlistCount` is the Stage-1 list sent to scoring. The header chips **> 200 SMA** and **> 50 SMA** stay on by default, so the table looks the same until one of them is turned off. Group view includes below-200 names and the Above 200 DMA chip hides them until it is turned off.
 
-| Gate | Rule |
-|------|------|
-| Trend | `regularMarketPrice > twoHundredDayAverage` |
-| Soft → hard | `regularMarketPrice > fiftyDayAverage` |
-| Missing data | **Fail closed** — drop symbol if either average is absent / quote fails |
+Only names above both averages get the time-of-day RVOL pass and catalyst news lookups. Everyone else keeps the daily 10-day RVOL (`rvolSource: 'daily'`) and `catalystStatus: 'unchecked'`. Earnings stays one calendar batch for every scored name.
 
-Prefers light Yahoo quote fields (`fiftyDayAverage`, `twoHundredDayAverage`, price) when crumb auth works. If quote/crumb is blocked (401/429), falls back to Yahoo **spark** closes-only (`/v8/finance/spark`, 1y daily closes) to compute SMA50/SMA200 — still **not** full OHLCV candle history. Batched (~20 symbols; Yahoo spark rejects larger batches) with short gaps + brief in-memory cache (`SMA_QUOTE_CACHE_TTL_MS`, default 5 min).
+### Stage 2 — deep metrics on every Stage-1 name with enough bars
 
-Only Stage 1.5 survivors become the Stage-2 shortlist (`stage15Count` / `shortlistCount` in cache + UI). The dashboard chip **Above 200 DMA** does not put those dropped names back. The normal scan prefilters below-200 names server-side; toggle off only reveals names present in the payload, group view includes them.
-
-### Stage 2 — deep metrics on SMA survivors only
-
-For each Stage-1.5 survivor (Yahoo-first cascade: Yahoo → Finnhub → Stooq):
+For each Stage-1 symbol (Yahoo-first cascade: Yahoo → Finnhub → Stooq):
 
 1. Daily bars → Kyle / Qullamaggie proxies (`computeIdeaMetrics`)
-2. Hard gate: **above daily 200 SMA** (recomputed from bars) or excluded
+2. Keep the row when the history is long enough, including `aboveSma200: false` and `aboveSma50: false`
 3. Earnings overlay (Finnhub calendar → Nasdaq)
 4. Industry labels from the Finviz membership snapshot (the current top-12 group when the ticker is in one). Yahoo sector/industry and static `WATCHLIST_GROUPS` remain the fallback when the snapshot has no row. Those labels feed idea `groupId` / `groupName` and the internal group fallback. The Group Strength panel itself uses live Finviz groups (`GET /api/groups`). The detail header shows the Finviz group; Finnhub industry on the company block is secondary.
 5. QQQ regime from live bars
@@ -136,11 +128,11 @@ The ideas table has an **Ext50** column and the detail panel a chip **Ext. 50SMA
 
 **Max ADR extension from 50 SMA** filter (Numeric group, after Near highs ≤): presets Any | < 5 ADR | < 4 | < 3 | < 2 | < 1. Normal-scan default **< 5 ADR** (`DEFAULT_FILTERS.maxExtensionAdr50 = 5`). Group view default **< 4** (`GROUP_VIEW_DEFAULT_FILTERS.maxExtensionAdr50 = 4`, `GROUP_VIEW_MAX_EXTENSION_ADR50`). When threshold T is selected, ideas with `extensionAdr50 != null` AND `extensionAdr50 > T` are excluded. Unknown (`null`) values are kept. Equality at T passes. Negative extensions (below the 50 SMA) always pass.
 
-**ADR%** filter (Numeric group, after Max ADR extension): presets Any | > 3 | > 4 | > 5 | > 6 (`MIN_ADR_PCT_PRESETS`). Default **> 3** on the normal scan and in group view (`DEFAULT_MIN_ADR_PCT = 3`, field `minAdrPct`). The label reads "> N" but the gate is **inclusive**: a row passes when `adrPct >= N`, matching the Range Breakout rule (ADR% ≥ 3). ADR% is the mean of (high − low) / close × 100 over the prior 20 sessions, excluding the latest bar. A row without a finite ADR% is kept. The filter is independent of the setup gates: Range Breakout still needs ADR% ≥ 3 and A still needs ADR% ≥ 2.5 whatever this filter is set to. Saved filters older than v4 take the default (> 3) once; from v4 an explicit Any is kept.
+**ADR%** filter (Numeric group, after Max ADR extension): presets Any | > 3 | > 4 | > 5 | > 6 (`MIN_ADR_PCT_PRESETS`). Default **> 3** on the normal scan and in group view (`DEFAULT_MIN_ADR_PCT = 3`, field `minAdrPct`). The label reads "> N" but the gate is **inclusive**: a row passes when `adrPct >= N`. ADR% is the mean of (high − low) / close × 100 over the prior 20 sessions, excluding the latest bar. A row without a finite ADR% is kept. Saved filters older than v4 take the default (> 3) once; from v4 an explicit Any is kept.
 
 Results are written to `data/scan-cache.json` (gitignored). Default staleness **45 minutes** (`SCAN_CACHE_STALE_MS`).
 
-Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 11 discards scans from before `scanFreshness` on the cache meta (see **Scan freshness**). Idea math is unchanged from schema 10. Schema 10 had discarded scans from before effective RVOL (time-of-day when the scan computed it, otherwise the prior-10 daily ratio) and the stored `rvol20` / `rvolDaily10` / `rvolTod` / `rvolSource` fields. Schema 9 had discarded scans from before `isA` also required a Range Breakout label and tight consolidation, and before ideas stored `isAPlusPlus`. `isAPlus` and `isAPlusPlus` are recomputed when catalyst fields are merged onto the response. Schema 8 had discarded scans from before `isA`, `rangeBaseScore`, and `rangeBaseDetail`. Schema 7 had discarded scans from before the leading-groups universe dropped the liquid list and defaulted to 1-month ranking. Schema 6 had discarded scans from before the Range Breakout gate change. Each idea now stores `rangeBreakoutDetail` (ADR%, above the 50 SMA, prior leg, 5-session range/ADR, higher lows, which higher-low rule fired, and whether all five gates passed). Schema 5 had discarded scans from before `extensionAdr50` (ADR multiples from the 50-day SMA). Schema 4 had discarded scans from before the ADR-relative surfer detail and the tight-consolidation 50/200 SMA fields. Catalyst fields are not stored in this file; they are merged onto the HTTP response from a separate cache. Schema 3 had added the first strict surfer / tight fields. Schema 2 had discarded scans from before the 1D-change fix: Yahoo `chartPreviousClose` on a 1-year chart is the close before that range, not the prior session, so those files stored a wrong `dayPct`. The next start throws an older file out and runs a fresh scan.
+Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 12 discards scans from before this change: there is no Stage 1.5 quote prefilter, and ideas no longer store grades, setup stage, setup type, surfer flags, or range-base detail. `stage15Count` is the count of scored names above both the 200-day and 50-day SMAs. Schema 11 had discarded scans from before `scanFreshness` on the cache meta (see **Scan freshness**). Schema 10 had discarded scans from before effective RVOL (time-of-day when the scan computed it, otherwise the prior-10 daily ratio) and the stored `rvol20` / `rvolDaily10` / `rvolTod` / `rvolSource` fields. Schema 9 had discarded scans from before grades required a Range Breakout label and tight consolidation. Those grade fields are gone. Schema 8 had discarded scans from before `isA`, `rangeBaseScore`, and `rangeBaseDetail`. Schema 7 had discarded scans from before the leading-groups universe dropped the liquid list and defaulted to 1-month ranking. Schema 6 had discarded scans from before a Range Breakout gate change. That label is gone. Schema 5 had discarded scans from before `extensionAdr50` (ADR multiples from the 50-day SMA). Schema 4 had discarded scans from before the ADR-relative surfer detail and the tight-consolidation 50/200 SMA fields. Catalyst fields are not stored in this file; they are merged onto the HTTP response from a separate cache. Schema 3 had added the first strict surfer / tight fields. Schema 2 had discarded scans from before the 1D-change fix: Yahoo `chartPreviousClose` on a 1-year chart is the close before that range, not the prior session, so those files stored a wrong `dayPct`. The next start throws an older file out and runs a fresh scan.
 
 ### Scan freshness
 
@@ -150,8 +142,8 @@ Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 11
 |-------|---------|
 | `asOf` | ISO time the scan finished |
 | `barsAsOf` | `YYYY-MM-DD` America/New_York date of the newest daily bar used. It is the max last-bar timestamp across scored ideas, converted with `Intl` (`America/New_York`). A pre-market scan shows the prior session, because that session is the latest bar |
-| `universeSize` | Tickers in the stage-1 universe before SMA filtering. On the leading-groups path this is the unique member count of the top 12 Finviz groups for `groupsPeriod`, before the stage-1 cap |
-| `scannedCount` | Tickers that reached deep scoring (Stage 1.5 survivors / shortlist) |
+| `universeSize` | Tickers in the stage-1 universe before the stage-1 cap. On the leading-groups path this is the unique member count of the top 12 Finviz groups for `groupsPeriod` |
+| `scannedCount` | Tickers sent to deep scoring, including names below the 200-day or 50-day SMA |
 | `passedCount` | Ideas returned (`scanHitCount`) |
 | `groupsPeriod` | `1d`, `1w`, `1m`, `3m`, or `6m` when the top-12 universe was used. Null on the Yahoo or emergency path |
 | `groupsFetchedAt` | ISO time the Finviz groups payload used for that universe was fetched. Null if unknown |
@@ -210,11 +202,11 @@ The panel (**Leading groups · Finviz live**) reads `GET /api/groups`. The serve
 
 **Sortable headers.** Click **#**, **Group**, **Leaders**, **1D**, **1M**, **3M**, or **6M** to sort. Click again to flip direction. The active header shows a chevron. Dragging a column resize handle does not sort (the handle stops the click, and a drag larger than a few pixels is ignored). **Leaders** sorts by the in-scan count; groups whose count is still loading, failed, or unknown sort last in both directions. Column widths stay in `qm-groups-col-widths`. The mobile strip shows the selected period first.
 
-**Leader definition.** A leader is one of the top 20 names in that group's membership snapshot (price &gt; $5 and average volume &gt; 750K at the time the snapshot was built) whose **computed** selected-period performance is **&gt; 0** and that **also appears in the current scan cache**. Scan membership stands in for "above the 200-day SMA": the cached scan only contains names that already passed Stage 1, Stage 1.5 (above 200 and above 50), and Stage 2. The cell is `N/D` (for example `3/18`), where `D` is how many of those top 20 have a real performance number. The tooltip lists up to five tickers, best selected-period performance first, and marks which are in the scan. One or two of those tickers also sit in small type on the group-name line. While the list is loading or the server still has members to price, the cell is `…`. On error it is `—` and the tooltip carries the error. If the scan cache is not ready, the cell shows the top ticker(s) without a count and the tooltip says the count is unknown. Groups outside the fetch window show `·` rather than spinning. The client requests leaders only for the first 25 groups in the current sort, plus the selected group, in batches of at most 12, and again when the period changes. A `pending: true` entry is retried with backoff (3s, then 6s, then 12s, up to 12 attempts).
+**Leader definition.** A leader is one of the top 20 names in that group's membership snapshot (price &gt; $5 and average volume &gt; 750K at the time the snapshot was built) whose **computed** selected-period performance is **&gt; 0** and that **also appears in the current scan cache**. Scan membership is the cached full scan (Stage 1 names with enough bars). It is not a fresh check that the name is above the 200-day SMA. The cell is `N/D` (for example `3/18`), where `D` is how many of those top 20 have a real performance number. The tooltip lists up to five tickers, best selected-period performance first, and marks which are in the scan. One or two of those tickers also sit in small type on the group-name line. While the list is loading or the server still has members to price, the cell is `…`. On error it is `—` and the tooltip carries the error. If the scan cache is not ready, the cell shows the top ticker(s) without a count and the tooltip says the count is unknown. Groups outside the fetch window show `·` rather than spinning. The client requests leaders only for the first 25 groups in the current sort, plus the selected group, in batches of at most 12, and again when the period changes. A `pending: true` entry is retried with backoff (3s, then 6s, then 12s, up to 12 attempts).
 
 `GET /api/groups/leaders?period=3m&slugs=a,b` validates `period` (`1d|1w|1m|3m|6m`) and each slug (`[a-z0-9]+`, max 12). Each entry is `{ slug, period, fetchedAt, stale, error?, pending?, leaders, top5, inScanCount, parsedCount, memberCount?, membership? }`. A leader row is `{ ticker, company, perf, price, changePct, relVolume, avgVolume, inScan }`. `perf` is the computed selected-period percent (`null` when there are not enough bars). `membership` is `{ source: "snapshot", generatedAt, stale }` when the snapshot was used. See **Membership snapshot** below.
 
-**Group drill-down.** Clicking a Finviz group name (desktop row or mobile card) loads `GET /api/groups/:slug/stocks?period=`. The server ranks that group's snapshot members by the selected period, keeps the top 20 that have a performance number, then runs `scoreTickers` — the Stage-2 function the full scan uses (`fetchSymbolSnapshot` → `computeIdeaMetrics` → earnings). Tickers already in the scan cache are reused. Names that fail the scan rules (below the 200-day SMA, or the price/volume screens) are **kept and flagged** (`aboveSma200: false`, characteristic `Below 200MA`, stage badge **Below 200**, trend badge `<200`). Client filters are the **Scanner filters** section below. **Above 200 DMA** starts on, so below-200 members count as hidden until that chip is turned off or **Show all (incl. below 200 DMA)** is pressed. The table order is the selected period's `finvizPerf` descending (nulls last, ticker ascending on a tie). Above-200 names are not floated; below-200 names that pass the filters stay in that order and keep the flag. The `N shown` count, the empty state, and TradingView copy use the rows on screen. The normal scan (no group selected) still sorts by setup stage and kyleScore. Names with no bars go in `failed: [{ ticker, reason }]` and the table shows `N of D tickers had no data`. The response is `{ slug, label, period, order, source: "snapshot", fetchedAt, stale, ideas, failed, finvizPerf, perfByTicker, parsedCount, membership }`. `source` may still be `"finviz"` when `FINVIZ_SCREENER_LIVE=1` and that fetch succeeds. `finvizPerf` and `perfByTicker` both carry the computed period percent on the snapshot path. If the snapshot is missing, the slug is absent, or every member lacks performance data, the route returns **502** `{ error }` and the table shows that message with **Retry**. No rows are invented. Changing the period reloads the selected group. **Reset** (header, next to the period control, and in the results banner) clears the selection and puts the existing dashboard scan back in the table. It does not start a new scan. The external Finviz icon still opens `screener.ashx?v=111&f=ind_<slug>&o=<period order>` in the browser. Resizable columns still apply. TradingView copy uses the rows on screen. The row tooltip shows the computed period percent; the 1M / 3M columns stay the scanner's figures from the scored bars (the ideas table has no column-sort state, so group view order is the performance order). The banner reads `Group: X · top 20 by <period> perf · membership snapshot <date>`, with an amber **stale** tag when the snapshot is older than 14 days. The internal fallback panel still filters by `groupId` and still uses its own leader count (members within 10% of the 52-week high).
+**Group drill-down.** Clicking a Finviz group name (desktop row or mobile card) loads `GET /api/groups/:slug/stocks?period=`. The server ranks that group's snapshot members by the selected period, keeps the top 20 that have a performance number, then runs `scoreTickers` — the Stage-2 function the full scan uses (`fetchSymbolSnapshot` → `computeIdeaMetrics` → earnings). Tickers already in the scan cache are reused. Names below the 200-day SMA are **kept and flagged** (`aboveSma200: false`, characteristic `Below 200MA`, trend badge `<200`). Client filters are the **Scanner filters** section below. **Above 200 DMA** starts on, so below-200 members count as hidden until that chip is turned off or **Show all (incl. below 200 DMA)** is pressed. The table order is the selected period's `finvizPerf` descending (nulls last, ticker ascending on a tie). Above-200 names are not floated; below-200 names that pass the filters stay in that order and keep the flag. The `N shown` count, the empty state, and TradingView copy use the rows on screen. The normal scan (no group selected) sorts earnings-avoid last, then kyleScore, then above the 50-day SMA, then RVOL. Names with no bars go in `failed: [{ ticker, reason }]` and the table shows `N of D tickers had no data`. The response is `{ slug, label, period, order, source: "snapshot", fetchedAt, stale, ideas, failed, finvizPerf, perfByTicker, parsedCount, membership }`. `source` may still be `"finviz"` when `FINVIZ_SCREENER_LIVE=1` and that fetch succeeds. `finvizPerf` and `perfByTicker` both carry the computed period percent on the snapshot path. If the snapshot is missing, the slug is absent, or every member lacks performance data, the route returns **502** `{ error }` and the table shows that message with **Retry**. No rows are invented. Changing the period reloads the selected group. **Reset** (header, next to the period control, and in the results banner) clears the selection and puts the existing dashboard scan back in the table. It does not start a new scan. The external Finviz icon still opens `screener.ashx?v=111&f=ind_<slug>&o=<period order>` in the browser. Resizable columns still apply. TradingView copy uses the rows on screen. The row tooltip shows the computed period percent; the 1M / 3M columns stay the scanner's figures from the scored bars (the ideas table has no column-sort state, so group view order is the performance order). The banner reads `Group: X · top 20 by <period> perf · membership snapshot <date>`, with an amber **stale** tag when the snapshot is older than 14 days. The internal fallback panel still filters by `groupId` and still uses its own leader count (members within 10% of the 52-week high).
 
 **Finviz request budget.** The groups page (`finviz.com/groups`) is still fetched at request time: concurrency **2**, at least **400 ms** between request starts, **10 s** timeout, desktop Chrome User-Agent, redirects followed. No proxy, cookie, or browser automation. That payload is cached **12 minutes**. A failed refetch keeps the last good groups payload and marks it `stale`. A challenge or consent page, or HTTP 403 / 429 / 503, falls back to the internal ranking when nothing is cached. With `FINVIZ_SCREENER_LIVE` unset, leaders and drill-down make **no** request to `finviz.com/screener.ashx`. Scored group payloads are cached **12 minutes** per `(slug, period, snapshot time)`.
 
@@ -276,7 +268,7 @@ On Render's free tier a cold instance has an empty quote cache and the dyno may 
 
 - Performance is computed here. It can differ from Finviz's 4-week / 13-week / 26-week figures by a few points, and 1W is 5 sessions.
 - A cold leaders request for many groups is bounded per call and finishes across polls. It is not a single instant answer.
-- "In the scan" is membership in the cached full scan, which is also above the 50-day SMA. It is not a fresh 200-SMA check of every snapshot ticker outside that cache.
+- "In the scan" is membership in the cached full scan. That cache includes names below the 200-day and 50-day SMAs. It is not a fresh 200-SMA check of every snapshot ticker outside that cache.
 - Names Finviz adds to an industry show up after the next `npm run build:groups`. Until then that slug errors.
 - The 15-page cap is 300 names. A group that still had a full page at the cap is stored with `truncated: true`.
 - Provider failures stay as `null` performance or, on drill-down when nobody in the group has a number, as an error. No figure is estimated.
@@ -286,7 +278,7 @@ On Render's free tier a cold instance has an empty quote cache and the dyno may 
 | Lever | Default | Notes |
 |-------|---------|--------|
 | Stage 1 | Yahoo screener | Avoids Finnhub 60/min for universe pass |
-| Stage 1.5 | Yahoo quote SMA batch | Drops below 200/50 before deep bars |
+| SMA flags | Daily bars inside scoring | `aboveSma200` / `aboveSma50` on every scored idea. No quote prefilter |
 | Stage 2 concurrency | 3 | `SCAN_STAGE2_CONCURRENCY` |
 | Stage 2 gap | 150 ms | `SCAN_STAGE2_GAP_MS` |
 | Snapshot cache TTL | 10 min | `MARKET_CACHE_TTL_MS` |
@@ -306,11 +298,11 @@ On Render's free tier a cold instance has an empty quote cache and the dyno may 
 - Wikipedia matching is conservative: a disambiguation or a page whose title/extract does not share the company core name yields **no description**.
 - Yahoo screener / chart endpoints are **unofficial** and may break or rate-limit (crumb 429).
 - Stage-1 liquidity uses **share volume**, not dollar volume (Yahoo screener field `avgdailyvol3m`).
-- Stage-1 is capped (~800); Stage 1.5 further shrinks the deep-scan budget via SMA quotes.
-- Near-high / momentum narrowing is intentionally light in Stage 1 so coiled bases are not missed; Stage 1.5 enforces above-200 **and** above-50; Stage 2 + UI filters refine.
+- Stage-1 is capped (~800). Deep scoring runs on that list. Only names above both the 200-day and 50-day SMAs get time-of-day RVOL and catalyst lookups.
+- Near-high / momentum narrowing is intentionally light in Stage 1. The 200-day and 50-day chips (default on) hide names under those averages after scoring.
 - Finviz HTML for the groups page can change or block the request. A block is shown as fallback or an error. Leader counts are computed from the membership snapshot, not estimated.
 - The screener parser (snapshot build, and the optional live path) maps columns by header text. A missing expected header fails the parse. The build walks every page until a short page or 15 pages. Request-time leaders do not call the screener unless `FINVIZ_SCREENER_LIVE=1`.
-- "In the scan" is membership in the cached full scan, which is also above the 50-day SMA. It is not a fresh 200-SMA check of every snapshot ticker outside that cache.
+- "In the scan" is membership in the cached full scan. That cache includes names below the 200-day and 50-day SMAs. It is not a fresh 200-SMA check of every snapshot ticker outside that cache.
 - Group drill-down prices every snapshot member of that one group, then scores the top 20. Names already in the scan cache skip the scorer. Provider keys are optional; Yahoo is tried first. A cold group can take a while.
 - The membership file goes stale as industries change. The intended Monday **06:00 UTC** Actions job (`npm run build:groups`, commit the JSON when Finviz is reachable, exit 0 on 403) is not in the repo: a token with the `workflow` scope has to push `.github/workflows/` first. Until then, run `npm run build:groups` weekly on a host that can reach Finviz and commit `server/data/finviz-group-members.json`. See **Membership snapshot**.
 - The 1W column is Finviz's week performance (`perfW`, about 5 sessions); leaders for 1W use 5 completed sessions.
@@ -353,23 +345,17 @@ All three routes validate `:symbol` with `/^[A-Z0-9.\-^]{1,12}$/` after upper-ca
 | News | 10 min | Stale payload kept if a refresh fails |
 | Profile | 24 h / 1 h negative | Wikipedia miss is not guessed |
 
-## Setup readiness stages
+## Sort
 
-| Stage | Meaning (heuristic) |
-|-------|---------------------|
-| **watching** | Passes hard trend gate (above 200 SMA); building / on radar |
-| **coiled** | Legacy: tight days (≥5 of last 15) + near highs (≤10% from 52w) + loose `aboveShortMas` (above SMA10 or SMA20, unrelated to the strict surfer label) + prior-run help. Extra route: strict tight consolidation and near highs |
-| **triggering** | Elevated RVOL / breakout-day heuristic (e.g. RVOL≥1.8 near highs with green day) |
+**Default view (normal scan):** **> 200 SMA** and **> 50 SMA** on. Sort order: earnings `avoid` last, then kyleScore, then above the 50-day SMA, then RVOL descending. Group view order is unchanged (selected-period performance descending, nulls last, ticker ascending).
 
-**Default view (normal scan):** **> 200 SMA** on. Stage (watching / coiled / triggering) and setup type (Range Breakout, Episodic Pivot, Continuation) are badges and sort keys. They do not hide rows. Sort order: triggering → coiled → watching, then A++, then A+, then A, then kyleScore.
-
-**QQQ regime:** header still shows **QQQ 10>20** and ST direction. When ST is **Downtrend**, UI soft-warns and **deprioritizes** triggering breakouts in sort order (not a hard block).
+**QQQ regime:** header still shows **QQQ 10>20** and ST direction. When ST is **Downtrend**, the header shows a soft warn. That warn does not change the sort.
 
 ## Scanner filters
 
 One shared predicate (`passesFilters` in `src/lib/ideaFilters.ts`) applies every control in the normal scan and in group view. The only group-view difference inside the predicate is that `groupId` is not applied again, because that id already selected the group payload.
 
-The request was clarified to ONE filter labeled **> 200 SMA** (`ABOVE_200_DMA_LABEL`, `requireAbove200`, default **on**). It means price above the 200-day SMA (`idea.aboveSma200`, not recomputed in the browser). Below-200 names are not valid setups. The chip sits in the **SMA** group with the other SMA toggles, starts checked, and uses the same on/off chip colors as the other filter chips. Turning it off lets below-200 names through this predicate. It does not add a second 200-day control and it is not three filters.
+The request was clarified to ONE filter labeled **> 200 SMA** (`ABOVE_200_DMA_LABEL`, `requireAbove200`, default **on**). It means price above the 200-day SMA (`idea.aboveSma200`, not recomputed in the browser). The scan scores names below the 200-day and 50-day SMAs and keeps them in the payload. The chip sits in the **SMA** group with the other SMA toggles, starts checked, and uses the same on/off chip colors as the other filter chips. Turning it off lets below-200 names through this predicate. It does not add a second 200-day control and it is not three filters.
 
 Filter bar order (the same chips in the normal scan and in group view; only the baseline defaults differ). Each group has a small muted label:
 
@@ -377,31 +363,31 @@ Filter bar order (the same chips in the normal scan and in group view; only the 
 2. **Group** — selected industry (`groupId`), with a clear control when one is set.
 3. **Numeric** — Min RVOL, Min DolVol, Near highs ≤, Max ADR extension from 50 SMA, ADR%.
 4. **SMA** — > 10 SMA, > 20 SMA, > 50 SMA, > 200 SMA (`requireSma10` / `requireSma20` / `requireSma50` / `requireAbove200`). "> 50 SMA" is the old Require 50 SMA control; the field name is still `requireSma50`.
-5. **Tight consolidation** — its own chip. 10S / 20S / 50S surfer badges stay on the ideas table and are not filter chips.
+5. **Tight consolidation** — its own chip. The Tight badge sits in the Tight column next to the day counts.
 6. **Earnings** — Clear, Alert, Avoid.
-7. **Other** — A, A+, A++, Has catalyst. A keeps `isA` (constructive setups, including A+ and A++). A+ keeps `isAPlus` (including A++). A++ keeps `isAPlusPlus` (`requireAPlusPlus`, default off). All three off means no quality filter. Any of them on keeps a row that matches any selected tier (A+ already implies A, and A++ already implies A+). When catalyst coverage is known the bar shows `Catalyst: checked X of Y candidates`. With Has catalyst on, pending and unchecked ideas are excluded and the bar adds `N ideas not yet checked`.
+7. **Other** — Has catalyst. When catalyst coverage is known the bar shows `Catalyst: checked X of Y candidates`. With Has catalyst on, pending and unchecked ideas are excluded and the bar adds `N ideas not yet checked`.
 
-Stage badges (Watching, Coiled, Triggering) and setup-type labels (Range Breakout, Episodic Pivot, Continuation) stay on the table, the detail panel, and the header coiled/triggering counts. `passesFilters` does not read `stages`, `setupTypes`, `requireSurfer10` / `20` / `50`, or `showAllSetups`.
+`passesFilters` does not read retired keys: `stages`, `setupTypes`, `requireSurfer10` / `20` / `50`, `showAllSetups`, `requireA`, `requireAPlus`, `requireAPlusPlus`, or `aPlusOnly`.
 
 **Near highs ≤** (same select in the normal scan and in group view; one control, field `maxPctFromHigh`): presets **Any | 5% | 8% | 10% | 15% | 20%**. Select only. Default **Any** (`null`) applies no distance filter. Distance is `abs(min(0, pctFrom52wHigh))`, so a print above the 52-week high counts as 0. A selected preset T hides ideas whose distance is greater than T. The previous free-number input on this same field defaulted to 100, which hid nothing; `migrateStoredFilters` maps 100 and any value ≥ 100 to Any, keeps 5, 8, 10, 15, and 20, and snaps every other finite number to the nearest preset (the lower preset when two are equally close).
 
 **Min DolVol** (`minAvgDollarVol`): the FiltersBar control is millions of dollars. It compares `avgDollarVol`, the mean of close × volume over the prior **20** sessions, excluding the latest bar (`BAR_WINDOWS.dolVolSessions`). Normal scan default is **$30M** (`DEFAULT_MIN_AVG_DOLLAR_VOL` = 30_000_000). Group view default is **$30M** (the same `DEFAULT_MIN_AVG_DOLLAR_VOL`). `passesFilters` hides a row when that average is a finite number below the floor. A missing average is kept. `migrateStoredFilters` fills a missing or non-numeric value with $30M and clamps a negative number to 0. A blank input is stored as 0.
 
-**Normal scan baseline** (`DEFAULT_FILTERS`): > 200 SMA on, > 50 SMA on, > 10/20 SMA off, Tight consolidation off, min RVOL 0, Min DolVol **$30M**, Near highs ≤ **Any** (no filter), max ADR extension from 50 SMA **< 5 ADR**, all earnings statuses, A off, A+ off, A++ off, Has catalyst off, search empty. With > 200 SMA on, the table matches the old hard gate that dropped every `aboveSma200: false` row before the other checks. Watching, Continuation, Episodic Pivot, and non-surfer rows stay visible when the other gates pass.
+**Normal scan baseline** (`DEFAULT_FILTERS`): > 200 SMA on, > 50 SMA on, > 10/20 SMA off, Tight consolidation off, min RVOL 0, Min DolVol **$30M**, Near highs ≤ **Any** (no filter), max ADR extension from 50 SMA **< 5 ADR**, all earnings statuses, Has catalyst off, search empty. With those two SMA chips on, names under either average stay in the payload and stay out of the table.
 
-**Group-view baseline** (`GROUP_VIEW_DEFAULT_FILTERS`): the same values except > 50 SMA, > 10/20 SMA, and Tight consolidation are off. Min DolVol is **$30M** (`DEFAULT_MIN_AVG_DOLLAR_VOL`). > 200 SMA stays on. Near highs ≤ stays **Any**. Max ADR extension from 50 SMA is **< 4** (`GROUP_VIEW_MAX_EXTENSION_ADR50` = 4). ADR% is **> 3** (inclusive). The A, A+, and A++ chips stay off. While a group is selected the filter bar shows and edits this state. The normal scan filters are left alone, so they come back when the group is cleared. Changing the group, or pressing **Reset** on the filter bar, returns the group-view state to that baseline. Filter-bar **Reset** also restores the normal scan filters to `DEFAULT_FILTERS` and keeps the selected group. The group-panel **Reset** (next to the period control, and in the results banner) clears the group and brings those scan filters back. It does not start a new scan.
+**Group-view baseline** (`GROUP_VIEW_DEFAULT_FILTERS`): the same values except > 50 SMA, > 10/20 SMA, and Tight consolidation are off. Min DolVol is **$30M** (`DEFAULT_MIN_AVG_DOLLAR_VOL`). > 200 SMA stays on. Near highs ≤ stays **Any**. Max ADR extension from 50 SMA is **< 4** (`GROUP_VIEW_MAX_EXTENSION_ADR50` = 4). ADR% is **> 3** (inclusive). While a group is selected the filter bar shows and edits this state. The normal scan filters are left alone, so they come back when the group is cleared. Changing the group, or pressing **Reset** on the filter bar, returns the group-view state to that baseline. Filter-bar **Reset** also restores the normal scan filters to `DEFAULT_FILTERS` and keeps the selected group. The group-panel **Reset** (next to the period control, and in the results banner) clears the group and brings those scan filters back. It does not start a new scan.
 
 Every control applies as soon as it is pressed, including when the value equals a baseline. Turning Above 50 SMA back on hides or shows rows immediately. PR #5's rule (ignore a group filter that still equals the scanner default) is gone, which is why those controls used to look dead in group view.
 
-The banner `Showing N of M group stocks (filters hiding K)` counts every row the active group filters remove, including Above 200 DMA. A group whose members include below-200 names therefore opens as, for example, `Showing 18 of 20 group stocks (filters hiding 2)`. **Show all (incl. below 200 DMA)** turns Above 200 DMA off and sets every other group filter to its most permissive value (no SMA requirement, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, min ADR% Any, all earnings statuses, A off, A+ off, A++ off, catalyst off, search cleared) so the full member list is shown. The Above 200 DMA chip toggles that gate by itself. Rows that are shown below the 200-day SMA keep the **Below 200** stage badge, the `<200` trend badge, and the `Below 200MA` characteristic. TradingView copy and the shown count use the rows on screen. Order stays the selected period's performance descending, nulls last, ticker ascending on a tie.
+The banner `Showing N of M group stocks (filters hiding K)` counts every row the active group filters remove, including Above 200 DMA. A group whose members include below-200 names therefore opens as, for example, `Showing 18 of 20 group stocks (filters hiding 2)`. **Show all (incl. below 200 DMA)** turns Above 200 DMA off and sets every other group filter to its most permissive value (no SMA requirement, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, min ADR% Any, all earnings statuses, catalyst off, search cleared) so the full member list is shown. The Above 200 DMA chip toggles that gate by itself. Rows that are shown below the 200-day SMA keep the `<200` trend badge and the `Below 200MA` characteristic. TradingView copy and the shown count use the rows on screen. Order stays the selected period's performance descending, nulls last, ticker ascending on a tie.
 
-The normal scan prefilters below-200 names server-side; toggle off only reveals names present in the payload, group view includes them. Stage 1.5 drops below-200 and below-50 names before deep scoring, and this change does not alter that server scan. Names that do reach the normal payload with `aboveSma200: false` are still subject to the other chips (Above 50 SMA is on by default). Normal-scan filters are stored in localStorage under `qm.scanFilters.v5` (`FILTERS_STORAGE_VERSION` 5) as the filter fields plus `filtersVersion`. Group-view filters stay in memory. A `qm.scanFilters.v4` blob (and older `qm.scanFilters.v3`, `qm.scanFilters.v2`, or `qm.scanFilters.v1`) is promoted to v5 once. `stages`, `setupTypes`, `requireSurfer10` / `20` / `50`, and `showAllSetups` are dropped and cannot hide rows. A blob older than v4 gets `minAdrPct = 3`. A v4 or v5 blob keeps an explicit Min ADR% value, including Any. A missing or corrupt value loads the normal-scan defaults and does not throw. If a stored filter object has no `requireAbove200`, it is read as on (`migrateStoredFilters`) and does not throw. `hasCatalyst` migrates as a boolean and does not throw. A missing `maxExtensionAdr50` migrates to the normal-scan default of 5. Explicit `null` stays Any. A non-numeric value falls back to 5. A stored `aPlusOnly: true` migrates to `requireAPlus`; an explicit `requireAPlus` boolean wins. A missing `maxPctFromHigh`, a stored 100, or any value ≥ 100 is read as `null` (Any). Exact near-highs presets 5, 8, 10, 15, and 20 are kept; other finite numbers snap to the nearest preset.
+The scan scores names below the 200-day and 50-day SMAs and keeps them in the payload. The > 200 SMA and > 50 SMA chips (both default on) hide them; turn either chip off to show those names. Group view includes them. Names in the payload with `aboveSma200: false` are still subject to the other chips (Above 50 SMA is on by default). Normal-scan filters are stored in localStorage under `qm.scanFilters.v6` (`FILTERS_STORAGE_VERSION` 6) as the filter fields plus `filtersVersion`. Group-view filters stay in memory. A `qm.scanFilters.v5` blob is promoted to v6 once, and so are `qm.scanFilters.v4`, `qm.scanFilters.v3`, `qm.scanFilters.v2`, and `qm.scanFilters.v1`. `requireA`, `requireAPlus`, `requireAPlusPlus`, `aPlusOnly`, `stages`, `setupTypes`, `requireSurfer10` / `20` / `50`, and `showAllSetups` are dropped and cannot hide rows. A blob older than v4 gets `minAdrPct = 3`. A v4, v5, or v6 blob keeps an explicit Min ADR% value, including Any. A missing or corrupt value loads the normal-scan defaults and does not throw. If a stored filter object has no `requireAbove200`, it is read as on (`migrateStoredFilters`) and does not throw. `hasCatalyst` migrates as a boolean and does not throw. A missing `maxExtensionAdr50` migrates to the normal-scan default of 5. Explicit `null` stays Any. A non-numeric value falls back to 5. A missing `maxPctFromHigh`, a stored 100, or any value ≥ 100 is read as `null` (Any). Exact near-highs presets 5, 8, 10, 15, and 20 are kept; other finite numbers snap to the nearest preset.
 
 ## Search
 
-**Search across the scanned pool.** Matching is ticker prefix or exact, plus name and group name, keeping the existing haystack (ticker, name, group name, setup stage, characteristic tags). `passesFilters` still treats search as an AND gate. The table pipeline (`selectVisibleIdeas` in `src/lib/ideaFilters.ts`, used by `useDashboard` and group view) is different: when the search box (trimmed) is non-empty, every scanned idea that matches search is shown, even if it fails other filters. Those rows carry `searchOverride` and a muted **outside filters** tag. A one-line note reads: "Search shows matches from the whole scanned pool, ignoring filters".
+**Search across the scanned pool.** Matching is ticker prefix or exact, plus name and group name, keeping the haystack of ticker, name, group name, and characteristic tags. `passesFilters` still treats search as an AND gate. The table pipeline (`selectVisibleIdeas` in `src/lib/ideaFilters.ts`, used by `useDashboard` and group view) is different: when the search box (trimmed) is non-empty, every scanned idea that matches search is shown, even if it fails other filters. Those rows carry `searchOverride` and a muted **outside filters** tag. A one-line note reads: "Search shows matches from the whole scanned pool, ignoring filters".
 
-**Server ticker lookup.** When the search text looks like a ticker (1–6 characters, letters/digits/`.`/`-`) and that exact symbol is not in the scanned pool, the client waits 500 ms and calls `GET /api/market/idea/:symbol` (10-minute client cache, abort stale requests). Demo mode skips the lookup. The server validates `^[A-Z][A-Z0-9.\-]{0,9}$` after uppercase, scores that one symbol with `scoreTickers([symbol], { includeBelowSma200: true })`, caches 10 minutes per symbol (in-flight de-dup via `createSymbolCache`), and returns `{ idea, outsideScan: true, asOf }` or `404 { error: "No market data for SYM" }` (provider detail is logged server-side; misses are negative-cached 10 minutes). Catalyst merge runs when the in-memory cache already has a result. Group id/name come from the Finviz membership snapshot when the ticker is a member (otherwise Other). The leading-groups universe, scan caps, and scan cache are unchanged. The row is tagged **outside scanned groups** and bypasses the filter bar the same way other search matches do. The bar shows `Looking up MRNA…` / `MRNA not found` while that request is in flight or misses.
+**Server ticker lookup.** When the search text looks like a ticker (1–6 characters, letters/digits/`.`/`-`) and that exact symbol is not in the scanned pool, the client waits 500 ms and calls `GET /api/market/idea/:symbol` (10-minute client cache, abort stale requests). Demo mode skips the lookup. The server validates `^[A-Z][A-Z0-9.\-]{0,9}$` after uppercase, scores that one symbol with `scoreTickers([symbol])` (below-SMA names are kept), caches 10 minutes per symbol (in-flight de-dup via `createSymbolCache`), and returns `{ idea, outsideScan: true, asOf }` or `404 { error: "No market data for SYM" }` (provider detail is logged server-side; misses are negative-cached 10 minutes). Catalyst merge runs when the in-memory cache already has a result. Group id/name come from the Finviz membership snapshot when the ticker is a member (otherwise Other). The leading-groups universe, scan caps, and scan cache are unchanged. The row is tagged **outside scanned groups** and bypasses the filter bar the same way other search matches do. The bar shows `Looking up MRNA…` / `MRNA not found` while that request is in flight or misses.
 
 ## Watchlist (manual)
 
@@ -411,7 +397,7 @@ The Watchlist panel holds **only** tickers you add or pin. Scans never insert na
 - **Add:** type or paste in the panel (Enter or **Add**). Separators: commas, spaces, semicolons, newlines. A leading `$` is stripped; symbols are uppercased. Pattern: 1–5 letters, optional class suffix (`BRK.B` / `BRK-B` / `PBR-A`). Duplicates against the current list are skipped. Feedback looks like `Added 3, skipped 2 duplicates, rejected: FOO$ (invalid)`.
 - **Pin:** the ideas table star and the detail-panel pin write the same list (same module/hook). Unpin or the row **x** removes that ticker.
 - **Clear all:** inline confirm (`Clear all N? Yes / No`, no `window.confirm`). Disabled when empty. After a clear, **Cleared N tickers — Undo** restores the previous list until the next add/remove/pin or 15 seconds.
-- **Not in the current scan:** the row still shows. If the ticker is in `data.ideas`, the panel uses that scan row (price, 1D %, stage, kyleScore, RVOL, ADR%). Otherwise it lazily calls `GET /api/market/quote/:symbol` (price, prevClose, dayPct, asOf, source; symbol validated with `parseMarketSymbol`; cache ~60s; at most 3 in flight). Scan-only metrics render as `-`. States: `Loading...`, `Unavailable` + Retry, `No data` (invalid/delisted) with remove. Fetch never blocks the panel; display order does not wait on quotes.
+- **Not in the current scan:** the row still shows. If the ticker is in `data.ideas`, the panel uses that scan row (price, 1D %, kyleScore, RVOL, ADR%). Otherwise it lazily calls `GET /api/market/quote/:symbol` (price, prevClose, dayPct, asOf, source; symbol validated with `parseMarketSymbol`; cache ~60s; at most 3 in flight). Scan-only metrics render as `-`. States: `Loading...`, `Unavailable` + Retry, `No data` (invalid/delisted) with remove. Fetch never blocks the panel; display order does not wait on quotes.
 - **Migration:** `qullamaggie.userWatchlist.v1` is read once when v2 is missing. Tickers you had explicitly pinned or added (`pinned` or `source === 'manual'`) are kept; scan-populated **auto-added** unpinned rows are dropped. The result is written to v2 and the v1 key is removed.
 - **Limitations:** localStorage is per-browser / per-device and is not synced. Clearing site data clears the list.
 
@@ -457,15 +443,12 @@ Use only for local UI work. Default when unset: **`live`**.
 | `src/data/watchlist.ts` | `SCAN_UNIVERSE` + industry groups + scan batch defaults |
 | `src/data/demoData.ts` | Seed data — demo mode only |
 | `src/adapters/marketData.ts` | Live scan / demo adapters (no live→demo fallback) |
-| `src/lib/metrics.ts` | RVOL, ADR%, SMAs, Kyle proxies, A / A+ / A++ gates, Range Breakout gates |
-| `src/lib/rangeBase.ts` | Range-base detector (`RANGE_BASE_CONFIG`, `evaluateRangeBase`) |
-| `src/lib/surfer.ts` | Strict MA-surfer (`SURFER_CONFIG`, `evaluateSurfer`) |
+| `src/lib/metrics.ts` | RVOL, ADR%, SMAs, kyleScore |
 | `src/lib/tightConsolidation.ts` | Tight consolidation (`TIGHT_CONFIG`) |
-| `src/lib/setupStage.ts` | watching / coiled / triggering |
 | `src/lib/userWatchlistStore.ts` | Manual watchlist localStorage (`qm.userWatchlist.v2`) |
 | `server/yahooScreener.ts` | Stage-1 Yahoo EquityQuery client (crumb + pagination). Fallback when leading groups cannot be built |
 | `server/leadingGroupsUniverse.ts` | Default Stage-1 universe: members of the top-12 Finviz groups for the selected period |
-| `server/scanEngine.ts` | Stage-1→1.5→2 orchestration + cache writer |
+| `server/scanEngine.ts` | Stage-1 → deep score + cache writer |
 | `server/scanCache.ts` | `data/scan-cache.json` load/save + scan lock |
 | `server/marketProxy.ts` | Cascade + TTL cache + Vite middleware (`/api/market/*` including bars/news/profile/quote) |
 | `server/marketQuote.ts` | Quote payload (price, prevClose, dayPct) + 60s cache |
@@ -493,19 +476,19 @@ Use only for local UI work. Default when unset: **`live`**.
 | `src/lib/groupPeriod.ts` | Period → Finviz order, slug checks, leader-count definition |
 | `src/hooks/useGroups.ts` | Client poll of `/api/groups` (keeps last good payload) |
 | `src/hooks/useGroupLeaders.ts` | Lazy `/api/groups/leaders` for the visible groups |
-| `src/hooks/useDashboard.ts` | Load + filters + stage sort |
+| `src/hooks/useDashboard.ts` | Load + filters + kyleScore sort |
 | `src/components/WatchlistPanel.tsx` | Manual watchlist UI |
 | `src/components/*` | Header, table, filters, drawer |
 
 ## How to extend / tune the scan
 
 1. **Liquidity / price** — Stage 1 is the members of the top 12 Finviz groups for the selected period (default **1M**, `LEADING_GROUPS_PERIOD`). `SCAN_STAGE1_CAP` (default 800) caps the list. The Yahoo fallback still uses env `SCAN_MIN_AVG_VOL` (default 750000) and `SCAN_MIN_PRICE` (default 5). The client Min DolVol filter defaults to $30M on a normal scan and in group view. It does not change the server universe.
-2. **Stage 1.5 SMA** — `SMA_QUOTE_BATCH` (default 20), `SMA_QUOTE_GAP_MS` (default 120), `SMA_QUOTE_CACHE_TTL_MS` (default 5m). Always requires above 200 **and** above 50.
+2. **SMA chips** — the server no longer prefilters the 200-day or 50-day SMA. `STAGE2_CONCURRENCY` and `STAGE2_GAP_MS` are unchanged. Time-of-day RVOL and catalyst lookups run only for names above both averages.
 3. **Staleness** — `SCAN_CACHE_STALE_MS` (default 45m).
 4. **Emergency list** — edit `SCAN_UNIVERSE` in `src/data/watchlist.ts` only as a last-resort fallback.
 5. **Catalysts** — categories, weights, the 48h window, and the Finnhub budget live in `src/lib/catalyst.ts` and `server/catalystService.ts` (`CATALYST_FETCH`). They are not part of the scan file.
 
-## Metrics & A+ badge
+## Metrics
 
 | Term | Meaning |
 |------|---------|
@@ -515,20 +498,14 @@ Use only for local UI work. Default when unset: **`live`**.
 | **1M / 3M / 6M perf** | Close vs ~21 / ~63 / ~126 trading days ago |
 | **Group 1D / 1W / 1M / 3M / 6M** | Finviz industry performance (3M = 13-week, 6M = 26-week). The panel ranks by the selected period. 1W has its own sortable column (Finviz `perfW`). Fallback: average of scan members' returns in that internal group |
 | **Leaders `N/D`** | Of the top 20 snapshot members with a computed selected-period performance (price &gt; $5 and avg volume &gt; 750K when the snapshot was built), how many are &gt; 0 and also sit in the current scan cache |
-| **earningsDate / daysToEarnings / earningsStatus** | Next earnings from Finnhub calendar (Nasdaq fallback); `avoid` = same/next trading day (hard fail for A, and therefore for A+); `alert` ≈ 2 trading days; `clear` otherwise |
+| **earningsDate / daysToEarnings / earningsStatus** | Next earnings from Finnhub calendar (Nasdaq fallback); `avoid` = same/next trading day; `alert` ≈ 2 trading days; `clear` otherwise. Earnings `avoid` sorts last. It does not change kyleScore |
 | **DolVol / Avg $ volume** | 20-session average of close × volume, excluding the latest bar. Normal-scan and group-view filter default $30M |
 | **SMA200 / SMA50 / SMA20 / SMA10** | Simple moving averages of daily closes |
-| **aboveSma200** | **Above 200 DMA** filter (default on). Price above the daily 200-SMA, or the name is not a valid setup. The normal scan also drops these names in Stage 1.5 before the payload is built |
-| **aboveSma50** | Soft preference; filter **Above 50 SMA** (`requireSma50`) defaults **ON** |
-| **priorRunPct / tightDays / baseLengthDays** | Kyle-style consolidation proxies. `priorRunPct` is also the Range Breakout prior-leg gate |
-| **setupType** | Episodic Pivot first, then Range Breakout when all five gates pass, otherwise Continuation. See **Range Breakout** below |
-| **kyleScore** | Heuristic 3–5 for sorting — **not** Kyle’s official Rating. Surfer points still use loose `aboveSma10` / `aboveSma20`. A+ lifts the score to at least 4.5. A that is not A+ adds 0.15 and that bump cannot cross 4.5 from below. |
-| **setupStage** | watching / coiled / triggering. The legacy coiled rule uses loose `aboveShortMas` (`aboveSma10 \|\| aboveSma20`), which is not the strict surfer label. |
-| **surfer10 / surfer20 / surfer50** | ADR-relative ride-the-MA flags (see below). Table badges **10S / 20S / 50S** mean these, not merely price above the SMA. |
-| **tightConsolidation** | Strict contraction flag (see below). **Tight** badge is separate from the surfer badges. Requires price above the 50-day and 200-day SMAs. |
-| **A (`isA`)** | Constructive setup. Above the 200-day and 50-day SMAs, ADR% ≥ `A_CONFIG.adrMin` (2.5), `extensionAdr50` null or ≤ `A_CONFIG.ext50MaxAdr` (5), and one of: stage coiled or triggering, tight consolidation, or `rangeBase.ok`. Catalyst is not required. Earnings `avoid` fails. See **A and A+** below. |
-| **A+ (`isAPlus`)** | `isA`, plus a checked catalyst (`hasCatalyst === true`; pending and unchecked are false), `pctFrom52wHigh >= -NEAR_ATH_MAX_PCT` (5, same number as `NEAR_ATH_PCT`), and base quality. Base quality is `clamp(log1p(days / 21), 0, 2)` with days = max(`baseLengthDays`, range-base `lengthSessions`). A month (~21 sessions) scores about 0.69 and does not clear `baseQualityMin` 1. About 37 sessions clears 1. A quarter scores higher. A year is capped at 2. Alternate path: `rangeBaseScore >= 0.85`. A+ implies A. Heuristic, not a signal. |
-| **rangeBaseScore / rangeBaseDetail** | Contained base that allows imperfect highs and lows. See **Range base** below. |
+| **aboveSma200** | **Above 200 DMA** filter (ONE filter, default on). Price above the daily 200-SMA. The scan keeps names below it; the chip hides them |
+| **aboveSma50** | Filter **> 50 SMA** (`requireSma50`) defaults **ON** on the normal scan and off in group view |
+| **priorRunPct / tightDays / baseLengthDays** | Kyle-style consolidation proxies. The Tight column prints `tightDays/baseLengthDays`. |
+| **kyleScore** | Heuristic score for sorting — **not** Kyle’s official Rating. Below the 200-day SMA it is `below200Score` (1). Otherwise it starts at 3, adds points for the loose SMA flags, near the high, RVOL, prior run, and ADR%, and clamps to 3–5. It does not read a grade. |
+| **tightConsolidation** | Strict contraction flag (see below). The **Tight** badge sits in the Tight column. Requires price above the 50-day and 200-day SMAs. |
 | **hasCatalyst / catalyst** | True when an important headline (or a past earnings date) falls inside the rolling 48h window. `catalyst` is the display headline. See Catalyst classification. |
 
 ## RVOL
@@ -539,7 +516,7 @@ Time-of-day RVOL is today's cumulative regular-hours volume through the last **c
 
 Constants live on `INTRADAY_RVOL_CONFIG` in `src/lib/rvolTod.ts`: `slotMinutes` 5, `sessionsBack` 10, `fetchRange` `15d`, `minCompletedSlots` 2, `fullSessionSlots` 78, `todayTtlMs` 5 minutes, `concurrency` 5, `retries` 2 with backoff 500ms then 1500ms on HTTP 429, 5xx, and network errors, `phaseTimeoutMs` 25000, `dailyFallbackSessions` 10. Yahoo is `interval=5m&includePrePost=false` on query1, then query2. The baseline is computed once per symbol per ET date. Today's bars are reused for `todayTtlMs`, then refetched with `range=1d`.
 
-These readers use `idea.rvol`, so they follow the effective value once the scan has applied it: Min RVOL (`passesFilters`), kyleScore (`rvolHigh` / `rvolMid`), the Episodic Pivot rule (`episodicRvol` on `setupTypeHeuristic`), catalyst candidates (`CATALYST_FETCH.rvolMin` and the candidate sort), and the ideas-table RVOL sort. A / A+ / A++ do not read RVOL directly. They do require `setupType === 'Range Breakout'`, so a time-of-day print that flips the label to Episodic Pivot removes A (and therefore A+ and A++). `applyIntradayRvol` re-derives that label, the A flags, kyleScore, and the qualify sentence. Catalyst merge recomputes quality with `applyQualityFlags` and keeps `rvol`, `rvolTod`, `rvolDaily10`, `rvol20`, and `rvolSource`. `setupStage` is still computed from the daily fallback inside `computeIdeaMetrics` and is not rewritten when the time-of-day print arrives. Group view and other `scoreTickers` paths do not run this pass, so they stay `rvolSource: 'daily'`.
+These readers use `idea.rvol`, so they follow the effective value once the scan has applied it: Min RVOL (`passesFilters`), kyleScore (`rvolHigh` / `rvolMid`), catalyst candidates (`CATALYST_FETCH.rvolMin` and the candidate sort), and the ideas-table RVOL sort. `applyIntradayRvol` updates `rvol`, `rvolTod`, `rvolDaily10`, `rvolSource`, and kyleScore. The full scan runs that pass only for names above both the 200-day and 50-day SMAs. Catalyst merge keeps those RVOL fields. Group view and other `scoreTickers` paths do not run this pass, so they stay `rvolSource: 'daily'`.
 
 The figure is frozen at scan time (schema 10). It is not a live quote. The dashboard response includes `intradayRvolMeta` (`asOf`, `tod`, `daily`, `errors`) from that pass. A timeout or fetch failure leaves that symbol on the daily fallback.
 
@@ -554,192 +531,15 @@ All Kyle-style fields are **computed from live daily bars** in `src/lib/metrics.
 | Inc% / prior run into base | `priorRunPct` | % from the lowest low in the ~63 sessions **before** a recent ~15-day base window into that base’s high |
 | Tight / consolidation days | `tightDays` | Count of last 15 sessions with range &lt; 0.75× window ADR **or** close within 1.5% of SMA10/SMA20 |
 | Over Days / base length | `baseLengthDays` | Trailing streak of below-average-range days (up to ~40) |
-| 10MA / 20MA / 50MA Surfer | `surfer10`, `surfer20`, `surfer50` + 10S/20S/50S badges | ADR-relative proximity (see below). Loose price-above-SMA stays on `aboveSma*` / **Above 10/20/50 SMA** |
-| Above / below 200MA | `aboveSma200` | **Above 200 DMA** (ONE filter, default on). Off shows names present in the payload; group view includes below-200 names and flags them |
+| Above / below 200MA | `aboveSma200` | **Above 200 DMA** (ONE filter, default on). The scan keeps below-200 names. Off shows them. Group view includes them and flags them |
 | DolVol | `dollarVolume` | 20-day avg close × volume |
 | ADR% | `adrPct` | Same as above |
 | Rating (stars) | `kyleScore` | Heuristic 3–5; **not** Kyle’s official Rating |
 | Market 10&gt;20 / ST | `marketRegime` | From live **QQQ** bars |
 
-## Range Breakout
-
-`setupType` is still checked in this order: **Episodic Pivot**, then **Range Breakout**, then **Continuation**. Episodic Pivot uses effective RVOL (`RVOL >= 2.5` and `day% >= 3` from `SETUP_TYPE_CONFIG`). Continuation is still everything that is neither of the other two. The old Range Breakout screen (within 8% of the 52-week high and `RVOL >= 1.2`) is retired and is not part of the label.
-
-All five gates are required. They live on `RANGE_BREAKOUT_CONFIG` in `src/lib/metrics.ts`. `rangeBreakoutDetail.passed` is true when all five pass. Episodic Pivot is applied first, so a name can pass the five gates and still be labeled Episodic Pivot.
-
-| Gate | Rule | Constant |
-|------|------|----------|
-| ADR% | `adrPct >= 3` | `adrMinPct` 3 |
-| Above the 50 SMA | `aboveSma50 === true` (price > SMA50; equal fails) | — |
-| Prior leg | `priorRunPct >= 30` | `priorLegMinPct` 30 |
-| Tight recent range | `rangeOverAdr != null` and `rangeOverAdr <= 3` | `rangeOverAdrMax` 3, `recentRangeSessions` 5 |
-| Higher lows | `hasHigherLows === true` | see below |
-
-`rangeOverAdr` stored on the idea is rounded to 2 decimals, and the gate uses that rounded value. `3.00` passes. `3.01` fails. Null (ADR% not positive, or the 5-session window missing) fails.
-
-**Prior leg.** This is the existing `priorRunPct` field. Range Breakout does not define a second formula. Kyle score and the coiled stage still read the same number. The A and A+ flags do not.
-
-```
-priorLegPct = priorRunPctProxy(bars)
-            = pctChange(min(low of runBars), max(high of baseBars))
-```
-
-`baseBars` is the last `PRIOR_RUN_PROXY.baseLookback` sessions (15). `runBars` is the `PRIOR_RUN_PROXY.runLookback` sessions (63) immediately before that base. With fewer than run + base + `minExtraBars` (5) bars, the proxy falls back to the percent from the low `shortHistoryOffset` (63) sessions back to the latest high. A full scan has 200 bars, so the fallback does not run there.
-
-That proxy is the low of the run window into the high of the base, not a close-to-close return. Sources for the 30% / 1–3 month prior move:
-
-1. Kristjan Kullamägi, [3 TIMELESS setups that have made me TENS OF MILLIONS](https://qullamaggie.com/my-3-timeless-setups-that-have-made-me-tens-of-millions/): “A big move higher sometime in the past 1-3 months. This move can be anywhere from 30-100%+ … An orderly pullback and consolidation with higher lows and tightening range.”
-2. [Breakout setup](https://www.kristjankullamagi.com/setups/breakout/): a meaningful prior move, “rough 30-100% or greater advance during the previous one to three months,” then an orderly consolidation with higher lows near rising 10- and 20-day averages.
-3. [TickerGuard Qullamaggie backtest](https://tickerguard.com/articles/qullamaggie-backtest-study): the breakout recipe is a price advance of at least 30% within 63 trading days, then a tight consolidation of 10–42 days. They measure the run-up over the preceding 63 sessions (their variant is close-to-close; this scanner keeps the existing low-to-high proxy).
-4. [Breakouts Happen — How to Trade Like Qullamaggie](https://breakoutshappen.com/stock-news/how-to-trade-like-qullamaggie-setups-strategy-and-screener): a 30–100% advance in the prior 1–3 months, then an orderly pullback with higher lows and a tightening range.
-5. VCP / Minervini literature: a prior Stage-2 advance is often described as 30%+ ([VCP pattern guide](https://bullvelocity.in/blog/vcp-volatility-contraction-pattern-guide)). Contractions are measured from swing high to swing low ([LuxAlgo VCP](https://www.luxalgo.com/library/concept/volatility-contraction-pattern/)). Higher lows are part of a constructive base ([InvestorStack Minervini VCP](https://www.investorstack.in/help/tech-minervini-vcp) compares the low of the last 10 days with the 10 days before).
-
-**Recent range versus ADR.**
-
-```
-recentRangePct = ((max(high) − min(low)) / close) × 100
-```
-
-over the last `recentRangeSessions` (5) bars, using the latest close as the denominator.
-
-```
-rangeOverAdr = recentRangePct / adrPct
-```
-
-Null when `adrPct <= 0`.
-
-**Higher lows.** `hasHigherLows = A || B`. When A passes, `higherLowsRule` is `half` even if B also passes. B is reported only when A fails. Both failing stores `null`.
-
-| Constant | Value | Role |
-|----------|-------|------|
-| `higherLowsBaseSessions` | 15 | Same window as `PRIOR_RUN_PROXY.baseLookback` |
-| `higherLowsMinRisePct` | 0.1 | Float-noise floor. 0 would be strictly higher. The compare is `>` |
-| `pivotRadius` | 2 | Bars on each side of a confirmed swing low |
-| `higherLowsMinPivots` | 2 | How many of the latest pivots must stair-step |
-| `higherLowsPivotPad` | 2 | Extra sessions before the base that may still hold a pivot |
-
-- **A. Half-window floor (primary, always computable).** Take the last `higherLowsBaseSessions` bars. Older half length is `floor(n/2)`. The newer half gets the extra bar when `n` is odd (15 → 7 older, 8 newer). Pass when `min(low of newer) > min(low of older) × (1 + higherLowsMinRisePct/100)`. Non-positive lows fail closed.
-- **B. Swing-low staircase.** A confirmed pivot low is a bar whose low is strictly lower than `pivotRadius` bars on each side, so the last `pivotRadius` bars cannot be a pivot yet (the same N-bar fractal HH/HL structure trackers use; [Quantum Algo’s swing-point note](https://www.quantum-algo.com/glossary/swing-point/) describes a swing low as lower than the candles on both sides). Collect confirmed pivots inside the base window plus `higherLowsPivotPad` sessions before it. Pass when there are at least two and each of the last `higherLowsMinPivots` lows is strictly above the previous. Qullamaggie’s own “higher lows and tightening range” is the reason this gate exists. An ascending-base / ascending-triangle read (successive swing lows rising) is the same staircase.
-
-The detail panel shows the five gates whenever `rangeBreakoutDetail` is present, with pass/fail colour, and names which higher-low rule fired. The ideas-table setup badge is unchanged: it still prints the label.
-
-**Limitations.** Daily bars only. The half-window can pass on one higher floor even when no swing pivot has confirmed. A wide bar inside the last five sessions can push `rangeOverAdr` over 3 and knock a name out of Range Breakout (Episodic Pivot still wins if RVOL and day% qualify on that same bar). The 0.1% floor ignores a smaller rise. The prior leg is not TickerGuard’s close-to-close 63-day return.
-
-## A, A+, and A++
-
-Three tiers. A+ implies A. A++ implies A+. All three are heuristics, not signals and not Kyle’s official Rating. The previous loose A+ path (near highs, elevated RVOL or a prior run, loose SMA10/20) is gone. Constants live in `A_CONFIG`, `APLUS_CONFIG`, `LONG_BASE_MIN_SESSIONS`, and `KYLE_SCORE_CONFIG` in `src/lib/metrics.ts`. `NEAR_ATH_MAX_PCT` equals `NEAR_ATH_PCT` (both 5) and is the only near-high number the A+ gate reads.
-
-**A (`isA`)** needs all of the following. Catalyst is not read.
-
-| Gate | Rule |
-|------|------|
-| Trend | `aboveSma200` and `aboveSma50`. The previous A+ hard gate already required both. A price equal to the SMA is not above. |
-| ADR% | `adrPct >= A_CONFIG.adrMin` (2.5). Equality passes. |
-| Extension | `extensionAdr50 == null` or `extensionAdr50 <= A_CONFIG.ext50MaxAdr` (5). Equality at 5 passes. A known value above 5 fails. Same comparison as the Max Ext50 filter (`extensionAdr50 > T` is excluded). |
-| Constructive path | Any one of: `setupStage` is `coiled` or `triggering`, `tightConsolidation`, or `rangeBaseDetail.ok`. Episodic Pivot by itself is not a path. |
-| Setup | `setupType === 'Range Breakout'`. Continuation and Episodic Pivot fail even when the other gates pass. |
-| Tight | `tightConsolidation === true`. A coiled, triggering, or range-base name that is not tight fails. |
-| Earnings | `earningsStatus === 'avoid'` fails A, and therefore fails A+ and A++. |
-
-**A+ (`isAPlus`)** requires `isA`, then all of the following.
-
-| Gate | Rule |
-|------|------|
-| Catalyst | `hasCatalyst === true`. `catalystStatus` `pending` or `unchecked` is false even if the boolean was left true. A missing boolean is false. The headline string is not used. |
-| Near ATH | `pctFrom52wHigh >= -NEAR_ATH_MAX_PCT` (−5). |
-| Base quality | `baseQuality >= APLUS_CONFIG.baseQualityMin` (1), **or** `rangeBaseScore >= APLUS_CONFIG.rangeBaseScoreMin` (0.85). |
-
-```
-days = max(baseLengthDays, rangeBase.lengthSessions)
-baseQuality = clamp(log1p(days / monthSessions), 0, baseQualityCap)
-```
-
-`monthSessions` is 21 and `baseQualityCap` is 2. `lengthSessions` is 0 when no structural range base was found, so a failed lookback does not grant a year of credit. A month (~21 sessions) scores `log1p(1) ≈ 0.69` and does not clear 1. About 37 sessions clears 1. A quarter (63) scores about 1.39. A year (252) scores `log1p(12) ≈ 2.56` and is capped at 2. Month-scale bases score lower than multi-month and year bases. The 0.85 score path is high enough that a perfect ~10–21 session base does not sneak through on score alone; a strong quarter-length base can. Because A+ requires A, it also requires Range Breakout and tight consolidation.
-
-**A++ (`isAPlusPlus`)** requires `isAPlus` and `max(baseLengthDays, rangeBase.lengthSessions) >= LONG_BASE_MIN_SESSIONS`. `LONG_BASE_MIN_SESSIONS` is **63** (about one quarter of sessions, longer than a normal month-scale base). Equality at 63 passes. 62 is still A+ when the other A+ gates pass, and it is not A++. The same `baseQualityDays` pair is used, so a range-base `lengthSessions` of 63 counts even when `baseLengthDays` is shorter.
-
-**kyleScore.** Below the 200-day SMA the score is `below200Score` (1) and is not clamped. Otherwise it starts at 3, adds the existing points (including loose above-SMA10/20), and is rounded to 2 decimals. A+ is then lifted to at least `aPlusFloor` (4.5). A++ is A+, so it uses that same floor and gets no further bump. A that is not A+ adds `aBump` (0.15). If the raw score is still under 4.5, that bump stops at 4.49. The result is clamped to 3–5.
-
-The table badge is **AVOID** when earnings are `avoid`, otherwise brighter gold **A++** when `isAPlusPlus`, otherwise solid gold **A+** when `isAPlus`, otherwise a muted gold **A** when `isA`. The Other filter chips are **A** (`requireA`), **A+** (`requireAPlus`), and **A++** (`requireAPlusPlus`). All three default off. The A+ chip includes A++. Any selected chip keeps its tier, and several on together keep the union. All off applies no quality filter.
-
-Scan cache schema 10 stores effective RVOL (`rvol`, `rvol20`, `rvolDaily10`, `rvolTod`, `rvolSource`) plus `isA`, `isAPlusPlus`, `rangeBaseScore`, and `rangeBaseDetail`. `isAPlus` and `isAPlusPlus` are recomputed when catalyst fields are merged onto the response, because the scan file does not store catalyst status. A cold catalyst lookup leaves `isAPlus` and `isAPlusPlus` false until the status is `checked`. `applyQualityFlags` is the one place those flags are written, including after the catalyst merge.
-
-## Range base
-
-`src/lib/rangeBase.ts` looks for a sideways stretch whose highs and lows do not have to sit on a perfect line. `computeIdeaMetrics` stores `rangeBaseScore` (0–1) and `rangeBaseDetail`.
-
-The reference band is the **older half** of a lookback window: that half’s minimum low and maximum high, expanded on each side by `adrSlack × ADR%` of the latest close (`adrSlack` 0.5). A newer-half bar counts as contained when its close **or** its midpoint `(high+low)/2` lies inside the expanded band. Slack is what lets a high or low miss a flat line by a fraction of an ADR and still count. The full window’s own min/max is not the test band: every close already sits inside that span, so the fraction could not fail.
-
-A trending older half would make a huge band and a later pause would look like a year-long base. `bandRangeOverAdrMax` (8) rejects those windows. The search keeps the **longest** window from `minSessions` (10) up to `maxLookbackSessions` (252) that also clears containment and the above-50 fraction. `lengthSessions` is that window, or 0 when none exists. Recent-session compression is a separate gate on `ok`. A structural window still feeds A+ base quality through `lengthSessions` even when compression fails `ok`.
-
-| Constant | Value | Role |
-|----------|-------|------|
-| `recentSessions` | 12 | Compression window, including the latest bar |
-| `compressionMax` | 4.5 | `(max high − min low) / latest close × 100 / ADR%` must be ≤ this. Null fails. |
-| `containmentMin` | 0.7 | Fraction of newer-half bars inside the slack band. Equality passes. |
-| `adrSlack` | 0.5 | Each side of the band grows by this many ADR% of the latest close |
-| `bandRangeOverAdrMax` | 8 | Older-half range / ADR must be ≤ this |
-| `above50Min` | 0.75 | Fraction of lookback closes strictly above that bar’s SMA50 |
-| `smaPeriod` | 50 | Rolling average for the above-50 fraction |
-| `minSessions` | 10 | Shortest structural window |
-| `maxLookbackSessions` | 252 | Longest window the search tries |
-| `monthSessions` / `yearSessions` | 21 / 252 | Length-score scale |
-| `higherLowsBonus` | 0.05 | Added when Range Breakout `hasHigherLows` is true |
-| `higherLowsHardFail` | false | A missing higher-low is a bonus, not a fail |
-| weights | 0.25 / 0.30 / 0.30 / 0.15 | compression, containment, length, above-50. They sum to 1 before the bonus. The total is clamped to 0–1. |
-
-```
-lengthScore = clamp(
-  log1p(sessions / monthSessions) / log1p(yearSessions / monthSessions),
-  0,
-  1,
-)
-```
-
-A month (~21) scores about 0.27. A year (~252) scores 1. Compression score is 1 at or under `compressionMax` and falls to 0 at twice that ratio. Gate inputs and stored fields are rounded to 3 decimals before the compare. `ok` is true when a structural window exists, compression passes, containment and the above-50 fraction still pass, and (only if `higherLowsHardFail`) higher lows pass.
-
-`failedReasons` can include `length`, `compression`, `containment`, `above50`, `bandWidth` (only when no structural window was found and the longest lookback’s band is too wide), and `higherLows` (only when the hard-fail flag is on).
-
-## Strict MA surfer
-
-A **10MA / 20MA / 50MA Surfer** badge means the stock is riding that SMA, measured as percent distance relative to the stock's own ADR% (`src/lib/surfer.ts`). Discrete test counts are not used. Price merely sitting above the SMA is the loose `aboveSma10` / `aboveSma20` / `aboveSma50` flag and a different filter.
-
-ADR% is the mean of `(high − low) / close × 100` over the 20 sessions before the latest bar. `computeIdeaMetrics` passes that already-computed value into `evaluateSurfer` so the two cannot diverge. SMA at bar *i* is the average of closes up to and including that bar.
-
-`proximityPct = kProximity × adrPct`. A bar is **near** the SMA when `((low − SMA) / SMA) × 100` is at most `proximityPct` (the low is within that percent above the SMA, or through it). A high-ADR name may sit farther from the average, in percent, and still count.
-
-`breakTolerancePct = kBreak × adrPct` (must be ≥ 0). Over the lookback window, all of the following hold:
-
-1. Every close is at least `SMA × (1 − breakTolerancePct / 100)`. A deeper close fails even if price later comes back.
-2. A close under the SMA but inside that tolerance is allowed when a later close, within `recoverySessions`, is back at or above that later bar's SMA. A dip that has not recovered by the latest bar fails. The latest bar cannot recover itself.
-3. The stock was near the SMA on at least `nearFraction` of the window bars (0.40), **or** at least once in the last `recentNearSessions` bars of the window.
-4. Latest price is at or above the SMA, allowing `latestToleranceAdr × adrPct` underneath, and is not extended: distance above the SMA is at most `maxExtensionAdrMultiple × adrPct`. A name that has already run far above the average is not a surfer.
-5. SMA now is strictly greater than SMA `slopeLookback` sessions ago. `slopeAllowFlat` is false, so a flat slope fails. Soften it to `>=` only if a live scan shows the up-slope gate is too rare.
-
-| Constant | 10MA | 20MA | 50MA |
-|----------|------|------|------|
-| `kProximity` | 0.35 | 0.50 | 0.75 |
-| `kBreak` | 0.50 | 0.50 | 0.50 |
-| `windowSessions` | 15 | 15 | 25 |
-| `slopeLookback` | 5 | 5 | 10 |
-
-Shared constants: `latestToleranceAdr` 0.05, `maxExtensionAdrMultiple` 1.75, `nearFraction` 0.40, `recentNearSessions` 4, `recoverySessions` 3, `slopeAllowFlat` false, `adrSessions` 20.
-
-The slower average uses a larger proximity multiple because a normal pullback sits farther from a 50-day mean than from a 10-day mean. These are the values in `SURFER_CONFIG`. They were chosen so each flag stays roughly 3–15% of a full scan (the old test-count rule, schema 3 on 2026-10-02, printed 4 / 3 / 12 surfers out of 187 ideas). Retune `kProximity` if a fresh scan falls outside that band, and record the before/after counts.
-
-Each idea stores `surferDetail` per average: `ok`, `distancePct`, `distanceAdr`, `nearBars`, `windowBars`, `minDistancePct`, `maxCloseBelowPct`, `recovered`, `slopePct`, `adrPct`, `proximityPct`, and `reason` when `ok` is false. The badge tooltip reads like `+0.8% above 20MA = 0.2 ADR`.
-
-**Filters.** **> 10 SMA** / **> 20 SMA** / **> 50 SMA** (`requireSma10` / `requireSma20` / `requireSma50`) are the loose price-above-SMA chips. **10MA Surfer** / **20MA Surfer** / **50MA Surfer** are table badges (`surfer10` / `surfer20` / `surfer50`). They are not filter chips, and a stored `requireSurfer*` flag is ignored.
-
-**kyleScore** still adds points for the loose `aboveSma10` / `aboveSma20` flags. The A and A+ flags do not. They require price above the 200-day and 50-day SMAs, and they do not read SMA10 or SMA20.
-
-**Coiled stage.** The legacy branch uses a local named `aboveShortMas` (`aboveSma10 || aboveSma20`). That name is deliberate: it is not the strict surfer label. The extra coiled route is `tightConsolidation && near highs` and does not depend on SMA10 or SMA20.
-
-**Limitations.** Daily bars only; an intraday poke that never prints is invisible. The SMA uses closes only, with that bar included. A flat average fails the slope rule. Extension is capped in ADR multiples, so a strong trend that has left the average behind is not tagged.
-
 ## Tight consolidation
 
-`src/lib/tightConsolidation.ts` flags a short contraction. It does not share helpers, fields, or filters with the surfer rule. `ok` requires every criterion:
+`src/lib/tightConsolidation.ts` flags a short contraction. `ok` requires every criterion:
 
 1. **Above the 50-day SMA and the 200-day SMA.** Price must be above both. SMA10 and SMA20 are not part of this rule. The result exposes `aboveSma50` and `aboveSma200` (there is no `aboveMas` flag). Fewer than 200 bars fails closed.
 2. **Range contraction.** Average daily range% `(high−low)/close×100` over `recentWindow` divided by the average over the `baselineSessions` immediately before that window ≤ `rangeRatioMax`.
@@ -760,11 +560,8 @@ Each idea stores `surferDetail` per average: `ok`, `distancePct`, `distanceAdr`,
 | `volumeAvgSessions` | 50 | Includes the recent window |
 | `nearHighMaxPct` | 10 | `pctFrom52wHigh >= -10` |
 | `highLookback` | 252 | Same 52-week window as metrics |
-| `useInCoiled` | `true` | Extra coiled OR-route. 2026-10-02 live scan: 66 → 67 coiled (+1.5%, NET only). |
 
-The **Tight** badge is its own badge, not a surfer badge. Filter chip **Tight consolidation** (`requireTight`, default off) is its own group. The detail panel lists range ratio, volume ratio, close spread, days, near the 52-week high, above SMA50, and above the 200-day SMA. That panel does not list the strict surfer cards or the raw trend-gate flag dump. Surfer badges stay on the ideas table, and the SMA200 tile stays in the detail metrics.
-
-**Coiled OR-route.** `coiled = (existing tightDays + aboveShortMas) OR (tightConsolidation && near highs)`. `TIGHT_CONFIG.useInCoiled` is **true**. A 2026-10-02 live scan of 187 ideas had 66 coiled on the legacy rule and 67 with the OR-route (NET only, +1.5%), under the ~25% inflation cap. Triggering still wins over coiled. Dropping the SMA10/SMA20 gate from tight does not change the legacy branch.
+The **Tight** badge sits in the Tight column next to `tightDays/baseLengthDays`. Filter chip **Tight consolidation** (`requireTight`, default off) is its own group. The detail panel lists range ratio, volume ratio, close spread, days, near the 52-week high, above SMA50, and above the 200-day SMA.
 
 **Limitations.** The 7-day window is short; a single wide bar blows the range ratio. Volume uses a trailing 50-day average that includes the recent window, so contraction is slightly harder to print. 52-week high is the high of the last 252 daily bars, not a split-adjusted vendor field. Requiring 200 bars means a newly listed name cannot pass.
 
@@ -829,7 +626,7 @@ When every Finnhub row fails that check, the ticker falls through to Yahoo searc
 - Review of Financial Studies 2011 / NBER w14971, “When are analyst recommendation changes influential?”: only about 10–12% of rating changes move the price visibly, more often from star analysts and away from consensus. Upgrades and price-target raises count at a lower weight; reiterations are excluded; a named large firm adds a small bonus.
 - EventStudyTools comparative event-type page: M&A targets, then buybacks (about +3–4%), earnings surprises, dividend increases or splits (about +1–3%), analyst recommendations (about 1–3%).
 
-**Rate limit and honesty.** Finnhub’s free tier is 60 calls/min shared with the scan, so catalyst Finnhub calls are capped at **25/min** with concurrency 2 (`CATALYST_FETCH`). Yahoo search does not spend a Finnhub token. A 429 respects Retry-After (capped at 60s) and that ticker falls through to Yahoo. Candidates are ideas with stage coiled or triggering, or effective RVOL ≥ 1.5, or |day %| ≥ 4, or `isA`, or `isAPlus`. A constructive name is included so a later headline can still promote it to A+. The set is capped at 120, prioritized triggering, then coiled, then higher RVOL. Group view enriches that group’s ideas (already the top 20) with the same cap. Per-ticker cache TTL is 20 minutes, including a checked miss. Failures use a 5-minute negative TTL and keep a previous success (stale-on-error). Enrichment runs in the background after a scan and on dashboard / group-stock reads. It does not block the response and it is not written into `data/scan-cache.json`.
+**Rate limit and honesty.** Finnhub’s free tier is 60 calls/min shared with the scan, so catalyst Finnhub calls are capped at **25/min** with concurrency 2 (`CATALYST_FETCH`). Yahoo search does not spend a Finnhub token. A 429 respects Retry-After (capped at 60s) and that ticker falls through to Yahoo. Candidates are scored names above both the 200-day and 50-day SMAs that are also in tight consolidation, or have effective RVOL ≥ 1.5, or |day %| ≥ 4. The set is capped at 120, tight consolidation first, then higher RVOL. Names below either average stay `unchecked` and are not fetched. Group view enriches that group’s ideas (already the top 20) with the same cap. Per-ticker cache TTL is 20 minutes, including a checked miss. Failures use a 5-minute negative TTL and keep a previous success (stale-on-error). Enrichment runs in the background after a scan and on dashboard / group-stock reads. It does not block the response and it is not written into `data/scan-cache.json`.
 
 A cold cache reports `hasCatalyst: false` and `catalystStatus: 'pending'` for candidates, `'unchecked'` for everyone else. The payload includes `catalystMeta: { checked, pending, failed, unchecked, candidates, asOf, windowHours, finnhubCalls, yahooCalls, maxFinnhubCallsPer60s }`. The client refetches the dashboard a few times with backoff while `pending > 0`. There is no separate catalyst polling route.
 

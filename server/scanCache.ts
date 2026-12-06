@@ -41,9 +41,13 @@ import type { DashboardData, IntradayRvolMeta, LeadingGroupsMeta, ScanFreshness 
  * meta.intradayRvol counts that pass.
  * v11: meta.scanFreshness (asOf, barsAsOf, universeSize, scannedCount,
  * passedCount, groupsPeriod, groupsFetchedAt, membershipSnapshotDate).
- * Idea metrics are unchanged. Older files are discarded.
+ * Idea metrics are unchanged.
+ * v12: no Stage 1.5 quote prefilter. Every Stage 1 name with enough bars is
+ * scored. stage15Count is the count of scored names above both the 200 and
+ * 50 SMAs (bar flags). Ideas no longer store grades, setup stage, setup type,
+ * surfer flags, or range-base detail. Older files are discarded.
  */
-export const SCAN_CACHE_SCHEMA = 11
+export const SCAN_CACHE_SCHEMA = 12
 
 export interface ScanCacheMeta {
   schemaVersion?: number
@@ -51,9 +55,14 @@ export interface ScanCacheMeta {
   /** Top-12 Finviz universe. Null when Stage 1 fell back to Yahoo or the emergency list. */
   leadingGroupsMeta?: LeadingGroupsMeta | null
   stage1Count: number
-  /** Survivors after Stage 1.5 SMA prefilter (above 200 AND above 50). */
+  /** Scored names above both the 200-day and 50-day SMAs (bar flags). */
   stage15Count: number
+  /** Names sent through deep scoring (the Stage-1 list). */
   shortlistCount: number
+  /** Ideas computeIdeaMetrics returned. */
+  scoredCount?: number
+  /** Same count as stage15Count. Logged for a before/after comparison. */
+  aboveBothSmaCount?: number
   stage1Filters: Record<string, unknown>
   stage15Filters?: Record<string, unknown>
   stage15BelowSma200Count?: number

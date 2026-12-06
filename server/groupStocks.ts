@@ -67,7 +67,6 @@ async function buildFromScreenerPage(
   }
 
   const scored = await scoreTickers(need, {
-    includeBelowSma200: true,
     groupOverride: { groupId: slug, groupName: label },
     describe(symbol) {
       return {
@@ -166,7 +165,6 @@ async function buildFromSnapshot(
   }
 
   const scored = await scoreTickers(need, {
-    includeBelowSma200: true,
     groupOverride: { groupId: slug, groupName: label },
     describe(symbol) {
       return {

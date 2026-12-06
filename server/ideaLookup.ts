@@ -122,7 +122,6 @@ export async function getIdeaForSymbol(
     let scored: ScoreTickersResult
     try {
       scored = await score([symbol], {
-        includeBelowSma200: true,
         ...(label
           ? {
               describe: (sym: string) => ({
