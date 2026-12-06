@@ -613,7 +613,6 @@ export interface IdeaFilters {
    * and A (ADR% >= 2.5) gates. A row without a finite adrPct is kept.
    */
   minAdrPct: number | null
-  setupTypes: SetupType[]
   /**
    * Keep rows with `isA`. Off by default.
    * Combined with `requireAPlus` and `requireAPlusPlus` as a union: a row
@@ -644,27 +643,15 @@ export interface IdeaFilters {
   requireSma10: boolean
   /** Optional: require price above 20-day SMA (loose; not a strict ride). */
   requireSma20: boolean
-  /** Optional: require strict 10MA surfer (`surfer10`). Default off. */
-  requireSurfer10: boolean
-  /** Optional: require strict 20MA surfer (`surfer20`). Default off. */
-  requireSurfer20: boolean
-  /** Optional: require strict 50MA surfer (`surfer50`). Default off. */
-  requireSurfer50: boolean
   /** Optional: require strict tight consolidation (`tightConsolidation`). Default off. */
   requireTight: boolean
-  /** Visible readiness stages (default: coiled + triggering). */
-  stages: SetupStage[]
   /** Visible earnings proximity statuses (default: all). */
   earningsStatuses: EarningsStatus[]
   groupId: string | null
   search: string
-  /**
-   * Skip the Setup type and Stage gates only. Default off.
-   * Every other filter still applies.
-   */
-  showAllSetups: boolean
 }
 
+/** Classification labels. Not a scanner filter. */
 export const ALL_SETUP_TYPES: SetupType[] = [
   'Range Breakout',
   'Episodic Pivot',
@@ -697,8 +684,6 @@ export const DEFAULT_FILTERS: IdeaFilters = {
   maxExtensionAdr50: 5,
   /** ADR% >= 3 (shown as "> 3"). Group view uses the same default. */
   minAdrPct: DEFAULT_MIN_ADR_PCT,
-  /** Episodic Pivot and Continuation start off. Group view keeps every label. */
-  setupTypes: ['Range Breakout'],
   requireA: false,
   requireAPlus: false,
   requireAPlusPlus: false,
@@ -707,25 +692,21 @@ export const DEFAULT_FILTERS: IdeaFilters = {
   requireSma50: true,
   requireSma10: false,
   requireSma20: false,
-  requireSurfer10: false,
-  requireSurfer20: false,
-  requireSurfer50: false,
   requireTight: false,
-  stages: ['coiled', 'triggering'],
   earningsStatuses: [...ALL_EARNINGS_STATUSES],
   groupId: null,
   search: '',
-  showAllSetups: false,
 }
 
 /**
  * Baseline while a Finviz group is selected.
- * Same gates as {@link DEFAULT_FILTERS} except stage and SMA10/20/50 do not
- * hide members. Above 200 DMA stays on. Min DolVol uses
+ * Same gates as {@link DEFAULT_FILTERS} except SMA10/20/50 do not hide
+ * members. Above 200 DMA stays on. Min DolVol uses
  * {@link DEFAULT_MIN_AVG_DOLLAR_VOL}. Max ADR extension from 50 SMA is
  * {@link GROUP_VIEW_MAX_EXTENSION_ADR50}.
+ * Stage, setup type, and surfer badges are display-only and are not gates.
  *
- * Group-view filters are not persisted (`qm.scanFilters.v4` stores the normal
+ * Group-view filters are not persisted (`qm.scanFilters.v5` stores the normal
  * scan only). Opening or changing a group resets this object via
  * applyFilterChange, so no storage migration is needed.
  */
@@ -746,11 +727,6 @@ export const GROUP_VIEW_DEFAULT_FILTERS: IdeaFilters = {
   requireSma50: false,
   requireSma10: false,
   requireSma20: false,
-  requireSurfer10: false,
-  requireSurfer20: false,
-  requireSurfer50: false,
   requireTight: false,
-  stages: ['watching', 'coiled', 'triggering'],
-  setupTypes: [...ALL_SETUP_TYPES],
   earningsStatuses: [...ALL_EARNINGS_STATUSES],
 }

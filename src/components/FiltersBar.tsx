@@ -1,18 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import type { CatalystMeta, EarningsStatus, IdeaFilters, IndustryGroup, SetupStage, SetupType } from '../types'
-import { ALL_EARNINGS_STATUSES, ALL_SETUP_TYPES, DEFAULT_FILTERS, MAX_EXTENSION_ADR50_PRESETS, MIN_ADR_PCT_PRESETS, NEAR_HIGHS_PRESETS } from '../types'
+import type { CatalystMeta, EarningsStatus, IdeaFilters, IndustryGroup } from '../types'
+import { ALL_EARNINGS_STATUSES, DEFAULT_FILTERS, MAX_EXTENSION_ADR50_PRESETS, MIN_ADR_PCT_PRESETS, NEAR_HIGHS_PRESETS } from '../types'
 import {
   ABOVE_200_DMA_LABEL,
   ABOVE_200_DMA_TOOLTIP,
   countActiveFilters,
   resetFilters,
   SEARCH_POOL_NOTE,
-  SHOW_ALL_SETUPS_LABEL,
   searchQuery,
 } from '../lib/ideaFilters'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
-import { stageLabel } from '../lib/setupStage'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { countActiveThemeFilters } from '../lib/themeFilters'
 import { LiquidityFilterBar } from './LiquidityFilterBar'
@@ -20,8 +18,6 @@ import { ThemeFilterSelects } from './ThemeFilterSelects'
 import { MetricTip } from './MetricTip'
 
 const FILTERS_EXPAND_KEY = 'qm-filters-expanded'
-
-const STAGE_CHIP_ORDER: SetupStage[] = ['watching', 'coiled', 'triggering']
 
 const CHIP =
   'flex min-h-8 cursor-help items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px]'
@@ -139,23 +135,6 @@ export function FiltersBar({
       /* ignore */
     }
   }, [expanded])
-
-  const toggleSetup = (s: SetupType) => {
-    const has = filters.setupTypes.includes(s)
-    const setupTypes = has
-      ? filters.setupTypes.filter((x) => x !== s)
-      : [...filters.setupTypes, s]
-    onChange({ ...filters, setupTypes: setupTypes.length ? setupTypes : [...ALL_SETUP_TYPES] })
-  }
-
-  const toggleStage = (s: SetupStage) => {
-    const has = filters.stages.includes(s)
-    const stages = has ? filters.stages.filter((x) => x !== s) : [...filters.stages, s]
-    onChange({
-      ...filters,
-      stages: stages.length ? stages : [...STAGE_CHIP_ORDER],
-    })
-  }
 
   const toggleEarnings = (s: EarningsStatus) => {
     const has = filters.earningsStatuses.includes(s)
@@ -359,63 +338,8 @@ export function FiltersBar({
         />
       </FilterGroup>
 
-      <FilterGroup label="Surfer (ADR-based)">
-        <CheckChip id="surfer10" label="10MA Surfer" checked={Boolean(filters.requireSurfer10)} onChange={(checked) => onChange({ ...filters, requireSurfer10: checked })} />
-        <CheckChip id="surfer20" label="20MA Surfer" checked={Boolean(filters.requireSurfer20)} onChange={(checked) => onChange({ ...filters, requireSurfer20: checked })} />
-        <CheckChip id="surfer50" label="50MA Surfer" checked={Boolean(filters.requireSurfer50)} onChange={(checked) => onChange({ ...filters, requireSurfer50: checked })} />
-      </FilterGroup>
-
       <FilterGroup label="Tight consolidation">
         <CheckChip id="tightConsolidation" label="Tight consolidation" checked={Boolean(filters.requireTight)} onChange={(checked) => onChange({ ...filters, requireTight: checked })} />
-      </FilterGroup>
-
-      <FilterGroup label="Stage">
-        {STAGE_CHIP_ORDER.map((s) => {
-          const on = filters.stages.includes(s)
-          const tone = s === 'triggering' ? 'amber' : s === 'coiled' ? 'purple' : 'blue'
-          return (
-            <button
-              key={s}
-              type="button"
-              onClick={() => toggleStage(s)}
-              {...metricTipAttrs(s === 'watching' ? 'stageWatching' : s === 'coiled' ? 'stageCoiled' : 'stageTriggering')}
-              className={`${chipClass(on, tone)}${filters.showAllSetups ? ' opacity-40' : ''}`}
-            >
-              {stageLabel(s)}
-            </button>
-          )
-        })}
-      </FilterGroup>
-
-      <FilterGroup label="Setup type">
-        {ALL_SETUP_TYPES.map((s) => {
-          const on = filters.setupTypes.includes(s)
-          return (
-            <button
-              key={s}
-              type="button"
-              onClick={() => toggleSetup(s)}
-              {...metricTipAttrs(
-                s === 'Range Breakout' ? 'setupRangeBreakout' : s === 'Episodic Pivot' ? 'setupEpisodicPivot' : 'setupContinuation',
-              )}
-              className={`${chipClass(on, 'blue')}${filters.showAllSetups ? ' opacity-40' : ''}`}
-            >
-              {s}
-            </button>
-          )
-        })}
-        <label
-          {...metricTipAttrs('filterShowAllSetups')}
-          className={chipClass(Boolean(filters.showAllSetups), 'blue')}
-        >
-          <input
-            type="checkbox"
-            checked={Boolean(filters.showAllSetups)}
-            onChange={(e) => onChange({ ...filters, showAllSetups: e.target.checked })}
-            className="accent-terminal-green"
-          />
-          <span>{SHOW_ALL_SETUPS_LABEL}</span>
-        </label>
       </FilterGroup>
 
       <FilterGroup label="Earnings">
@@ -550,12 +474,10 @@ export function FiltersBar({
       {!dense ? (
         <p className="mb-2 hidden text-[10px] text-terminal-dim md:block">
           <span className="font-mono text-terminal-green">{ABOVE_200_DMA_LABEL}</span> is on by
-          default. {ABOVE_200_DMA_TOOLTIP} Default stages:{' '}
-          <span className="text-terminal-purple">Coiled</span> +{' '}
-          <span className="text-terminal-amber">Triggering</span> (enable Watching to see
-          base-builders). Group view starts with every stage. &gt; 10/20/50 SMA, Surfer, and
-          Tight consolidation start off in group view. Liquidity chips (Price &gt; $5, Avg vol
-          &gt; 100K, $Vol &gt; $20M) default on and stay visible.
+          default. {ABOVE_200_DMA_TOOLTIP} &gt; 50 SMA starts on in the normal scan and off in
+          group view. &gt; 10/20 SMA and Tight consolidation start off. Surfer badges, stage,
+          and setup type stay on each row. Liquidity chips (Price &gt; $5, Avg vol &gt; 100K,
+          $Vol &gt; $20M) default on and stay visible.
         </p>
       ) : null}
 

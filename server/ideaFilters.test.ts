@@ -10,10 +10,10 @@ import {
   FILTERS_STORAGE_V1_KEY,
   FILTERS_STORAGE_V2_KEY,
   FILTERS_STORAGE_V3_KEY,
+  FILTERS_STORAGE_V4_KEY,
   FILTERS_STORAGE_VERSION,
   SEARCH_POOL_NOTE,
   SHOW_ALL_GROUP_LABEL,
-  SHOW_ALL_SETUPS_LABEL,
   selectVisibleIdeas,
   applyClearGroup,
   applyFilterChange,
@@ -34,7 +34,6 @@ import {
 import { BAR_WINDOWS } from '../src/lib/metrics.ts'
 import {
   ALL_EARNINGS_STATUSES,
-  ALL_SETUP_TYPES,
   DEFAULT_FILTERS,
   DEFAULT_MIN_AVG_DOLLAR_VOL,
   GROUP_VIEW_DEFAULT_FILTERS,
@@ -141,45 +140,41 @@ test('passesFilters truth table for each normal-scan control', () => {
       pass: true,
     },
     {
-      name: 'requireSurfer10 on hides non-strict',
-      row: idea({ surfer10: false, aboveSma10: true }),
-      f: filters({ requireSurfer10: true }),
-      pass: false,
-    },
-    {
-      name: 'requireSurfer10 on allows strict',
-      row: idea({ surfer10: true }),
-      f: filters({ requireSurfer10: true }),
+      name: 'watching continuation non-surfer stays visible',
+      row: idea({
+        setupStage: 'watching',
+        setupType: 'Continuation',
+        surfer10: false,
+        surfer20: false,
+        surfer50: false,
+      }),
+      f: filters(),
       pass: true,
     },
     {
-      name: 'requireSurfer10 off',
-      row: idea({ surfer10: false }),
-      f: filters({ requireSurfer10: false }),
+      name: 'episodic pivot stays visible',
+      row: idea({ setupType: 'Episodic Pivot', setupStage: 'watching' }),
+      f: filters(),
       pass: true,
     },
     {
-      name: 'requireSurfer20 on hides',
-      row: idea({ surfer20: false }),
-      f: filters({ requireSurfer20: true }),
-      pass: false,
-    },
-    {
-      name: 'requireSurfer20 on allows',
-      row: idea({ surfer20: true }),
-      f: filters({ requireSurfer20: true }),
-      pass: true,
-    },
-    {
-      name: 'requireSurfer50 on hides',
-      row: idea({ surfer50: false }),
-      f: filters({ requireSurfer50: true }),
-      pass: false,
-    },
-    {
-      name: 'requireSurfer50 on allows',
-      row: idea({ surfer50: true }),
-      f: filters({ requireSurfer50: true }),
+      name: 'stale surfer, stage, and setup keys do not hide',
+      row: idea({
+        setupStage: 'watching',
+        setupType: 'Continuation',
+        surfer10: false,
+        surfer20: false,
+        surfer50: false,
+      }),
+      f: {
+        ...filters(),
+        requireSurfer10: true,
+        requireSurfer20: true,
+        requireSurfer50: true,
+        stages: ['coiled', 'triggering'],
+        setupTypes: ['Range Breakout'],
+        showAllSetups: false,
+      } as IdeaFilters,
       pass: true,
     },
     {
@@ -198,24 +193,6 @@ test('passesFilters truth table for each normal-scan control', () => {
       name: 'requireTight off',
       row: idea({ tightConsolidation: false }),
       f: filters({ requireTight: false }),
-      pass: true,
-    },
-    {
-      name: 'stages exclude watching',
-      row: idea({ setupStage: 'watching' }),
-      f: filters({ stages: ['coiled', 'triggering'] }),
-      pass: false,
-    },
-    {
-      name: 'stages include watching',
-      row: idea({ setupStage: 'watching' }),
-      f: filters({ stages: ['watching', 'coiled', 'triggering'] }),
-      pass: true,
-    },
-    {
-      name: 'empty stages do not hide',
-      row: idea({ setupStage: 'watching' }),
-      f: filters({ stages: [] }),
       pass: true,
     },
     {
@@ -342,18 +319,6 @@ test('passesFilters truth table for each normal-scan control', () => {
       name: 'maxExtensionAdr50 keeps negative (below 50 SMA)',
       row: idea({ extensionAdr50: -1.4, aboveSma50: false }),
       f: filters({ maxExtensionAdr50: 1, requireSma50: false }),
-      pass: true,
-    },
-    {
-      name: 'setup type mismatch',
-      row: idea({ setupType: 'Continuation' }),
-      f: filters({ setupTypes: ['Range Breakout'] }),
-      pass: false,
-    },
-    {
-      name: 'setup type match',
-      row: idea({ setupType: 'Continuation' }),
-      f: filters({ setupTypes: [...ALL_SETUP_TYPES] }),
       pass: true,
     },
     {
@@ -518,35 +483,24 @@ test('passesFilters truth table for each normal-scan control', () => {
   )
   assert.equal(
     passesFilters(
-      idea({ surfer10: false, groupId: 'other' }),
-      filters({ requireSurfer10: true, groupId: 'semiconductors' }),
-      { groupView: true, groupSource: 'fallback', groups },
-    ),
-    false,
-  )
-  assert.equal(
-    passesFilters(
-      idea({ surfer10: true, groupId: 'other' }),
-      filters({ requireSurfer10: true, groupId: 'semiconductors' }),
-      { groupView: true, groupSource: 'fallback', groups },
-    ),
-    true,
-  )
-  assert.equal(
-    passesFilters(
-      idea({ surfer20: true, groupId: 'other' }),
-      filters({ requireSurfer20: true, groupId: 'semiconductors' }),
+      idea({
+        surfer10: false,
+        surfer20: false,
+        surfer50: false,
+        setupStage: 'watching',
+        setupType: 'Continuation',
+        groupId: 'other',
+      }),
+      {
+        ...filters(),
+        requireSurfer10: true,
+        stages: ['coiled', 'triggering'],
+        setupTypes: ['Range Breakout'],
+        groupId: 'semiconductors',
+      } as IdeaFilters,
       { groupView: true, groupSource: 'fallback', groups },
     ),
     true,
-  )
-  assert.equal(
-    passesFilters(
-      idea({ surfer50: false, groupId: 'other' }),
-      filters({ requireSurfer50: true, groupId: 'semiconductors' }),
-      { groupView: true, groupSource: 'fallback', groups },
-    ),
-    false,
   )
   assert.equal(
     passesFilters(
@@ -606,20 +560,17 @@ test('requireAbove200 and aboveSma200 missing fields do not throw', () => {
 test('migrateStoredFilters fills requireAbove200 and rejects bad shapes', () => {
   const stored: Record<string, unknown> = { ...DEFAULT_FILTERS, minRvol: 1.25, search: 'nvda' }
   delete stored.requireAbove200
-  delete stored.requireSurfer10
-  delete stored.requireSurfer20
-  delete stored.requireSurfer50
   delete stored.requireTight
   const migrated = migrateStoredFilters(stored)
   assert.equal(migrated.requireAbove200, true)
   assert.equal(migrated.minRvol, 1.25)
   assert.equal(migrated.search, 'nvda')
   assert.equal(migrated.requireSma50, true)
-  assert.equal(migrated.requireSurfer10, false)
-  assert.equal(migrated.requireSurfer20, false)
-  assert.equal(migrated.requireSurfer50, false)
   assert.equal(migrated.requireTight, false)
-  assert.deepEqual(migrated.stages, ['coiled', 'triggering'])
+  assert.equal('stages' in migrated, false)
+  assert.equal('setupTypes' in migrated, false)
+  assert.equal('requireSurfer10' in migrated, false)
+  assert.equal('showAllSetups' in migrated, false)
   assert.equal(countActiveFilters(migrated), 2)
 
   assert.equal(migrateStoredFilters({ requireAbove200: false }).requireAbove200, false)
@@ -630,9 +581,31 @@ test('migrateStoredFilters fills requireAbove200 and rejects bad shapes', () => 
   assert.equal(migrateStoredFilters(undefined).minRvol, 0)
   assert.equal(migrateStoredFilters('nope').requireAbove200, true)
   assert.equal(migrateStoredFilters([]).requireSma50, true)
-  assert.deepEqual(migrateStoredFilters({ stages: 'coiled' }).stages, ['coiled', 'triggering'])
-  assert.deepEqual(migrateStoredFilters({ stages: ['watching', 'nope'] }).stages, ['watching'])
-  assert.deepEqual(migrateStoredFilters({ stages: [] }).stages, ['coiled', 'triggering'])
+  const ignoredStages = migrateStoredFilters({
+    stages: ['coiled', 'triggering'],
+    setupTypes: ['Range Breakout'],
+    requireSurfer10: true,
+    requireSurfer20: true,
+    requireSurfer50: true,
+    showAllSetups: false,
+  })
+  assert.equal('stages' in ignoredStages, false)
+  assert.equal('setupTypes' in ignoredStages, false)
+  assert.equal('requireSurfer10' in ignoredStages, false)
+  assert.equal('showAllSetups' in ignoredStages, false)
+  assert.equal(
+    passesFilters(
+      idea({
+        setupStage: 'watching',
+        setupType: 'Continuation',
+        surfer10: false,
+        surfer20: false,
+        surfer50: false,
+      }),
+      ignoredStages,
+    ),
+    true,
+  )
   assert.equal(migrateStoredFilters({ groupId: '' }).groupId, null)
   assert.equal(migrateStoredFilters({ groupId: 4 }).groupId, null)
   assert.equal(migrateStoredFilters({ minRvol: Number.NaN }).minRvol, 0)
@@ -675,10 +648,16 @@ test('migrateStoredFilters fills requireAbove200 and rejects bad shapes', () => 
     ...DEFAULT_FILTERS,
     requireAbove200: false,
     stages: ['watching'],
+    setupTypes: ['Episodic Pivot'],
+    requireSurfer50: true,
+    showAllSetups: true,
     requireSma50: false,
   })
   assert.equal(explicit.requireAbove200, false)
-  assert.deepEqual(explicit.stages, ['watching'])
+  assert.equal('stages' in explicit, false)
+  assert.equal('setupTypes' in explicit, false)
+  assert.equal('requireSurfer50' in explicit, false)
+  assert.equal('showAllSetups' in explicit, false)
   assert.equal(explicit.requireSma50, false)
   assert.deepEqual(migrateStoredFilters(explicit), explicit)
 })
@@ -691,9 +670,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
   const off = { ...DEFAULT_FILTERS, requireAbove200: false }
   assert.equal(countActiveFilters(off), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireAbove200: false, minRvol: 2 }), 2)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireSurfer10: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireSurfer20: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireSurfer50: true }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireTight: true }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxExtensionAdr50: 3 }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxExtensionAdr50: null }), 1)
@@ -729,14 +705,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireA: true }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireAPlus: true }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, requireAPlusPlus: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, setupTypes: [...ALL_SETUP_TYPES] }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, setupTypes: ['Range Breakout'] }), 0)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, showAllSetups: true }), 1)
-  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, showAllSetups: false }), 0)
-  assert.equal(DEFAULT_FILTERS.showAllSetups, false)
-  assert.equal(GROUP_VIEW_DEFAULT_FILTERS.showAllSetups, false)
-  assert.deepEqual(DEFAULT_FILTERS.setupTypes, ['Range Breakout'])
-  assert.deepEqual(GROUP_VIEW_DEFAULT_FILTERS.setupTypes, [...ALL_SETUP_TYPES])
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxPctFromHigh: 10 }), 1)
   assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, maxPctFromHigh: null }), 0)
   assert.equal(DEFAULT_FILTERS.maxPctFromHigh, null)
@@ -749,17 +717,7 @@ test('active-filter counter and reset include > 200 SMA', () => {
     1,
   )
   assert.equal(
-    countActiveFilters(
-      { ...DEFAULT_FILTERS, requireSurfer10: true, requireTight: true },
-      DEFAULT_FILTERS,
-    ),
-    2,
-  )
-  assert.equal(
-    countActiveFilters(
-      { ...GROUP_VIEW_DEFAULT_FILTERS, requireSurfer50: true },
-      GROUP_VIEW_DEFAULT_FILTERS,
-    ),
+    countActiveFilters({ ...DEFAULT_FILTERS, requireTight: true }, DEFAULT_FILTERS),
     1,
   )
 
@@ -783,7 +741,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(groupRestored.requireSma50, false)
   assert.equal(groupRestored.minRvol, 0)
   assert.equal(groupRestored.groupId, 'semiconductors')
-  assert.deepEqual([...groupRestored.stages].sort(), ['coiled', 'triggering', 'watching'])
   assert.equal(countActiveFilters(groupRestored, GROUP_VIEW_DEFAULT_FILTERS), 1)
 
   const showAll = showAllGroupFilters()
@@ -791,9 +748,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(showAll.requireSma50, false)
   assert.equal(showAll.requireSma10, false)
   assert.equal(showAll.requireSma20, false)
-  assert.equal(showAll.requireSurfer10, false)
-  assert.equal(showAll.requireSurfer20, false)
-  assert.equal(showAll.requireSurfer50, false)
   assert.equal(showAll.requireTight, false)
   assert.equal(showAll.minRvol, 0)
   assert.equal(showAll.maxPctFromHigh, null)
@@ -812,8 +766,6 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(DEFAULT_FILTERS.requireAPlus, false)
   assert.equal(showAll.hasCatalyst, false)
   assert.equal(showAll.search, '')
-  assert.equal(showAll.setupTypes.length, ALL_SETUP_TYPES.length)
-  assert.equal(showAll.stages.length, 3)
   assert.equal(showAll.earningsStatuses.length, ALL_EARNINGS_STATUSES.length)
   assert.equal(showAll.minAdrPct, null)
   // > 200 SMA off, Min DolVol 0, Max ADR ext Any, ADR% Any.
@@ -822,12 +774,11 @@ test('active-filter counter and reset include > 200 SMA', () => {
 
 test('group edits do not clobber scan filters; reset and show-all are separate', () => {
   let state: DashboardFilterState = {
-    scan: cloneIdeaFilters({ ...DEFAULT_FILTERS, minRvol: 2, stages: ['coiled'] }),
+    scan: cloneIdeaFilters({ ...DEFAULT_FILTERS, minRvol: 2 }),
     group: cloneIdeaFilters(GROUP_VIEW_DEFAULT_FILTERS),
   }
   state = applyFilterChange(state, { ...state.scan, groupId: 'semiconductors' }, false)
   assert.equal(state.scan.minRvol, 2)
-  assert.deepEqual(state.scan.stages, ['coiled'])
   assert.equal(state.scan.groupId, 'semiconductors')
   assert.equal(state.group.requireAbove200, true)
   assert.equal(state.group.requireSma50, false)
@@ -836,7 +787,6 @@ test('group edits do not clobber scan filters; reset and show-all are separate',
   assert.equal(state.group.minAvgDollarVol, 30_000_000)
   assert.equal(state.group.maxExtensionAdr50, GROUP_VIEW_MAX_EXTENSION_ADR50)
   assert.equal(state.group.maxExtensionAdr50, 4)
-  assert.deepEqual([...state.group.stages].sort(), ['coiled', 'triggering', 'watching'])
 
   state = applyFilterChange(
     state,
@@ -866,7 +816,6 @@ test('group edits do not clobber scan filters; reset and show-all are separate',
   assert.equal(state.scan.minRvol, 0)
   assert.equal(state.scan.requireSma50, true)
   assert.equal(state.scan.requireAbove200, true)
-  assert.deepEqual(state.scan.stages, ['coiled', 'triggering'])
   assert.equal(state.scan.groupId, 'software')
   assert.equal(state.group.requireAbove200, true)
   assert.equal(state.group.requireSma50, false)
@@ -947,16 +896,19 @@ test('UI copy and README use the single > 200 SMA filter label', () => {
   assert.match(bar, /> 10 SMA/)
   assert.match(bar, /> 20 SMA/)
   assert.match(bar, /> 50 SMA/)
-  assert.match(bar, /10MA Surfer/)
-  assert.match(bar, /20MA Surfer/)
-  assert.match(bar, /50MA Surfer/)
-  assert.doesNotMatch(bar, /Surfer \(strict\)/)
+  assert.doesNotMatch(bar, /10MA Surfer/)
+  assert.doesNotMatch(bar, /20MA Surfer/)
+  assert.doesNotMatch(bar, /50MA Surfer/)
+  assert.doesNotMatch(bar, /Surfer \(ADR-based\)/)
+  assert.doesNotMatch(bar, /Show all setups/)
+  assert.doesNotMatch(bar, /filterShowAllSetups/)
+  assert.doesNotMatch(bar, /Default stages/)
   assert.match(bar, /Tight consolidation/)
-  assert.match(bar, /SHOW_ALL_SETUPS_LABEL/)
-  assert.match(bar, /filterShowAllSetups/)
   assert.match(bar, /SEARCH_POOL_NOTE/)
-  assert.match(bar, /opacity-40/)
-  assert.match(readme, /Search & Show all setups/)
+  assert.doesNotMatch(bar, /opacity-40/)
+  assert.match(readme, /## Search/)
+  assert.doesNotMatch(readme, /Search & Show all setups/)
+  assert.match(readme, /qm\.scanFilters\.v5/)
   assert.match(readme, /qm\.scanFilters\.v3/)
   assert.match(readme, /GET \/api\/market\/idea\/:symbol/)
   assert.deepEqual([...NEAR_HIGHS_PRESETS], [5, 8, 10, 15, 20])
@@ -979,17 +931,16 @@ test('UI copy and README use the single > 200 SMA filter label', () => {
   assert.match(bar, /return 'Clear'/)
   assert.match(bar, /return 'Alert'/)
   assert.match(bar, /return 'Avoid'/)
-  assert.match(bar, /\['watching', 'coiled', 'triggering'\]/)
+  assert.doesNotMatch(bar, /label="Stage"/)
+  assert.doesNotMatch(bar, /label="Setup type"/)
   let cursor = -1
   for (const label of [
     'Search',
     'Group',
+    'Theme',
     'Numeric',
     'SMA',
-    'Surfer (ADR-based)',
     'Tight consolidation',
-    'Stage',
-    'Setup type',
     'Earnings',
     'Other',
   ]) {
@@ -1023,132 +974,169 @@ test('has-catalyst filter excludes pending and unchecked in both views', () => {
   assert.equal(countCatalystUnchecked(rows, filters({ hasCatalyst: false })), 0)
   const migrated = migrateStoredFilters({ hasCatalyst: true, requireSurfer10: true })
   assert.equal(migrated.hasCatalyst, true)
-  assert.equal(migrated.requireSurfer10, true)
+  assert.equal('requireSurfer10' in migrated, false)
 })
 
-test('stored scan filters collapse the old all-three setup list once', () => {
+test('stored scan filters drop surfer, stage, and setup keys on the way to v5', () => {
   const legacyAll = {
     ...DEFAULT_FILTERS,
-    setupTypes: [...ALL_SETUP_TYPES],
+    setupTypes: ['Range Breakout', 'Episodic Pivot', 'Continuation'],
+    stages: ['coiled', 'triggering'],
+    requireSurfer10: true,
+    showAllSetups: false,
     minRvol: 1.5,
   }
-  const collapsed = migrateStoredFilters(legacyAll)
-  assert.deepEqual(collapsed.setupTypes, ['Range Breakout'])
-  assert.equal(collapsed.minRvol, 1.5)
-
-  const keptSubset = migrateStoredFilters({
-    ...legacyAll,
-    setupTypes: ['Episodic Pivot'],
-    filtersVersion: 1,
-  })
-  assert.deepEqual(keptSubset.setupTypes, ['Episodic Pivot'])
-
-  const explicit = migrateStoredFilters({
-    ...legacyAll,
-    filtersVersion: FILTERS_STORAGE_VERSION,
-  })
-  assert.deepEqual(explicit.setupTypes, [...ALL_SETUP_TYPES])
+  const dropped = migrateStoredFilters(legacyAll)
+  assert.equal(dropped.minRvol, 1.5)
+  assert.equal('setupTypes' in dropped, false)
+  assert.equal('stages' in dropped, false)
+  assert.equal('requireSurfer10' in dropped, false)
+  assert.equal('showAllSetups' in dropped, false)
+  assert.equal(
+    passesFilters(
+      idea({ setupStage: 'watching', setupType: 'Continuation', surfer10: false }),
+      dropped,
+    ),
+    true,
+  )
 
   const store = memoryStore()
   writeJsonTo(store, FILTERS_STORAGE_V1_KEY, legacyAll)
   const loaded = loadStoredScanFilters(store)
-  assert.deepEqual(loaded.setupTypes, ['Range Breakout'])
   assert.equal(loaded.minRvol, 1.5)
+  assert.equal('setupTypes' in loaded, false)
   assert.equal(store.getItem(FILTERS_STORAGE_V1_KEY), null)
-  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as { filtersVersion: number; setupTypes: string[] }
+  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
   assert.equal(saved.filtersVersion, FILTERS_STORAGE_VERSION)
-  assert.deepEqual(saved.setupTypes, ['Range Breakout'])
+  assert.equal(saved.setupTypes, undefined)
+  assert.equal(saved.stages, undefined)
+  assert.equal(saved.requireSurfer10, undefined)
+  assert.equal(saved.showAllSetups, undefined)
 
-  saveStoredScanFilters({ ...loaded, setupTypes: [...ALL_SETUP_TYPES] }, store)
-  assert.deepEqual(loadStoredScanFilters(store).setupTypes, [...ALL_SETUP_TYPES])
+  saveStoredScanFilters(
+    {
+      ...loaded,
+      setupTypes: ['Range Breakout'],
+      stages: ['coiled', 'triggering'],
+      requireSurfer10: true,
+      showAllSetups: true,
+    } as IdeaFilters,
+    store,
+  )
+  const resaved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
+  assert.equal(resaved.setupTypes, undefined)
+  assert.equal(resaved.stages, undefined)
+  assert.equal(resaved.requireSurfer10, undefined)
+  assert.equal(resaved.showAllSetups, undefined)
+  assert.equal(
+    passesFilters(
+      idea({ setupStage: 'watching', setupType: 'Episodic Pivot', surfer10: false }),
+      loadStoredScanFilters(store),
+    ),
+    true,
+  )
 
   const corrupt = memoryStore({
     [FILTERS_STORAGE_KEY]: '{not json',
     [FILTERS_STORAGE_V1_KEY]: JSON.stringify({ ...legacyAll, setupTypes: ['Episodic Pivot'], minRvol: 4 }),
   })
   assert.doesNotThrow(() => loadStoredScanFilters(corrupt))
-  assert.deepEqual(loadStoredScanFilters(corrupt).setupTypes, ['Range Breakout'])
   assert.equal(loadStoredScanFilters(corrupt).minRvol, DEFAULT_FILTERS.minRvol)
   assert.ok(corrupt.getItem(FILTERS_STORAGE_V1_KEY))
   assert.equal(loadStoredScanFilters(null).requireAPlusPlus, false)
 })
 
-test('showAllSetups skips setupTypes and stages but not minAvgDollarVol or ext50', () => {
+test('stage, setup type, and surfer do not hide; dolvol and ext50 still do', () => {
   const continuationWatching = idea({
     setupType: 'Continuation',
     setupStage: 'watching',
+    surfer10: false,
+    surfer20: false,
+    surfer50: false,
   })
-  assert.equal(passesFilters(continuationWatching, filters()), false)
-  assert.equal(passesFilters(continuationWatching, filters({ showAllSetups: true })), true)
+  assert.equal(passesFilters(continuationWatching, filters()), true)
 
   const lowVol = idea({
     setupType: 'Continuation',
     setupStage: 'watching',
     avgDollarVol: 1_000_000,
   })
-  assert.equal(passesFilters(lowVol, filters({ showAllSetups: true })), false)
+  assert.equal(passesFilters(lowVol, filters()), false)
 
   const stretched = idea({
     setupType: 'Continuation',
     setupStage: 'watching',
     extensionAdr50: 9,
   })
-  assert.equal(passesFilters(stretched, filters({ showAllSetups: true })), false)
+  assert.equal(passesFilters(stretched, filters()), false)
 
   const okExt = idea({
     setupType: 'Episodic Pivot',
     setupStage: 'watching',
     extensionAdr50: 4,
   })
-  assert.equal(passesFilters(okExt, filters({ showAllSetups: true })), true)
-  assert.equal(DEFAULT_FILTERS.showAllSetups, false)
-  assert.equal(GROUP_VIEW_DEFAULT_FILTERS.showAllSetups, false)
-  assert.equal(SHOW_ALL_SETUPS_LABEL, 'Show all setups')
+  assert.equal(passesFilters(okExt, filters()), true)
 })
 
-test('stored scan filters migrate v2 to v3 with showAllSetups false', () => {
+test('stored scan filters promote v2 and v4 to v5 and ignore retired keys', () => {
   const v2AllThree = {
     ...DEFAULT_FILTERS,
-    setupTypes: [...ALL_SETUP_TYPES],
+    setupTypes: ['Range Breakout', 'Episodic Pivot', 'Continuation'],
+    stages: ['watching', 'coiled', 'triggering'],
+    showAllSetups: true,
+    requireSurfer20: true,
     minRvol: 2,
     filtersVersion: 2,
   }
   const fromV2 = migrateStoredFilters(v2AllThree)
-  assert.deepEqual(fromV2.setupTypes, [...ALL_SETUP_TYPES])
-  assert.equal(fromV2.showAllSetups, false)
+  assert.equal('setupTypes' in fromV2, false)
+  assert.equal('showAllSetups' in fromV2, false)
+  assert.equal('requireSurfer20' in fromV2, false)
   assert.equal(fromV2.minRvol, 2)
+  assert.equal(fromV2.minAdrPct, DEFAULT_FILTERS.minAdrPct)
 
   const store = memoryStore()
   writeJsonTo(store, FILTERS_STORAGE_V2_KEY, v2AllThree)
   const loaded = loadStoredScanFilters(store)
-  assert.deepEqual(loaded.setupTypes, [...ALL_SETUP_TYPES])
-  assert.equal(loaded.showAllSetups, false)
+  assert.equal('setupTypes' in loaded, false)
+  assert.equal('stages' in loaded, false)
   assert.equal(loaded.minRvol, 2)
   assert.equal(store.getItem(FILTERS_STORAGE_V2_KEY), null)
-  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as {
-    filtersVersion: number
-    showAllSetups: boolean
-    setupTypes: string[]
-  }
-  assert.equal(saved.filtersVersion, 4)
-  assert.equal(FILTERS_STORAGE_VERSION, 4)
-  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v4')
-  assert.equal(saved.showAllSetups, false)
-  assert.deepEqual(saved.setupTypes, [...ALL_SETUP_TYPES])
+  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
+  assert.equal(saved.filtersVersion, FILTERS_STORAGE_VERSION)
+  assert.equal(FILTERS_STORAGE_VERSION, 5)
+  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v5')
+  assert.equal(saved.showAllSetups, undefined)
+  assert.equal(saved.setupTypes, undefined)
 
-  const v1Store = memoryStore()
-  writeJsonTo(v1Store, FILTERS_STORAGE_V1_KEY, {
+  const v4Store = memoryStore()
+  writeJsonTo(v4Store, FILTERS_STORAGE_V4_KEY, {
     ...DEFAULT_FILTERS,
-    setupTypes: [...ALL_SETUP_TYPES],
+    stages: ['coiled', 'triggering'],
+    setupTypes: ['Range Breakout'],
+    requireSurfer10: true,
+    showAllSetups: false,
     minRvol: 1.5,
+    minAdrPct: null,
+    filtersVersion: 4,
   })
-  const fromV1 = loadStoredScanFilters(v1Store)
-  assert.deepEqual(fromV1.setupTypes, ['Range Breakout'])
-  assert.equal(fromV1.showAllSetups, false)
-  assert.equal(fromV1.minRvol, 1.5)
+  const fromV4 = loadStoredScanFilters(v4Store)
+  assert.equal(fromV4.minRvol, 1.5)
+  assert.equal(fromV4.minAdrPct, null)
+  assert.equal('stages' in fromV4, false)
+  assert.equal('setupTypes' in fromV4, false)
+  assert.equal('requireSurfer10' in fromV4, false)
+  assert.equal(v4Store.getItem(FILTERS_STORAGE_V4_KEY), null)
+  assert.equal(
+    passesFilters(
+      idea({ setupStage: 'watching', setupType: 'Continuation', surfer10: false, surfer50: false }),
+      fromV4,
+    ),
+    true,
+  )
 })
 
-test('search override shows a row that fails setupTypes, stage, and dolvol', () => {
+test('search override shows a row that fails dolvol', () => {
   const hidden = idea({
     ticker: 'MRNA',
     name: 'Moderna',
@@ -1201,7 +1189,7 @@ test('Min ADR% filter: presets, defaults, inclusive gate, independent of setup g
   assert.equal(cloneIdeaFilters({ ...DEFAULT_FILTERS, minAdrPct: 6 }).minAdrPct, 6)
 })
 
-test('stored filters v3 -> v4 take Min ADR% default; v4 keeps explicit Any', () => {
+test('stored filters older than v4 take Min ADR% default; v4 and v5 keep explicit Any', () => {
   const fromV3 = migrateStoredFilters({ ...DEFAULT_FILTERS, minAdrPct: null, minRvol: 2, filtersVersion: 3 })
   assert.equal(fromV3.minAdrPct, 3)
   assert.equal(fromV3.minRvol, 2)
@@ -1210,6 +1198,8 @@ test('stored filters v3 -> v4 take Min ADR% default; v4 keeps explicit Any', () 
   assert.equal(migrateStoredFilters(legacy).minAdrPct, 3)
   assert.equal(migrateStoredFilters({ ...DEFAULT_FILTERS, minAdrPct: null, filtersVersion: 4 }).minAdrPct, null)
   assert.equal(migrateStoredFilters({ ...DEFAULT_FILTERS, minAdrPct: 5, filtersVersion: 4 }).minAdrPct, 5)
+  assert.equal(migrateStoredFilters({ ...DEFAULT_FILTERS, minAdrPct: null, filtersVersion: 5 }).minAdrPct, null)
+  assert.equal(migrateStoredFilters({ ...DEFAULT_FILTERS, minAdrPct: 6, filtersVersion: 5 }).minAdrPct, 6)
 
   const store = memoryStore()
   writeJsonTo(store, FILTERS_STORAGE_V3_KEY, { ...DEFAULT_FILTERS, minAdrPct: undefined, minRvol: 1.5, filtersVersion: 3 })
@@ -1218,7 +1208,7 @@ test('stored filters v3 -> v4 take Min ADR% default; v4 keeps explicit Any', () 
   assert.equal(loaded.minRvol, 1.5)
   assert.equal(store.getItem(FILTERS_STORAGE_V3_KEY), null)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as { filtersVersion: number; minAdrPct: number | null }
-  assert.equal(saved.filtersVersion, 4)
+  assert.equal(saved.filtersVersion, 5)
   assert.equal(saved.minAdrPct, 3)
 
   saveStoredScanFilters({ ...loaded, minAdrPct: null }, store)
