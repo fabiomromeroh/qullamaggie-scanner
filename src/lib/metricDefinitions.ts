@@ -289,10 +289,10 @@ const looseAboveNote = (period: number, flag: string) =>
   `The FiltersBar chip keeps rows where ${flag} is true (price > SMA${period}). It does not require the strict surfer. Default for the 50-day chip on a normal scan is ${DEFAULT_FILTERS.requireSma50 ? 'on' : 'off'}; 10- and 20-day chips default off. Group view does not require them.`
 
 const stageChipNote = (stage: string) =>
-  `The stage chip includes or excludes "${stage}". Clearing the last chip selects every stage again. A normal scan starts on coiled and triggering; group view starts with every stage.`
+  `Stage badge "${stage}". The ideas table and the header counts still show this label. Sort order is triggering, then coiled, then watching.`
 
 const setupChipNote = (name: string) =>
-  `The setup-type chip includes or excludes ${name}. Clearing the last chip selects every setup type again. A normal scan starts with Range Breakout only. Group view starts with every setup type.`
+  `Setup label ${name}. The ideas table still shows this classification.`
 
 const earningsChipNote = (status: string) =>
   `The earnings chip includes or excludes status "${status}". Clearing the last chip selects every status again.`
@@ -380,13 +380,13 @@ export const METRIC_DEFS = {
     '> 10 SMA',
     'Loose price versus the 10-day average.',
     smaHow(SMA_PERIODS.sma10),
-    `${looseAboveNote(SMA_PERIODS.sma10, 'aboveSma10')} Strict riding is the 10MA Surfer chip.`,
+    `${looseAboveNote(SMA_PERIODS.sma10, 'aboveSma10')} Strict riding is the 10S badge.`,
   ),
   aboveSma20: d(
     '> 20 SMA',
     'Loose price versus the 20-day average.',
     smaHow(SMA_PERIODS.sma20),
-    `${looseAboveNote(SMA_PERIODS.sma20, 'aboveSma20')} Strict riding is the 20MA Surfer chip.`,
+    `${looseAboveNote(SMA_PERIODS.sma20, 'aboveSma20')} Strict riding is the 20S badge.`,
   ),
   pctAboveSma200: d(
     'vs 200 SMA',
@@ -409,19 +409,19 @@ export const METRIC_DEFS = {
     '10MA Surfer',
     'Strict ride of the 10-day SMA.',
     surferRuleText('sma10'),
-    'Badge 10S. The strict filter keeps rows where surfer10 is true. Price merely above the SMA is the > 10 SMA chip. Points in kyleScore still use the loose flag.',
+    'Badge 10S on the ideas table. Price merely above the SMA is the > 10 SMA chip. Points in kyleScore still use the loose flag.',
   ),
   surfer20: d(
     '20MA Surfer',
     'Strict ride of the 20-day SMA.',
     surferRuleText('sma20'),
-    'Badge 20S. The strict filter keeps rows where surfer20 is true. Price merely above the SMA is the > 20 SMA chip.',
+    'Badge 20S on the ideas table. Price merely above the SMA is the > 20 SMA chip.',
   ),
   surfer50: d(
     '50MA Surfer',
     'Strict ride of the 50-day SMA.',
     surferRuleText('sma50'),
-    `Badge 50S. The strict filter keeps rows where surfer50 is true. The 50-day window is ${SURFER_CONFIG.windowSessions.sma50} sessions and kProximity is ${SURFER_CONFIG.kProximity.sma50}, wider than the 10-day average because a slower mean sits farther from price.`,
+    `Badge 50S on the ideas table. The 50-day window is ${SURFER_CONFIG.windowSessions.sma50} sessions and kProximity is ${SURFER_CONFIG.kProximity.sma50}, wider than the 10-day average because a slower mean sits farther from price.`,
   ),
   nearAth: d(
     'Near ATH',
@@ -491,7 +491,7 @@ export const METRIC_DEFS = {
     'Setup type',
     'Episodic Pivot, Range Breakout, or Continuation.',
     setupTypeHow(),
-    'Checked in that order. The chips under Setup type toggle which labels stay visible.',
+    'Checked in that order. The ideas table shows the label. Episodic Pivot and Range Breakout classification are unchanged.',
   ),
   setupRangeBreakout: d(
     'Range Breakout',
@@ -625,15 +625,10 @@ export const METRIC_DEFS = {
     'Ticker prefix or exact, plus name and group.',
     'Ticker matches prefix or exact (case-insensitive). Name, group name, setup stage, and characteristic tags still use the existing haystack includes(). An empty box matches everything. When the box is non-empty, the table shows every scanned-pool match even if other filters fail (search intent wins).',
   ),
-  filterShowAllSetups: d(
-    'Show all setups',
-    'Ignore Setup type and Stage chips.',
-    'showAllSetups skips only the setupTypes and stages gates in passesFilters. Min DolVol, max ADR extension from 50 SMA, SMAs, quality, earnings, catalyst, group, and search still apply. Default off in DEFAULT_FILTERS and GROUP_VIEW_DEFAULT_FILTERS. While on, the Setup type and Stage chips are dimmed. Counts as one active filter when on.',
-  ),
   searchOverride: d(
     'Outside filters',
     'Search match that fails the other chips.',
-    'When search is non-empty, selectVisibleIdeas shows every scanned idea that matches ticker/name/group even if it fails setup type, stage, dollar volume, or any other gate. Those rows carry searchOverride and this tag. passesFilters itself stays the strict AND of every filter.',
+    'When search is non-empty, selectVisibleIdeas shows every scanned idea that matches ticker/name/group even if it fails dollar volume or any other gate. Those rows carry searchOverride and this tag. passesFilters itself stays the strict AND of every filter.',
     SEARCH_POOL_NOTE,
   ),
   outsideScan: d(
@@ -697,17 +692,17 @@ export const METRIC_DEFS = {
   filterReset: d(
     'Reset filters',
     'Put the chips back to the baseline.',
-    'applyFilterReset restores the scan filters to DEFAULT_FILTERS (Range Breakout only, A++ off) but keeps the current groupId, and restores group-view filters to the group baseline (every stage, every setup type, the > 200 SMA chip still on, 10/20/50 and strict surfer/tight not required, A++ off). It does not start a new scan.',
+    'applyFilterReset restores the scan filters to DEFAULT_FILTERS (A, A+, and A++ off) but keeps the current groupId, and restores group-view filters to the group baseline (the > 200 SMA chip still on, 10/20/50 and tight not required, A++ off). It does not start a new scan.',
   ),
   filterShowAll: d(
     'Show all group members',
     'Drop the group-view gates, including below the 200-day SMA.',
-    'applyShowAllGroup replaces group filters with every stage, every setup type, every earnings status, the > 200 SMA chip off, SMA and surfer and tight requirements off, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, A off, A+ off, A++ off, catalyst off, and search cleared. Scan filters are left as they are.',
+    'applyShowAllGroup replaces group filters with every earnings status, the > 200 SMA chip off, SMA and tight requirements off, min RVOL 0, min dollar volume $0, Near highs ≤ Any, max ADR extension from 50 SMA Any, min ADR% Any, A off, A+ off, A++ off, catalyst off, and search cleared. Scan filters are left as they are.',
   ),
   filterActiveCount: d(
     'Active filters',
     'How many controls differ from the baseline.',
-    'countActiveFilters increments once per field that differs from the baseline: search, min RVOL, min dollar volume, near highs, max ADR extension from 50 SMA, group, setup types, stages, each SMA / surfer / tight / > 200 SMA flag, earnings statuses, the A chip, the A+ chip, the A++ chip, catalyst, and Show all setups. The normal-scan baseline setup types are Range Breakout only. The group-view baseline still includes every setup type. Selecting all three setup types on a normal scan counts as one active filter. Show all setups counts when it is on. The baseline is the normal defaults, or the group-view baseline while a group is open. The > 200 SMA chip counts when it is off against a baseline that has it on.',
+    'countActiveFilters increments once per field that differs from the baseline: search, min RVOL, min dollar volume, near highs, max ADR extension from 50 SMA, min ADR%, group, each SMA / tight / > 200 SMA flag, earnings statuses, the A chip, the A+ chip, the A++ chip, and catalyst. The baseline is the normal defaults, or the group-view baseline while a group is open. The > 200 SMA chip counts when it is off against a baseline that has it on.',
   ),
   watchlistPin: d(
     'Pin',

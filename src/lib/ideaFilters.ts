@@ -13,7 +13,6 @@ import {
 } from './persist'
 import {
   ALL_EARNINGS_STATUSES,
-  ALL_SETUP_TYPES,
   DEFAULT_FILTERS,
   GROUP_VIEW_DEFAULT_FILTERS,
   NEAR_HIGHS_PRESETS,
@@ -29,34 +28,24 @@ import {
 export const ABOVE_200_DMA_LABEL = '> 200 SMA'
 
 /**
- * Stored normal-scan filters. v1 (missing version, or `qm.scanFilters.v1`)
- * rewrites a setupTypes list that is exactly the old default — all three
- * labels — to Range Breakout only, once. v2 and v3 keep that list, including
- * an explicit all-three choice made after the migration. v3 adds
- * `showAllSetups` (missing → false). v4 adds `minAdrPct`: a blob older than
- * v4 always gets the default (3), even if it carried some other value.
- * From v4 on, an explicit null (Any) or preset is kept.
+ * Stored normal-scan filters.
+ * v5 (`qm.scanFilters.v5`) drops Surfer, Stage, Setup type, and Show all setups.
+ * Those keys are ignored on load, so an older blob cannot hide rows.
+ * v4 adds `minAdrPct`: a blob older than v4 always gets the default (3), even
+ * if it carried some other value. From v4 on, an explicit null (Any) or preset
+ * is kept.
  */
-export const FILTERS_STORAGE_VERSION = 4
-export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v4'
+export const FILTERS_STORAGE_VERSION = 5
+export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v5'
+export const FILTERS_STORAGE_V4_KEY = 'qm.scanFilters.v4'
 export const FILTERS_STORAGE_V3_KEY = 'qm.scanFilters.v3'
 /** Stored blobs below this version take DEFAULT_FILTERS.minAdrPct. */
 export const MIN_ADR_PCT_SINCE = 4
 export const FILTERS_STORAGE_V2_KEY = 'qm.scanFilters.v2'
 export const FILTERS_STORAGE_V1_KEY = 'qm.scanFilters.v1'
-/** Pre-v2 blobs whose setup list is exactly the old three labels collapse. */
-export const SETUP_TYPES_COLLAPSE_BEFORE = 2
 
-export const SHOW_ALL_SETUPS_LABEL = 'Show all setups'
 export const SEARCH_POOL_NOTE =
   'Search shows matches from the whole scanned pool, ignoring filters'
-
-/** Previous normal-scan default. Matching this list on a pre-v2 blob is the one-time rewrite. */
-const LEGACY_ALL_SETUP_TYPES: readonly SetupType[] = [
-  'Range Breakout',
-  'Episodic Pivot',
-  'Continuation',
-]
 
 /**
  * Hover text for the Above 200 DMA chip.
@@ -68,8 +57,6 @@ export const ABOVE_200_DMA_TOOLTIP =
 
 /** Group banner control: most permissive group filters, including below-200 names. */
 export const SHOW_ALL_GROUP_LABEL = 'Show all (incl. below 200 DMA)'
-
-const SETUP_STAGES: readonly SetupStage[] = ['watching', 'coiled', 'triggering']
 
 /**
  * Row fields the shared predicate reads. `aboveSma200` may be missing on an
@@ -89,7 +76,9 @@ export interface FilterableIdea {
   aboveSma50: boolean
   aboveSma10: boolean
   aboveSma20: boolean
-  /** Strict ride flags. Missing is treated as false (fail closed when required). */
+  /**
+   * Strict ride flags. Display only. `passesFilters` does not hide on these.
+   */
   surfer10?: boolean
   surfer20?: boolean
   surfer50?: boolean
@@ -160,7 +149,6 @@ export function cloneIdeaFilters(filters: IdeaFilters): IdeaFilters {
     maxPctFromHigh: filters.maxPctFromHigh ?? null,
     maxExtensionAdr50: filters.maxExtensionAdr50 ?? null,
     minAdrPct: filters.minAdrPct ?? null,
-    setupTypes: [...(filters.setupTypes ?? [])],
     requireA: Boolean(filters.requireA),
     requireAPlus: Boolean(filters.requireAPlus),
     requireAPlusPlus: Boolean(filters.requireAPlusPlus),
@@ -169,15 +157,10 @@ export function cloneIdeaFilters(filters: IdeaFilters): IdeaFilters {
     requireSma50: filters.requireSma50,
     requireSma10: filters.requireSma10,
     requireSma20: filters.requireSma20,
-    requireSurfer10: Boolean(filters.requireSurfer10),
-    requireSurfer20: Boolean(filters.requireSurfer20),
-    requireSurfer50: Boolean(filters.requireSurfer50),
     requireTight: Boolean(filters.requireTight),
-    stages: [...(filters.stages ?? [])],
     earningsStatuses: [...(filters.earningsStatuses ?? [])],
     groupId: filters.groupId ?? null,
     search: filters.search ?? '',
-    showAllSetups: Boolean(filters.showAllSetups),
   }
 }
 
@@ -192,9 +175,6 @@ export function showAllGroupFilters(): IdeaFilters {
     requireSma50: false,
     requireSma10: false,
     requireSma20: false,
-    requireSurfer10: false,
-    requireSurfer20: false,
-    requireSurfer50: false,
     requireTight: false,
     minRvol: 0,
     minAvgDollarVol: 0,
@@ -207,8 +187,6 @@ export function showAllGroupFilters(): IdeaFilters {
     hasCatalyst: false,
     search: '',
     groupId: null,
-    setupTypes: [...ALL_SETUP_TYPES],
-    stages: [...SETUP_STAGES],
     earningsStatuses: [...ALL_EARNINGS_STATUSES],
   })
 }
@@ -240,14 +218,9 @@ export function countActiveFilters(
   if ((filters.maxExtensionAdr50 ?? null) !== (baseline.maxExtensionAdr50 ?? null)) n += 1
   if ((filters.minAdrPct ?? null) !== (baseline.minAdrPct ?? null)) n += 1
   if ((filters.groupId ?? null) !== (baseline.groupId ?? null)) n += 1
-  if (!sameMembers(filters.setupTypes, baseline.setupTypes)) n += 1
-  if (!sameMembers(filters.stages, baseline.stages)) n += 1
   if (Boolean(filters.requireSma50) !== Boolean(baseline.requireSma50)) n += 1
   if (Boolean(filters.requireSma10) !== Boolean(baseline.requireSma10)) n += 1
   if (Boolean(filters.requireSma20) !== Boolean(baseline.requireSma20)) n += 1
-  if (Boolean(filters.requireSurfer10) !== Boolean(baseline.requireSurfer10)) n += 1
-  if (Boolean(filters.requireSurfer20) !== Boolean(baseline.requireSurfer20)) n += 1
-  if (Boolean(filters.requireSurfer50) !== Boolean(baseline.requireSurfer50)) n += 1
   if (Boolean(filters.requireTight) !== Boolean(baseline.requireTight)) n += 1
   if (requireAbove200On(filters) !== requireAbove200On(baseline)) n += 1
   if (!sameMembers(filters.earningsStatuses, baseline.earningsStatuses)) n += 1
@@ -255,7 +228,6 @@ export function countActiveFilters(
   if (Boolean(filters.requireAPlus) !== Boolean(baseline.requireAPlus)) n += 1
   if (Boolean(filters.requireAPlusPlus) !== Boolean(baseline.requireAPlusPlus)) n += 1
   if (Boolean(filters.hasCatalyst) !== Boolean(baseline.hasCatalyst)) n += 1
-  if (Boolean(filters.showAllSetups) !== Boolean(baseline.showAllSetups)) n += 1
   return n
 }
 
@@ -328,19 +300,15 @@ function storedFiltersVersion(src: Record<string, unknown>): number {
  * `requireAbove200` and fills that field with true. Explicit `false` is kept.
  * Invalid shapes fall back field-by-field and do not throw.
  *
- * Setup types: a pre-v2 object whose list is exactly the old three-label
- * default becomes Range Breakout only. A v2 or v3 object keeps an explicit
- * all-three choice. A missing list uses the current normal-scan default.
+ * Surfer (`requireSurfer10` / `20` / `50`), `stages`, `setupTypes`, and
+ * `showAllSetups` are ignored. They are not copied onto the result, so a
+ * saved coiled+triggering list or a Range Breakout-only list cannot hide rows.
  */
 export function migrateStoredFilters(raw: unknown): IdeaFilters {
   const base = cloneIdeaFilters(DEFAULT_FILTERS)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
   const src = raw as Record<string, unknown>
   const version = storedFiltersVersion(src)
-  let setupTypes = pickList(src.setupTypes, ALL_SETUP_TYPES, base.setupTypes)
-  if (version < SETUP_TYPES_COLLAPSE_BEFORE && sameMembers(setupTypes, LEGACY_ALL_SETUP_TYPES)) {
-    setupTypes = ['Range Breakout']
-  }
   return {
     minRvol: pickNum(src.minRvol, base.minRvol),
     minAvgDollarVol: Math.max(0, pickNum(src.minAvgDollarVol, base.minAvgDollarVol)),
@@ -350,7 +318,6 @@ export function migrateStoredFilters(raw: unknown): IdeaFilters {
       version < MIN_ADR_PCT_SINCE
         ? base.minAdrPct
         : pickNumOrNull(src.minAdrPct, base.minAdrPct),
-    setupTypes,
     requireA: pickBool(src.requireA, base.requireA),
     // A stored aPlusOnly: true (the old single chip) becomes requireAPlus
     // when the new field is absent. An explicit requireAPlus boolean wins.
@@ -366,15 +333,10 @@ export function migrateStoredFilters(raw: unknown): IdeaFilters {
     requireSma50: pickBool(src.requireSma50, base.requireSma50),
     requireSma10: pickBool(src.requireSma10, base.requireSma10),
     requireSma20: pickBool(src.requireSma20, base.requireSma20),
-    requireSurfer10: pickBool(src.requireSurfer10, false),
-    requireSurfer20: pickBool(src.requireSurfer20, false),
-    requireSurfer50: pickBool(src.requireSurfer50, false),
     requireTight: pickBool(src.requireTight, false),
-    stages: pickList(src.stages, SETUP_STAGES, base.stages),
     earningsStatuses: pickList(src.earningsStatuses, ALL_EARNINGS_STATUSES, base.earningsStatuses),
     groupId: typeof src.groupId === 'string' && src.groupId.trim() ? src.groupId : null,
     search: typeof src.search === 'string' ? src.search : '',
-    showAllSetups: pickBool(src.showAllSetups, false),
   }
 }
 
@@ -411,12 +373,20 @@ function promoteStoredFilters(
   return migrated
 }
 
-/** Normal-scan filters from `qm.scanFilters.v4`, else v3, else v2, else a one-time v1 migration, else defaults. */
+/** Normal-scan filters from `qm.scanFilters.v5`, else v4, else v3, else v2, else a one-time v1 migration, else defaults. */
 export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters {
   const kv = resolveStore(store)
   if (!kv) return cloneIdeaFilters(DEFAULT_FILTERS)
   if (kv.getItem(FILTERS_STORAGE_KEY) != null) {
     return migrateStoredFilters(readJsonFrom(kv, FILTERS_STORAGE_KEY))
+  }
+  if (kv.getItem(FILTERS_STORAGE_V4_KEY) != null) {
+    return promoteStoredFilters(
+      kv,
+      readJsonFrom(kv, FILTERS_STORAGE_V4_KEY),
+      4,
+      FILTERS_STORAGE_V4_KEY,
+    )
   }
   if (kv.getItem(FILTERS_STORAGE_V3_KEY) != null) {
     return promoteStoredFilters(
@@ -443,7 +413,7 @@ export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters
   )
 }
 
-/** Write the current normal-scan filters as v4 so a later all-three choice is not rewritten. */
+/** Write the current normal-scan filters as v5. Retired surfer, stage, and setup keys are dropped. */
 export function saveStoredScanFilters(filters: IdeaFilters, store?: KeyValueStore | null): void {
   const kv = resolveStore(store)
   if (!kv) return
@@ -536,7 +506,7 @@ export function applySearchOverride<T extends FilterableIdea>(
 /**
  * Shared predicate for the scanner table and group drill-down.
  * Every filter value is applied as written. `groupView` skips only `groupId`.
- * `showAllSetups` skips only the Setup type and Stage gates.
+ * Surfer badges, setup stage, and setup type are not gates.
  * Above 200 DMA replaces the old normal-scan hard gate (`requireAbove200`
  * missing means on). Group view does not exempt below-200 names from the
  * other gates; its baseline is just more permissive.
@@ -547,16 +517,11 @@ export function passesFilters(
   options: PassesFiltersOptions = {},
 ): boolean {
   const groupView = options.groupView === true
-  const skipSetupGates = f.showAllSetups === true
   if (requireAbove200On(f) && !idea.aboveSma200) return false
   if (f.requireSma50 && !idea.aboveSma50) return false
   if (f.requireSma10 && !idea.aboveSma10) return false
   if (f.requireSma20 && !idea.aboveSma20) return false
-  if (f.requireSurfer10 && !idea.surfer10) return false
-  if (f.requireSurfer20 && !idea.surfer20) return false
-  if (f.requireSurfer50 && !idea.surfer50) return false
   if (f.requireTight && !idea.tightConsolidation) return false
-  if (!skipSetupGates && f.stages?.length && !f.stages.includes(idea.setupStage)) return false
   if (typeof f.minRvol === 'number' && idea.rvol < f.minRvol) return false
   if (
     typeof f.minAvgDollarVol === 'number' &&
@@ -594,7 +559,6 @@ export function passesFilters(
     const adr = idea.adrPct
     if (typeof adr === 'number' && Number.isFinite(adr) && adr < f.minAdrPct) return false
   }
-  if (!skipSetupGates && f.setupTypes && !f.setupTypes.includes(idea.setupType)) return false
   // Quality chips are a union. All off skips the gate. A+ implies A, and
   // A++ implies A+, so the wider chip already includes the stricter tier.
   if (f.requireA || f.requireAPlus || f.requireAPlusPlus) {
