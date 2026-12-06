@@ -11,8 +11,8 @@
  * PM RVOL (pre-market volume versus the same minute over the last ~10
  * sessions) is not implemented. No free source publishes per-time-of-day
  * pre-market volume history, and the Yahoo bars cannot supply it. The scan
- * stores the raw share volume and that volume as a percent of the 20-day
- * average daily share volume (pmVolPctAdv20).
+ * stores the raw Nasdaq share volume only (not a percent of 20-day average
+ * daily volume).
  *
  * Pure helpers only. HTTP lives in server/premarket.ts.
  */
@@ -35,8 +35,6 @@ export const PREMARKET_CONFIG = {
    * and the background warm has no batch timeout.
    */
   phaseTimeoutMs: 20_000,
-  /** Prior daily sessions, excluding the latest bar. Same window as dollar volume. */
-  advSessions: 20,
   source: 'yahoo-chart+nasdaq' as const,
 }
 
@@ -100,7 +98,6 @@ export interface PremarketIdeaFields {
   pmGapPct: number | null
   pmPrice: number | null
   pmVolume: number | null
-  pmVolPctAdv20: number | null
   /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
   pmSessionDate: string | null
   /** Epoch ms of the last pre-market bar used for pmPrice. */
@@ -134,7 +131,6 @@ export function emptyPremarketFields(): PremarketIdeaFields {
     pmGapPct: null,
     pmPrice: null,
     pmVolume: null,
-    pmVolPctAdv20: null,
     pmSessionDate: null,
     pmAsOf: null,
     pmLive: null,
@@ -156,7 +152,6 @@ export function applyPremarket<T extends PremarketIdeaFields>(
         pmGapPct: quote.pmGapPct,
         pmPrice: quote.pmPrice,
         pmVolume: quote.pmVolume,
-        pmVolPctAdv20: quote.pmVolPctAdv20,
         pmSessionDate: quote.pmSessionDate,
         pmAsOf: quote.pmAsOf,
         pmLive: quote.pmLive,
@@ -267,24 +262,6 @@ export function priorRegularClose(
   return best?.c ?? null
 }
 
-/**
- * Average daily share volume over up to 20 sessions before the latest bar.
- * Same exclusion as avg dollar volume in computeIdeaMetrics. Not a network call.
- * Returns null when fewer than two bars exist. A shorter history averages what it has.
- */
-export function averageDailyShareVolume(bars: readonly DailyShareBar[]): number | null {
-  if (bars.length < 2) return null
-  const ordered = [...bars].sort((a, b) => a.t - b.t)
-  const prior = ordered.slice(0, -1).slice(-PREMARKET_CONFIG.advSessions)
-  const vols = prior
-    .map((bar) => bar.v)
-    .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
-  if (!vols.length) return null
-  let sum = 0
-  for (const v of vols) sum += v
-  return sum / vols.length
-}
-
 /** Latest pre-market close. Window is 04:00 <= ET < 09:30. Volume on these bars is ignored. */
 export function latestPmPrint(
   bars: readonly YahooPmBar[],
@@ -352,10 +329,6 @@ export function assemblePremarket(input: {
   const prior = priorRegularClose(input.dailyBars, pmSessionDate)
   const pmGapPct =
     pmPrice != null && prior != null && prior > 0 ? round2((pmPrice / prior - 1) * 100) : null
-  const adv = averageDailyShareVolume(input.dailyBars)
-  const pmVolPctAdv20 =
-    pmVolume != null && adv != null && adv > 0 ? round2((pmVolume / adv) * 100) : null
-
   let openGapPct: number | null = null
   let openGapDate: string | null = null
   if (input.chartBars && regularOpenHasPassed(pmSessionDate, input.nowMs)) {
@@ -371,7 +344,6 @@ export function assemblePremarket(input: {
     pmPrice,
     pmGapPct,
     pmVolume,
-    pmVolPctAdv20,
     pmSessionDate,
     pmAsOf,
     pmLive,
@@ -568,7 +540,6 @@ export function gapCell(idea: PremarketIdeaFields, nowMs: number): GapCellModel 
 
 export interface PmVolCellModel {
   volume: number | null
-  pct: number | null
   /** Weekday abbreviation when the print is not live. */
   weekday: string | null
   muted: boolean
@@ -576,17 +547,15 @@ export interface PmVolCellModel {
 
 export function pmVolCell(idea: PremarketIdeaFields, nowMs: number): PmVolCellModel {
   const volume = finiteNumber(idea.pmVolume)
-  if (volume == null) return { volume: null, pct: null, weekday: null, muted: false }
+  if (volume == null) return { volume: null, weekday: null, muted: false }
   const today = etParts(nowMs).date
   const live =
     idea.pmLive === true &&
     isPremarketWindow(nowMs) &&
     idea.pmSessionDate != null &&
     idea.pmSessionDate === today
-  const pct = finiteNumber(idea.pmVolPctAdv20)
   return {
     volume,
-    pct,
     weekday: live || !idea.pmSessionDate ? null : weekdayAbbrev(idea.pmSessionDate) || null,
     muted: !live,
   }
@@ -613,11 +582,6 @@ export function formatShareCount(volume: number): string {
 
 function trimZero(text: string): string {
   return text.replace(/\.0$/, '')
-}
-
-export function formatPmAdvPct(pct: number): string {
-  const digits = Math.abs(pct) >= 10 ? 0 : 1
-  return `${trimZero(pct.toFixed(digits))}%`
 }
 
 export function formatEtClock(epochMs: number): string {

@@ -114,7 +114,7 @@ interface SymbolOutcome {
 
 const cache = new Map<string, CacheEntry>()
 
-/** Daily bars for prior close and pmVolPctAdv20. Not part of the HTTP idea. */
+/** Daily bars for prior close. Not part of the HTTP idea. */
 let dailyBars = new Map<string, DailyShareBar[]>()
 
 export function clearPremarketCache(): void {

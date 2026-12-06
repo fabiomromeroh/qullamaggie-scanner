@@ -382,8 +382,6 @@ export interface TradingIdea {
   pmPrice: number | null
   /** Cumulative pre-market shares from Nasdaq. Null when unknown. Never a fabricated 0. */
   pmVolume: number | null
-  /** pmVolume as a percent of the 20-day average daily share volume. Not PM RVOL. */
-  pmVolPctAdv20: number | null
   /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
   pmSessionDate: string | null
   /** Epoch milliseconds of the last pre-market bar used for pmPrice. */

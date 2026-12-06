@@ -47,7 +47,7 @@ import type { DashboardData, IntradayRvolMeta, LeadingGroupsMeta, PremarketMeta,
  * 50 SMAs (bar flags). Ideas no longer store grades, setup stage, setup type,
  * surfer flags, or range-base detail.
  * v13: ideas store pre-market gap and volume (pmGapPct, pmPrice, pmVolume,
- * pmVolPctAdv20, pmSessionDate, pmAsOf, pmLive, openGapPct, openGapDate).
+ * pmSessionDate, pmAsOf, pmLive, openGapPct, openGapDate).
  * meta.premarket counts that pass. PM RVOL is not stored. Older files are discarded.
  */
 export const SCAN_CACHE_SCHEMA = 13

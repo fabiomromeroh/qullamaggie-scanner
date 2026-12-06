@@ -50,7 +50,7 @@ import {
 } from './extensionAdr'
 import { CHART_RIGHT_OFFSET_BARS, VOLUME_SMA_PERIOD } from './chartData'
 import { INTRADAY_RVOL_CONFIG, MIN_FULL_BASELINE_SESSIONS } from './rvolTod'
-import { PREMARKET_CONFIG, RVOL_DAILY_TOOLTIP } from './premarket'
+import { RVOL_DAILY_TOOLTIP } from './premarket'
 import { CHART_SMA_COLORS_KEY, CHART_SMA_PREFS_KEY, DEFAULT_SMA_COLORS } from './chartSmaColors'
 import type { GroupPeriod } from '../types'
 import { BREADTH_RULES as BR, STOCKBEE_UNIVERSE } from './breadth'
@@ -291,12 +291,6 @@ export const METRIC_DEFS = {
     'Nasdaq extended-trading (markettype=pre, assetclass=stocks) cumulative share volume. Commas are stripped. N/A, blank, and null become null. The string 0 is the only zero. Tickers with a dot or dash are skipped and stay null. Null when the name is not above both the 200-day and 50-day SMAs or the lookup fails.',
     'Yahoo chart volume is not used: every pre-market bar volume is 0. PM RVOL against the last ~10 sessions was not built, because no free source publishes per-time-of-day pre-market volume history. The scan attaches a cached value and does not wait on the network. A background fill updates later dashboard reads. The Nasdaq payload has no date. Volume is attached when the Yahoo pre-market session date matches the clock, or, when Yahoo has no pre-market bars, dated from the clock and counted as volumeDateAssumed.',
   ),
-  pmVolPctAdv20: d(
-    'PM vol % of 20d ADV',
-    'Pre-market shares as a percent of 20-day average daily share volume.',
-    `pmVolume / the average of up to ${PREMARKET_CONFIG.advSessions} prior daily share volumes (the latest daily bar excluded, the same window as dollar volume) × 100. Computed from the daily bars already used for scoring. No extra network call. Null when volume or that average is missing.`,
-    'This is not PM RVOL. PM RVOL was not built: Yahoo pre-market bars have no volume, and no free source has per-time-of-day pre-market volume for prior sessions.',
-  ),
   openGapPct: d(
     'Open gap',
     'Regular-session open versus the prior close.',
@@ -328,8 +322,8 @@ export const METRIC_DEFS = {
   ),
   pmVolColumn: d(
     'PM vol',
-    'Pre-market share volume and its percent of 20-day average daily volume.',
-    `Compact shares and pmVolPctAdv20. Muted, with a weekday chip, when the print is not live. Blank (-) when null. The percent uses up to ${PREMARKET_CONFIG.advSessions} prior daily share volumes already on the scan, latest bar excluded.`,
+    'Cumulative pre-market share volume from Nasdaq.',
+    'Compact shares. Muted, with a weekday chip, when the print is not live. Blank (-) when null.',
     'Source is Nasdaq extended-trading. Yahoo pre-market bars contribute no volume (each bar volume is 0). PM RVOL was not built. Only names above both SMAs are fetched. The scan attaches a cached value. A background fill updates later dashboard reads. The first header click sorts descending. Nulls sort last.',
   ),
   adrPct: d('ADR%', 'Average daily range of the prior sessions.', adrHow()),

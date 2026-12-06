@@ -45,7 +45,6 @@ test('metric registry describes pre-market fields and the daily RVOL label', () 
     'pmGapPct',
     'pmPrice',
     'pmVolume',
-    'pmVolPctAdv20',
     'openGapPct',
     'pmSessionDate',
     'pmAsOf',
@@ -165,7 +164,7 @@ test('Gap chip is PM while live, open during the cash session, and PM Fri otherw
   assert.deepEqual(gapCell(idea({ ticker: 'QUIET' }), liveNow), { value: null, chip: null, muted: false })
 
   const liveVol = pmVolCell(
-    idea({ ticker: 'NVDA', pmLive: true, pmVolume: 952_737, pmVolPctAdv20: 12, pmSessionDate: '2026-12-07' }),
+    idea({ ticker: 'NVDA', pmLive: true, pmVolume: 952_737, pmSessionDate: '2026-12-07' }),
     liveNow,
   )
   assert.equal(liveVol.muted, false)
@@ -173,14 +172,13 @@ test('Gap chip is PM while live, open during the cash session, and PM Fri otherw
   assert.equal(formatShareCount(952_737), '953K')
   assert.equal(formatShareCount(1_400_000), '1.4M')
   const staleVol = pmVolCell(
-    idea({ ticker: 'NVDA', pmLive: false, pmVolume: 1_400_000, pmVolPctAdv20: 12.4, pmSessionDate: '2026-12-04' }),
+    idea({ ticker: 'NVDA', pmLive: false, pmVolume: 1_400_000, pmSessionDate: '2026-12-04' }),
     etMs(2026, 12, 6, 12, 0),
   )
   assert.equal(staleVol.muted, true)
   assert.equal(staleVol.weekday, 'Fri')
   assert.deepEqual(pmVolCell(idea({ ticker: 'QUIET' }), liveNow), {
     volume: null,
-    pct: null,
     weekday: null,
     muted: false,
   })
@@ -264,7 +262,6 @@ test('daily RVOL is labelled prev from the scan timestamp, and sorts keep nulls 
     assert.equal(demo.pmGapPct, null)
     assert.equal(demo.pmPrice, null)
     assert.equal(demo.pmVolume, null)
-    assert.equal(demo.pmVolPctAdv20, null)
     assert.equal(demo.pmSessionDate, null)
     assert.equal(demo.pmAsOf, null)
     assert.equal(demo.pmLive, null)

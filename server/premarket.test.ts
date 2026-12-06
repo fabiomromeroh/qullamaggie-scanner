@@ -5,7 +5,6 @@ import { etParts } from '../src/lib/rvolTod.ts'
 import {
   PREMARKET_CONFIG,
   assemblePremarket,
-  averageDailyShareVolume,
   clockPmSessionDate,
   emptyPremarketFields,
   isPremarketWindow,
@@ -62,15 +61,6 @@ function daily(year: number, month: number, day: number, close: number, volume: 
   return { t: sec(year, month, day, 16, 0), c: close, v: volume }
 }
 
-function shareAdvBars(priorVolume: number, count = 20): DailyShareBar[] {
-  const bars: DailyShareBar[] = []
-  for (let i = count; i >= 1; i--) {
-    bars.push(daily(2026, 11, 1 + ((count - i) % 27), priorVolume, priorVolume))
-  }
-  // Latest bar is excluded from the average. A same-day print must not move ADV.
-  bars.push(daily(2026, 12, 7, 110, 9_000_000))
-  return bars
-}
 
 function yahooChart(bars: readonly YahooPmBar[]) {
   return {
@@ -302,7 +292,7 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(saturday.openGapDate, '2026-12-04')
   })
 
-  test('Nasdaq volume parsing and pmVolPctAdv20', () => {
+  test('Nasdaq volume parsing', () => {
     assert.equal(parseShareVolume('952,737'), 952737)
     assert.equal(parseShareVolume(' 952,737 '), 952737)
     assert.equal(parseShareVolume('N/A'), null)
@@ -339,10 +329,6 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(parseNasdaqExtended('nope').failed, true)
     assert.equal(parseNasdaqExtended({ status: { rCode: '200' }, data: { infoTable: { rows: [{ volume: '1,000' }] } } }).volume, 1000)
 
-    const advBars = shareAdvBars(2_000_000, 20)
-    assert.equal(averageDailyShareVolume(advBars), 2_000_000)
-    assert.equal(averageDailyShareVolume([daily(2026, 12, 4, 10, 5)]), null)
-
     const quote = assemblePremarket({
       nowMs: etMs(2026, 12, 7, 8, 0),
       chartBars: [bar(2026, 12, 7, 8, 0, 105)],
@@ -350,7 +336,6 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
       dailyBars: [daily(2026, 12, 4, 100, 2_000_000), daily(2026, 12, 7, 105, 9_000_000)],
     })
     assert.equal(quote.pmVolume, 952737)
-    assert.equal(quote.pmVolPctAdv20, 47.64)
 
     const zero = assemblePremarket({
       nowMs: etMs(2026, 12, 7, 8, 0),
@@ -359,7 +344,6 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
       dailyBars: [daily(2026, 12, 4, 100, 2_000_000), daily(2026, 12, 7, 105, 9_000_000)],
     })
     assert.equal(zero.pmVolume, 0)
-    assert.equal(zero.pmVolPctAdv20, 0)
 
     const noAdv = assemblePremarket({
       nowMs: etMs(2026, 12, 7, 8, 0),
@@ -368,7 +352,7 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
       dailyBars: [],
     })
     assert.equal(noAdv.pmGapPct, null)
-    assert.equal(noAdv.pmVolPctAdv20, null)
+    assert.equal(noAdv.pmVolume, 100)
     assert.equal(noAdv.pmPrice, 105)
   })
 
@@ -395,7 +379,6 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(assumed.pmPrice, null)
     assert.equal(assumed.pmGapPct, null)
     assert.equal(assumed.volumeDateAssumed, true)
-    assert.equal(assumed.pmVolPctAdv20, 0.5)
   })
 
   test('04:00 ET is the pre-market boundary across the March and November DST changes', () => {
@@ -687,7 +670,6 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
       pmGapPct: 4.5,
       pmPrice: 104.5,
       pmVolume: 1000,
-      pmVolPctAdv20: 0.05,
       pmSessionDate: '2026-12-07',
       pmAsOf: nowMs,
       pmLive: true,

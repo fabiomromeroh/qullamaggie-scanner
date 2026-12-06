@@ -8,7 +8,6 @@ import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
 import {
   RVOL_DAILY_TOOLTIP,
-  formatPmAdvPct,
   formatShareCount,
   gapCell,
   pmVolCell,
@@ -95,9 +94,6 @@ function PmVolReadout({ idea, nowMs }: { idea: TradingIdea; nowMs: number }) {
           {formatShareCount(cell.volume)}
           {cell.weekday ? <span className={prevChip}>{cell.weekday}</span> : null}
         </span>
-        {cell.pct != null ? (
-          <span className="font-mono text-[9px] text-terminal-dim">{formatPmAdvPct(cell.pct)}</span>
-        ) : null}
       </span>
     </MetricTip>
   )
