@@ -2,6 +2,7 @@ import { ideaMatchesFinvizGroup } from './groupMatch'
 import {
   liquidityRowFromIdea,
   passesLiquidityFilters,
+  readAvgDollarVol,
   type LiquidityFilters,
 } from './liquidityFilters'
 import { passesThemeFilters, type ThemeFilters } from './themeFilters'
@@ -480,12 +481,148 @@ export function applySearchOverride<T extends FilterableIdea>(
   return selectVisibleIdeas(ideas, filters, options)
 }
 
+/** A boolean chip is on. Missing `flag` fails when the chip is required. */
+export function passesRequiredFlag(required: boolean, flag: boolean | undefined): boolean {
+  if (required && !flag) return false
+  return true
+}
+
+/** Positive Min RVOL. `0` (the stored blank) hides nothing. */
+export function isMinRvolActive(minRvol: number | null | undefined): boolean {
+  return typeof minRvol === 'number' && Number.isFinite(minRvol) && minRvol > 0
+}
+
+/**
+ * Min RVOL gate. A non-numeric threshold hides nothing. The comparison is the
+ * same one the table has always used (`rvol < min`), including a blank stored as 0.
+ */
+export function passesMinRvol(
+  idea: { rvol: number },
+  minRvol: number | null | undefined,
+): boolean {
+  if (typeof minRvol === 'number' && idea.rvol < minRvol) return false
+  return true
+}
+
+/** Min DolVol is on when the floor is a finite number above 0. `0` hides nothing. */
+export function isMinAvgDollarVolActive(minAvgDollarVol: number | null | undefined): boolean {
+  return typeof minAvgDollarVol === 'number' && Number.isFinite(minAvgDollarVol) && minAvgDollarVol > 0
+}
+
+/**
+ * Min average dollar volume. Unknown (`avgDollarVol` and `dollarVolume` both
+ * missing or non-finite) is kept. A known value below the floor fails.
+ */
+export function passesMinAvgDollarVol(
+  idea: { avgDollarVol?: number | null; dollarVolume?: number | null },
+  minAvgDollarVol: number | null | undefined,
+): boolean {
+  if (!isMinAvgDollarVolActive(minAvgDollarVol)) return true
+  const dol = readAvgDollarVol(idea)
+  if (dol != null && dol < (minAvgDollarVol as number)) return false
+  return true
+}
+
+/** Near highs is on when `maxPctFromHigh` is a finite number. Null is Any. */
+export function isNearHighsActive(maxPctFromHigh: number | null | undefined): boolean {
+  return typeof maxPctFromHigh === 'number' && Number.isFinite(maxPctFromHigh)
+}
+
+/**
+ * Distance under the 52-week high. A non-number is 0, matching the table
+ * (a print above the high is also 0). Non-finite numbers stay non-finite.
+ */
+export function distanceFrom52wHigh(pctFrom52wHigh: unknown): number {
+  const pct = typeof pctFrom52wHigh === 'number' ? pctFrom52wHigh : 0
+  return Math.abs(Math.min(0, pct))
+}
+
+/** Near-highs gate. Null threshold hides nothing. */
+export function passesMaxPctFromHigh(
+  idea: { pctFrom52wHigh?: number | null },
+  maxPctFromHigh: number | null | undefined,
+): boolean {
+  if (!isNearHighsActive(maxPctFromHigh)) return true
+  if (distanceFrom52wHigh(idea.pctFrom52wHigh) > (maxPctFromHigh as number)) return false
+  return true
+}
+
+/** Max ADR extension is on when the threshold is a finite number. Null is Any. */
+export function isMaxExtensionActive(maxExtensionAdr50: number | null | undefined): boolean {
+  return typeof maxExtensionAdr50 === 'number' && Number.isFinite(maxExtensionAdr50)
+}
+
+/**
+ * Max ADR extension from the 50 SMA. A known value strictly above T fails.
+ * Unknown is kept. Negative (below the 50 SMA) passes.
+ */
+export function passesMaxExtension(
+  idea: { extensionAdr50?: number | null },
+  maxExtensionAdr50: number | null | undefined,
+): boolean {
+  if (!isMaxExtensionActive(maxExtensionAdr50)) return true
+  const ext = idea.extensionAdr50
+  if (typeof ext === 'number' && Number.isFinite(ext) && ext > (maxExtensionAdr50 as number)) return false
+  return true
+}
+
+/** Min ADR% is on when the threshold is a finite number. Null is Any. */
+export function isMinAdrPctActive(minAdrPct: number | null | undefined): boolean {
+  return typeof minAdrPct === 'number' && Number.isFinite(minAdrPct)
+}
+
+/**
+ * Min ADR%. Inclusive (`adrPct >= N`) although the chip is labelled "> N".
+ * Unknown ADR is kept.
+ */
+export function passesMinAdrPct(
+  idea: { adrPct?: number | null },
+  minAdrPct: number | null | undefined,
+): boolean {
+  if (!isMinAdrPctActive(minAdrPct)) return true
+  const adr = idea.adrPct
+  if (typeof adr === 'number' && Number.isFinite(adr) && adr < (minAdrPct as number)) return false
+  return true
+}
+
+/**
+ * Earnings chip is active only when the allowed set is a non-empty proper
+ * subset of {@link ALL_EARNINGS_STATUSES}. The default (every status) and an
+ * empty list both hide nothing — an empty list is what the UI refuses to store.
+ */
+export function isEarningsFilterActive(
+  statuses: readonly EarningsStatus[] | undefined | null,
+): boolean {
+  if (!statuses?.length) return false
+  return ALL_EARNINGS_STATUSES.some((status) => !statuses.includes(status))
+}
+
+/** Earnings-status gate. An empty or missing list hides nothing. */
+export function passesEarningsStatuses(
+  idea: { earningsStatus: EarningsStatus },
+  earningsStatuses: readonly EarningsStatus[] | undefined,
+): boolean {
+  if (earningsStatuses?.length && !earningsStatuses.includes(idea.earningsStatus)) return false
+  return true
+}
+
+/** Has-catalyst gate. Off hides nothing. Pending and unchecked are not a catalyst. */
+export function passesHasCatalyst(
+  idea: Parameters<typeof ideaHasCatalyst>[0],
+  hasCatalyst: boolean | undefined,
+): boolean {
+  if (hasCatalyst && !ideaHasCatalyst(idea)) return false
+  return true
+}
+
 /**
  * Shared predicate for the scanner table and group drill-down.
  * Every filter value is applied as written. `groupView` skips only `groupId`.
  * Above 200 DMA is a client chip (`requireAbove200`). A missing value means on.
  * Group view does not exempt below-200 names from the other gates; its baseline
  * is just more permissive.
+ * Each numeric and flag gate is the helper above so the detail-panel highlight
+ * cannot drift from the table.
  */
 export function passesFilters(
   idea: FilterableIdea,
@@ -493,50 +630,27 @@ export function passesFilters(
   options: PassesFiltersOptions = {},
 ): boolean {
   const groupView = options.groupView === true
-  if (requireAbove200On(f) && !idea.aboveSma200) return false
-  if (f.requireSma50 && !idea.aboveSma50) return false
-  if (f.requireSma10 && !idea.aboveSma10) return false
-  if (f.requireSma20 && !idea.aboveSma20) return false
-  if (f.requireTight && !idea.tightConsolidation) return false
-  if (typeof f.minRvol === 'number' && idea.rvol < f.minRvol) return false
-  if (
-    typeof f.minAvgDollarVol === 'number' &&
-    Number.isFinite(f.minAvgDollarVol) &&
-    f.minAvgDollarVol > 0
-  ) {
-    const raw = idea.avgDollarVol ?? idea.dollarVolume
-    const dol = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
-    if (dol != null && dol < f.minAvgDollarVol) return false
-  }
+  if (!passesRequiredFlag(requireAbove200On(f), idea.aboveSma200)) return false
+  if (!passesRequiredFlag(Boolean(f.requireSma50), idea.aboveSma50)) return false
+  if (!passesRequiredFlag(Boolean(f.requireSma10), idea.aboveSma10)) return false
+  if (!passesRequiredFlag(Boolean(f.requireSma20), idea.aboveSma20)) return false
+  if (!passesRequiredFlag(Boolean(f.requireTight), idea.tightConsolidation)) return false
+  if (!passesMinRvol(idea, f.minRvol)) return false
+  if (!passesMinAvgDollarVol(idea, f.minAvgDollarVol)) return false
   // Shared liquidity toggles. Unknown values are kept. When the $20M $vol
   // toggle is on together with minAvgDollarVol, the stricter floor wins.
   if (options.liquidity && !passesLiquidityFilters(liquidityRowFromIdea(idea), options.liquidity)) {
     return false
   }
   if (options.themeFilters && !passesThemeFilters(idea, options.themeFilters)) return false
-  const pct = typeof idea.pctFrom52wHigh === 'number' ? idea.pctFrom52wHigh : 0
-  const distance = Math.abs(Math.min(0, pct))
   // Near highs: null is Any (no filter). A print above the high has distance 0.
-  if (
-    typeof f.maxPctFromHigh === 'number' &&
-    Number.isFinite(f.maxPctFromHigh) &&
-    distance > f.maxPctFromHigh
-  ) {
-    return false
-  }
-  // Max ADR extension from 50 SMA: exclude known values strictly above T.
-  // Unknown (null/missing/non-finite) is kept. Negative (below the 50 SMA) always passes.
-  if (typeof f.maxExtensionAdr50 === 'number' && Number.isFinite(f.maxExtensionAdr50)) {
-    const ext = idea.extensionAdr50
-    if (typeof ext === 'number' && Number.isFinite(ext) && ext > f.maxExtensionAdr50) return false
-  }
+  if (!passesMaxPctFromHigh(idea, f.maxPctFromHigh)) return false
+  // Max ADR extension from 50 SMA. Unknown is kept. Negative always passes.
+  if (!passesMaxExtension(idea, f.maxExtensionAdr50)) return false
   // Min ADR%: inclusive (>= N) although the UI labels it "> N". Unknown ADR is kept.
-  if (typeof f.minAdrPct === 'number' && Number.isFinite(f.minAdrPct)) {
-    const adr = idea.adrPct
-    if (typeof adr === 'number' && Number.isFinite(adr) && adr < f.minAdrPct) return false
-  }
-  if (f.earningsStatuses?.length && !f.earningsStatuses.includes(idea.earningsStatus)) return false
-  if (f.hasCatalyst && !ideaHasCatalyst(idea)) return false
+  if (!passesMinAdrPct(idea, f.minAdrPct)) return false
+  if (!passesEarningsStatuses(idea, f.earningsStatuses)) return false
+  if (!passesHasCatalyst(idea, f.hasCatalyst)) return false
   if (!groupView && f.groupId) {
     const groups = options.groups ?? []
     if (options.groupSource === 'finviz') {

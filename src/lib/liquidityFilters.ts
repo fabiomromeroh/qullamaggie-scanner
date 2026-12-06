@@ -61,6 +61,17 @@ export function deriveAvgVolume(
   return d / p
 }
 
+/**
+ * Finite average dollar volume the Min DolVol gate and the $20M toggle both read.
+ * `avgDollarVol` wins; `dollarVolume` is the alias. Unknown stays null.
+ */
+export function readAvgDollarVol(idea: {
+  avgDollarVol?: number | null
+  dollarVolume?: number | null
+}): number | null {
+  return finiteNumber(idea.avgDollarVol ?? idea.dollarVolume)
+}
+
 /** Map a scan idea (or similar) onto the liquidity predicate fields. */
 export function liquidityRowFromIdea(idea: {
   price?: number | null
@@ -69,9 +80,39 @@ export function liquidityRowFromIdea(idea: {
   dollarVolume?: number | null
 }): LiquidityRow {
   const price = finiteNumber(idea.price)
-  const dollarVolume20 = finiteNumber(idea.avgDollarVol ?? idea.dollarVolume)
+  const dollarVolume20 = readAvgDollarVol(idea)
   const avgVolume = finiteNumber(idea.avgVolume) ?? deriveAvgVolume(price, dollarVolume20)
   return { price, avgVolume, dollarVolume20 }
+}
+
+/**
+ * Known price strictly above {@link LIQUIDITY_PRICE_FLOOR}.
+ * Null when the price is unknown — the toggle keeps it.
+ */
+export function priceAboveLiquidityFloor(price: unknown): boolean | null {
+  const value = finiteNumber(price)
+  if (value == null) return null
+  return value > LIQUIDITY_PRICE_FLOOR
+}
+
+/**
+ * Known 20-day average share volume strictly above {@link LIQUIDITY_AVG_VOL_FLOOR}.
+ * Null when unknown.
+ */
+export function avgVolumeAboveLiquidityFloor(avgVolume: unknown): boolean | null {
+  const value = finiteNumber(avgVolume)
+  if (value == null) return null
+  return value > LIQUIDITY_AVG_VOL_FLOOR
+}
+
+/**
+ * Known 20-day average dollar volume at or above {@link LIQUIDITY_DOLLAR_VOL_FLOOR}.
+ * Inclusive, matching the toggle. Null when unknown.
+ */
+export function dollarVolMeetsLiquidityFloor(dollarVolume20: unknown): boolean | null {
+  const value = finiteNumber(dollarVolume20)
+  if (value == null) return null
+  return value >= LIQUIDITY_DOLLAR_VOL_FLOOR
 }
 
 export function cloneLiquidityFilters(filters: LiquidityFilters): LiquidityFilters {
@@ -124,18 +165,9 @@ export function saveLiquidityFilters(filters: LiquidityFilters, store?: KeyValue
  * in the UI, never filled in. A known value fails only the toggles that are on.
  */
 export function passesLiquidityFilters(row: LiquidityRow, filters: LiquidityFilters): boolean {
-  if (filters.priceGt5) {
-    const price = finiteNumber(row.price)
-    if (price != null && !(price > LIQUIDITY_PRICE_FLOOR)) return false
-  }
-  if (filters.avgVol100k) {
-    const vol = finiteNumber(row.avgVolume)
-    if (vol != null && !(vol > LIQUIDITY_AVG_VOL_FLOOR)) return false
-  }
-  if (filters.dollarVol20m) {
-    const dol = finiteNumber(row.dollarVolume20)
-    if (dol != null && dol < LIQUIDITY_DOLLAR_VOL_FLOOR) return false
-  }
+  if (filters.priceGt5 && priceAboveLiquidityFloor(row.price) === false) return false
+  if (filters.avgVol100k && avgVolumeAboveLiquidityFloor(row.avgVolume) === false) return false
+  if (filters.dollarVol20m && dollarVolMeetsLiquidityFloor(row.dollarVolume20) === false) return false
   return true
 }
 
