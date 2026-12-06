@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react
 import { useSplitLayout } from '../hooks/useSplitLayout'
 import { escClosesSheet, isTypingTarget } from '../lib/splitLayout'
 import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
-import type { IntradayRvolMeta, TradingIdea } from '../types'
+import type { LiquidityFilters } from '../lib/liquidityFilters'
+import type { IdeaFilters, IntradayRvolMeta, TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
@@ -25,6 +26,10 @@ interface Props {
   /** Selected idea's group rank on the Leading groups period. */
   groupRank?: IdeaGroupRank | null
   intradayRvolMeta?: IntradayRvolMeta | null
+  /** IdeaFilters currently applied to the visible table (scan or group view). */
+  filters: IdeaFilters
+  /** Shared liquidity toggles the table uses. */
+  liquidity: LiquidityFilters
 }
 
 function cssEscape(value: string): string {
@@ -52,6 +57,8 @@ export function SplitDetailSheet({
   onTogglePin,
   groupRank,
   intradayRvolMeta = null,
+  filters,
+  liquidity,
 }: Props) {
   const [maximized, setMaximized] = useState(false)
   const { sheet, panel, resizeSheetEdge, resizeDivider } = useSplitLayout(reservedLeft, maximized)
@@ -252,6 +259,8 @@ export function SplitDetailSheet({
                 onTogglePin={onTogglePin ? () => onTogglePin(idea.ticker) : undefined}
                 groupRank={groupRank}
                 intradayRvolMeta={intradayRvolMeta}
+                filters={filters}
+                liquidity={liquidity}
               />
             </div>
           </div>

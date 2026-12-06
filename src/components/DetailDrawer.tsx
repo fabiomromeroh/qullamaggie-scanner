@@ -1,11 +1,15 @@
 import type { ReactNode } from 'react'
 import { Pin, PinOff } from 'lucide-react'
+import { formatExtensionAdr50 } from '../lib/extensionAdr'
+import type { LiquidityFilters } from '../lib/liquidityFilters'
 import {
-  extensionAdr50Tone,
-  formatExtensionAdr50,
-} from '../lib/extensionAdr'
+  metricHighlightSurfaceClass,
+  metricHighlightValueClass,
+  metricHighlights,
+  type HighlightTone,
+} from '../lib/metricHighlights'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
-import type { IntradayRvolMeta, TradingIdea } from '../types'
+import type { IdeaFilters, IntradayRvolMeta, TradingIdea } from '../types'
 import { formatIdeaGroupRank, type IdeaGroupRank } from '../lib/groupPeriod'
 import { TIGHT_CONFIG } from '../lib/tightConsolidation'
 import {
@@ -33,19 +37,20 @@ interface Props {
   groupRank?: IdeaGroupRank | null
   /** Scan intraday meta. Null in group view so a daily RVOL is labelled as the fallback. */
   intradayRvolMeta?: IntradayRvolMeta | null
+  /** IdeaFilters currently applied to the visible table (scan or group view). */
+  filters: IdeaFilters
+  /** Shared Price > $5 / Avg vol > 100k / $Vol > $20M toggles the table uses. */
+  liquidity: LiquidityFilters
 }
 
 function passFail(ok: boolean): string {
   return ok ? 'pass' : 'fail'
 }
 
-function ext50ChipClass(value: number | null): string {
-  const tone = extensionAdr50Tone(value)
+function ext50ChipClass(tone: HighlightTone): string {
   const base = 'rounded border px-1.5 py-0.5 text-[10px] font-mono'
-  if (tone === 'green') return `${base} border-terminal-green/30 bg-terminal-green/15 text-terminal-green`
-  if (tone === 'amber') return `${base} border-terminal-amber/40 bg-terminal-amber-dim text-terminal-amber`
-  if (tone === 'red') return `${base} border-terminal-red/40 bg-terminal-red-dim text-terminal-red`
-  return `${base} border-terminal-border text-terminal-dim`
+  if (tone === 'none') return `${base} border-terminal-border text-terminal-dim`
+  return `${base} ${metricHighlightSurfaceClass(tone)} ${metricHighlightValueClass(tone)}`
 }
 
 function MetricCell({
@@ -53,17 +58,48 @@ function MetricCell({
   label,
   value,
   extra,
+  tone = 'none',
 }: {
   id: MetricId
   label: string
   value: string
   extra?: string
+  /** Pass colour. Omitted cells, including every pre-market field, stay neutral. */
+  tone?: HighlightTone
 }) {
   return (
-    <MetricTip id={id} extra={extra} className="block rounded border border-terminal-border bg-terminal-bg px-2 py-2">
+    <MetricTip
+      id={id}
+      extra={extra}
+      className={`block rounded border px-2 py-2 ${metricHighlightSurfaceClass(tone)}`}
+    >
       <div className="text-[9px] uppercase tracking-wide text-terminal-dim">{label}</div>
-      <div className="mt-0.5 truncate font-mono text-xs text-terminal-fg">{value}</div>
+      <div className={`mt-0.5 truncate font-mono text-xs ${metricHighlightValueClass(tone)}`}>{value}</div>
     </MetricTip>
+  )
+}
+
+function HighlightLegend() {
+  const swatch = (tone: HighlightTone) =>
+    `inline-block h-2 w-2 rounded-sm border ${metricHighlightSurfaceClass(tone)}`
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-terminal-dim"
+      title="Clear green: the matching filter is on and this value passes it. Pale green: that filter is off and the value meets the scanner default. Red: below the 200 SMA, earnings in 0–1 days, or extended past the ADR limit."
+    >
+      <span className="inline-flex items-center gap-1">
+        <span className={swatch('active')} />
+        Active pass
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className={swatch('default')} />
+        Default good
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span className={swatch('fail')} />
+        Hard fail
+      </span>
+    </div>
   )
 }
 
@@ -81,7 +117,7 @@ function tightRowBody(row: { label: string; value: string; ok: boolean }): React
   )
 }
 
-function TightDetailSection({ idea }: { idea: TradingIdea }) {
+function TightDetailSection({ idea, tone }: { idea: TradingIdea; tone: HighlightTone }) {
   const d = idea.tightDetail
   const reasons = d?.failedReasons ?? []
   const has = (needle: string) => reasons.some((r) => r.includes(needle))
@@ -149,7 +185,13 @@ function TightDetailSection({ idea }: { idea: TradingIdea }) {
       <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
         <MetricTip id="tightConsolidation">Tight consolidation</MetricTip>
       </h3>
-      <p className="mb-2 text-[11px] text-terminal-dim">
+      <p
+        className={`mb-2 rounded border px-2 py-1 text-[11px] ${
+          tone === 'none'
+            ? 'border-terminal-border bg-terminal-bg text-terminal-dim'
+            : `${metricHighlightSurfaceClass(tone)} ${metricHighlightValueClass(tone)}`
+        }`}
+      >
         {idea.tightConsolidation ? 'Passes' : 'Does not pass'} the strict contraction rule
         {d ? ` (${d.days}d window)` : ''}.
       </p>
@@ -187,7 +229,10 @@ export function DetailDrawer({
   onTogglePin,
   groupRank,
   intradayRvolMeta = null,
+  filters,
+  liquidity,
 }: Props) {
+  const highlights = metricHighlights(idea, filters, liquidity)
   const rvolReason = rvolDailyReason(idea, intradayRvolMeta)
   const rvolMark = idea.rvolSource === 'tod' ? 'TOD' : 'prev'
   const rvolExtra = rvolReason ? `${RVOL_DAILY_TOOLTIP} ${rvolDailyReasonText(rvolReason)}` : undefined
@@ -245,7 +290,7 @@ export function DetailDrawer({
             <MetricTip
               id="extensionAdr50"
               extra={`${formatExtensionAdr50(idea.extensionAdr50)} ADR · price ${fmtPrice(idea.price)} · SMA50 ${fmtPrice(idea.sma50)} · ADR% ${idea.adrPct.toFixed(1)}`}
-              className={ext50ChipClass(idea.extensionAdr50)}
+              className={ext50ChipClass(highlights.extensionAdr50)}
             >
               Ext. 50SMA: {formatExtensionAdr50(idea.extensionAdr50)} ADR
             </MetricTip>
@@ -292,8 +337,17 @@ export function DetailDrawer({
       <div className="space-y-4 px-4 py-4">
         <div className="flex items-center justify-between gap-2 rounded-lg border border-terminal-border bg-terminal-elevated px-3 py-2">
           <div>
-            <div className="font-mono text-xl text-terminal-fg">
-              <MetricTip id="price">{fmtPrice(idea.price)}</MetricTip>
+            <div className="font-mono text-xl">
+              <MetricTip
+                id="price"
+                className={
+                  highlights.price === 'none'
+                    ? 'text-terminal-fg'
+                    : `rounded border px-1 ${metricHighlightSurfaceClass(highlights.price)} ${metricHighlightValueClass(highlights.price)}`
+                }
+              >
+                {fmtPrice(idea.price)}
+              </MetricTip>
             </div>
             <div className={`font-mono text-sm ${pctClass(idea.dayPct)}`}>
               <MetricTip id="dayPct">{fmtPct(idea.dayPct)} today</MetricTip>
@@ -326,33 +380,36 @@ export function DetailDrawer({
           </div>
         )}
 
+        <HighlightLegend />
         <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
           <MetricCell
             id="rvol"
             label="RVOL"
             value={`${fmtRvol(idea.rvol)} ${rvolMark}`}
             extra={rvolExtra}
+            tone={highlights.rvol}
           />
           <MetricCell id="rvolTod" label="RVOL TOD" value={idea.rvolTod == null ? '—' : fmtRvol(idea.rvolTod)} />
           <MetricCell id="rvolDaily10" label="RVOL 10D" value={fmtRvol(idea.rvolDaily10)} />
           <MetricCell id="rvol20" label="RVOL 20D" value={fmtRvol(idea.rvol20)} />
-          <MetricCell id="adrPct" label="ADR%" value={`${idea.adrPct.toFixed(1)}%`} />
-          <MetricCell id="pctFrom52wHigh" label="vs 52w" value={fmtPct(idea.pctFrom52wHigh)} />
+          <MetricCell id="adrPct" label="ADR%" value={`${idea.adrPct.toFixed(1)}%`} tone={highlights.adrPct} />
+          <MetricCell id="pctFrom52wHigh" label="vs 52w" value={fmtPct(idea.pctFrom52wHigh)} tone={highlights.pctFrom52wHigh} />
           <MetricCell id="perf1m" label="1M" value={fmtPct(idea.perf1M, 0)} />
           <MetricCell id="perf3m" label="3M" value={fmtPct(idea.perf3M, 0)} />
           <MetricCell id="perf6m" label="6M" value={fmtPct(idea.perf6M, 0)} />
-          <MetricCell id="pctAboveSma200" label="vs 200 SMA" value={fmtPct(idea.pctAboveSma200)} />
-          <MetricCell id="pctAboveSma50" label="vs 50 SMA" value={fmtPct(idea.pctAboveSma50)} />
+          <MetricCell id="pctAboveSma200" label="vs 200 SMA" value={fmtPct(idea.pctAboveSma200)} tone={highlights.pctAboveSma200} />
+          <MetricCell id="pctAboveSma50" label="vs 50 SMA" value={fmtPct(idea.pctAboveSma50)} tone={highlights.pctAboveSma50} />
           <MetricCell
             id="extensionAdr50"
             label="Ext. 50SMA"
             value={`${formatExtensionAdr50(idea.extensionAdr50)} ADR`}
+            tone={highlights.extensionAdr50}
           />
           <MetricCell id="sma200" label="SMA200" value={fmtPrice(idea.sma200)} />
           <MetricCell id="priorRunPct" label="Prior run%" value={fmtPct(idea.priorRunPct, 0)} />
-          <MetricCell id="tightDays" label="Tight days" value={String(idea.tightDays)} />
+          <MetricCell id="tightDays" label="Tight days" value={String(idea.tightDays)} tone={highlights.tight} />
           <MetricCell id="baseLengthDays" label="Base length" value={`${idea.baseLengthDays}d`} />
-          <MetricCell id="dolVol" label="DolVol" value={fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)} />
+          <MetricCell id="dolVol" label="DolVol" value={fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)} tone={highlights.dolVol} />
           <MetricCell id="kyleScore" label="kyleScore" value={String(idea.kyleScore)} />
         </div>
 
@@ -379,7 +436,7 @@ export function DetailDrawer({
           </div>
         </section>
 
-        <TightDetailSection idea={idea} />
+        <TightDetailSection idea={idea} tone={highlights.tight} />
 
         <section>
           <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
@@ -396,11 +453,9 @@ export function DetailDrawer({
           </h3>
           <p
             className={`rounded border px-3 py-2 text-sm ${
-              idea.earningsStatus === 'avoid'
-                ? 'border-terminal-red/40 bg-terminal-red-dim text-terminal-red'
-                : idea.earningsStatus === 'alert'
-                  ? 'border-terminal-amber/40 bg-terminal-amber-dim text-terminal-amber'
-                  : 'border-terminal-border bg-terminal-bg text-terminal-muted'
+              highlights.earnings === 'none'
+                ? 'border-terminal-border bg-terminal-bg text-terminal-muted'
+                : `${metricHighlightSurfaceClass(highlights.earnings)} ${metricHighlightValueClass(highlights.earnings)}`
             }`}
           >
             {idea.earningsDate != null ? (
@@ -431,7 +486,13 @@ export function DetailDrawer({
           <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
             <MetricTip id="catalyst">Catalyst</MetricTip>
           </h3>
-          <div className="rounded border border-terminal-border bg-terminal-bg px-3 py-2 text-sm text-terminal-fg">
+          <div
+            className={`rounded border px-3 py-2 text-sm text-terminal-fg ${
+              highlights.catalyst === 'none'
+                ? 'border-terminal-border bg-terminal-bg'
+                : metricHighlightSurfaceClass(highlights.catalyst)
+            }`}
+          >
             <p className="text-[11px] text-terminal-dim">
               <MetricTip id="catalystStatus">{idea.catalystStatus ?? 'unchecked'}</MetricTip>
               {idea.catalystDirection ? ` · ${idea.catalystDirection}` : ''}

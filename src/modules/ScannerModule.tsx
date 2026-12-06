@@ -272,6 +272,8 @@ export function ScannerModule() {
           onTogglePin={userWatchlist.toggle}
           groupRank={selectedGroupRank}
           intradayRvolMeta={groupView ? null : (data?.intradayRvolMeta ?? null)}
+          filters={filters}
+          liquidity={liquidity}
         />
       ) : null}
     </div>
