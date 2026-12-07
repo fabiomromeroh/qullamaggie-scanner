@@ -1,7 +1,8 @@
 /**
- * Pure layout and keyboard helpers for the chart + detail split sheet.
+ * Pure layout and keyboard helpers for the chart + detail split view.
  * Widths are pixels. Callers persist preferences; these functions only clamp.
  */
+import { fmtPct, fmtPrice, fmtRvol } from '../utils/format'
 
 export const SPLIT_MIN_CHART = 560
 export const SPLIT_MIN_PANEL = 380
@@ -11,12 +12,15 @@ export const SPLIT_MIN_PANEL = 380
  */
 export const SPLIT_FLOOR_CHART = 200
 export const SPLIT_FLOOR_PANEL = 160
-export const SPLIT_SHEET_RATIO = 0.7
-/** Results-table strip kept visible to the left of the desktop sheet. */
-export const SPLIT_RESULTS_STRIP = 240
 export const SPLIT_DEFAULT_PANEL = 400
-export const SPLIT_SHEET_WIDTH_KEY = 'qm-split-sheet-width'
 export const SPLIT_PANEL_WIDTH_KEY = 'qm-split-panel-width'
+/** Narrow results list on the left of the full-width desktop detail view. */
+export const SPLIT_LIST_MIN = 220
+export const SPLIT_LIST_MAX = 320
+export const SPLIT_LIST_DEFAULT = 260
+/** Show RVOL on a narrow row once the list is at least this wide. */
+export const NARROW_LIST_RVOL_MIN = 280
+export const SPLIT_LIST_WIDTH_KEY = 'qm-split-list-width'
 
 const NATIVE_POPUP_INPUT_TYPES = new Set([
   'color',
@@ -97,36 +101,53 @@ export function clampSplitWidths(
   return { chart: total - panel, panel }
 }
 
-/** Largest sheet that still leaves `reservedLeft` pixels of the page visible. */
-export function maxSheetWidth(viewportWidth: number, reservedLeft: number): number {
-  return Math.max(0, finiteNonNegInt(viewportWidth) - finiteNonNegInt(reservedLeft))
+/** Saved list width, clamped to the preferred 220–320 range. */
+export function clampListPref(width: number): number {
+  const raw = Number.isFinite(width) ? Math.round(width) : SPLIT_LIST_DEFAULT
+  return Math.min(SPLIT_LIST_MAX, Math.max(SPLIT_LIST_MIN, raw))
 }
 
 /**
- * Clamp a preferred sheet width. The preferred minimum is chart + panel,
- * but it shrinks to the max that still leaves `reservedLeft` visible.
+ * Display width of the narrow ticker list.
+ * `open` false → 0. Otherwise the saved width, shrunk only when the viewport
+ * cannot hold the chart and panel floors beside it.
  */
-export function clampSheetWidth(
-  sheetWidth: number,
-  viewportWidth: number,
-  reservedLeft: number,
-): number {
-  const max = maxSheetWidth(viewportWidth, reservedLeft)
-  if (max <= 0) return 0
-  const min = Math.min(SPLIT_MIN_CHART + SPLIT_MIN_PANEL, max)
-  const raw = Number.isFinite(sheetWidth) ? Math.round(sheetWidth) : min
-  return Math.min(max, Math.max(min, raw))
+export function clampListWidth(width: number, totalWidth: number, open = true): number {
+  if (!open) return 0
+  const pref = clampListPref(width)
+  const total = finiteNonNegInt(totalWidth)
+  if (total <= 0) return 0
+  const cap = Math.max(0, total - SPLIT_FLOOR_CHART - SPLIT_FLOOR_PANEL)
+  if (cap <= 0) return 0
+  return Math.min(pref, cap)
 }
 
-/** Default sheet: ~70% of the viewport, clamped by `clampSheetWidth`. */
-export function defaultSheetWidth(viewportWidth: number, reservedLeft: number): number {
-  const preferred = Math.round(finiteNonNeg(viewportWidth) * SPLIT_SHEET_RATIO)
-  return clampSheetWidth(preferred, viewportWidth, reservedLeft)
+export function narrowListShowsRvol(listWidth: number): boolean {
+  return listWidth >= NARROW_LIST_RVOL_MIN
 }
 
-/** Groups column plus the results strip the desktop sheet must not cover. */
-export function splitReservedLeft(groupsWidth: number): number {
-  return finiteNonNegInt(groupsWidth) + SPLIT_RESULTS_STRIP
+export interface NarrowRowInput {
+  ticker: string
+  price?: number | null
+  dayPct?: number | null
+  rvol?: number | null
+}
+
+export interface NarrowRowText {
+  ticker: string
+  price: string
+  dayPct: string
+  rvol: string | null
+}
+
+/** Ticker plus price and day% (and RVOL when it fits) for the narrow detail list. */
+export function formatNarrowRow(row: NarrowRowInput, showRvol = false): NarrowRowText {
+  const ticker = row.ticker.trim().toUpperCase()
+  const price = row.price != null && Number.isFinite(row.price) ? fmtPrice(row.price) : '—'
+  const dayPct = row.dayPct != null && Number.isFinite(row.dayPct) ? fmtPct(row.dayPct) : '—'
+  const rvol =
+    showRvol && row.rvol != null && Number.isFinite(row.rvol) ? fmtRvol(row.rvol) : null
+  return { ticker, price, dayPct, rvol }
 }
 
 /**

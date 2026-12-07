@@ -1,11 +1,17 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 import { useSplitLayout } from '../hooks/useSplitLayout'
-import { escClosesSheet, isTypingTarget } from '../lib/splitLayout'
+import {
+  escClosesSheet,
+  formatNarrowRow,
+  isTypingTarget,
+  narrowListShowsRvol,
+} from '../lib/splitLayout'
 import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
 import type { LiquidityFilters } from '../lib/liquidityFilters'
 import type { IdeaFilters, IntradayRvolMeta, TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
+import { pctClass } from '../utils/format'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
 import { ThemeBadges } from './ThemeBadges'
@@ -14,13 +20,11 @@ const DailyChartPanel = lazy(() => import('./DailyChartPanel'))
 
 interface Props {
   idea: TradingIdea
-  /** Tickers in the order currently shown in the results table. */
-  tickers: readonly string[]
+  /** Ideas in the order currently shown in the results table. */
+  ideas: readonly TradingIdea[]
   onSelectTicker: (ticker: string) => void
   onClose: () => void
   source?: 'live' | 'demo'
-  /** Pixels that stay visible to the left of the sheet (groups + results strip). */
-  reservedLeft: number
   isPinned?: (ticker: string) => boolean
   onTogglePin?: (ticker: string) => void
   /** Selected idea's group rank on the Leading groups period. */
@@ -48,11 +52,10 @@ function visibleIdeaRow(ticker: string): HTMLElement | null {
 
 export function SplitDetailSheet({
   idea,
-  tickers,
+  ideas,
   onSelectTicker,
   onClose,
   source = 'live',
-  reservedLeft,
   isPinned,
   onTogglePin,
   groupRank,
@@ -60,13 +63,16 @@ export function SplitDetailSheet({
   filters,
   liquidity,
 }: Props) {
-  const [maximized, setMaximized] = useState(false)
-  const { sheet, panel, resizeSheetEdge, resizeDivider } = useSplitLayout(reservedLeft, maximized)
+  const [listOpen, setListOpen] = useState(true)
+  const { list, panel, resizeList, resizeDivider } = useSplitLayout(listOpen)
+  const tickers = useMemo(() => ideas.map((row) => row.ticker), [ideas])
+  const showRvol = narrowListShowsRvol(list)
 
   const tickersRef = useRef(tickers)
   const tickerRef = useRef(idea.ticker)
   const onCloseRef = useRef(onClose)
   const onSelectRef = useRef(onSelectTicker)
+  const selectedRowRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     tickersRef.current = tickers
@@ -74,6 +80,10 @@ export function SplitDetailSheet({
     onCloseRef.current = onClose
     onSelectRef.current = onSelectTicker
   }, [tickers, idea.ticker, onClose, onSelectTicker])
+
+  useEffect(() => {
+    selectedRowRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [idea.ticker, listOpen])
 
   const close = () => {
     const ticker = idea.ticker
@@ -114,7 +124,6 @@ export function SplitDetailSheet({
       if (!next || next === tickerRef.current) return
       tickerRef.current = next
       onSelectRef.current(next)
-      visibleIdeaRow(next)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -138,11 +147,14 @@ export function SplitDetailSheet({
     }
   }, [])
 
+  const position = tickerListPosition(tickers, idea.ticker)
+  const arrowsClass = listOpen ? 'lg:hidden' : ''
+
   return (
     <aside
-      className={`qm-split-sheet${maximized ? ' qm-split-sheet--max' : ''}`}
+      className="qm-split-sheet"
       style={{
-        ['--split-sheet' as string]: `${sheet}px`,
+        ['--split-list' as string]: `${list}px`,
         ['--split-panel' as string]: `${panel}px`,
       }}
       role="dialog"
@@ -150,13 +162,6 @@ export function SplitDetailSheet({
       aria-label={`${idea.ticker} chart and details`}
     >
       <div className="flex w-full min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-        {maximized ? null : (
-          <ResizeHandle
-            variant="panel"
-            label="Resize detail sheet"
-            onDelta={resizeSheetEdge}
-          />
-        )}
         <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
           <header className="qm-split-header sticky top-0 z-10 flex shrink-0 items-center gap-2 border-b border-terminal-border bg-terminal-panel px-3 py-1.5">
             <div className="min-w-0 flex-1">
@@ -166,8 +171,8 @@ export function SplitDetailSheet({
                     <button
                       type="button"
                       aria-label="Previous ticker"
-                      disabled={tickerListPosition(tickers, idea.ticker).index <= 0}
-                      className="rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30"
+                      disabled={position.index <= 0}
+                      className={`rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30 ${arrowsClass}`}
                       onClick={() => {
                         const idx = stepTickerIndex(tickers, idea.ticker, -1)
                         if (idx < 0) return
@@ -180,10 +185,8 @@ export function SplitDetailSheet({
                     <button
                       type="button"
                       aria-label="Next ticker"
-                      disabled={
-                        tickerListPosition(tickers, idea.ticker).index >= tickers.length - 1
-                      }
-                      className="rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30"
+                      disabled={position.index >= tickers.length - 1}
+                      className={`rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30 ${arrowsClass}`}
                       onClick={() => {
                         const idx = stepTickerIndex(tickers, idea.ticker, 1)
                         if (idx < 0) return
@@ -198,9 +201,9 @@ export function SplitDetailSheet({
                 <div className="truncate font-mono text-base font-bold text-terminal-fg">
                   {idea.ticker}
                 </div>
-                {tickers.length > 1 && tickerListPosition(tickers, idea.ticker).index >= 0 ? (
+                {tickers.length > 1 && position.index >= 0 ? (
                   <span className="shrink-0 font-mono text-[11px] text-terminal-dim">
-                    {tickerListPosition(tickers, idea.ticker).index + 1} / {tickers.length}
+                    {position.index + 1} / {tickers.length}
                   </span>
                 ) : null}
               </div>
@@ -211,12 +214,11 @@ export function SplitDetailSheet({
               <button
                 type="button"
                 className="hidden min-h-11 min-w-11 items-center justify-center rounded text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg lg:inline-flex"
-                aria-pressed={maximized}
-                aria-label={maximized ? 'Restore chart size' : 'Maximize chart'}
-                title={maximized ? 'Restore chart size' : 'Maximize chart'}
-                onClick={() => setMaximized((open) => !open)}
+                aria-pressed={listOpen}
+                aria-label={listOpen ? 'Hide ticker list' : 'Show ticker list'}
+                onClick={() => setListOpen((open) => !open)}
               >
-                {maximized ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+                {listOpen ? <PanelLeftClose className="h-5 w-5" /> : <PanelLeftOpen className="h-5 w-5" />}
               </button>
               <button
                 type="button"
@@ -230,6 +232,46 @@ export function SplitDetailSheet({
           </header>
 
           <div className="qm-split-body">
+            {listOpen ? (
+              <div className="qm-split-list" role="listbox" aria-label="Scan results">
+                {ideas.map((row) => {
+                  const selected = row.ticker === idea.ticker
+                  const text = formatNarrowRow(row, showRvol)
+                  return (
+                    <button
+                      key={row.ticker}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      data-idea-ticker={row.ticker}
+                      ref={selected ? selectedRowRef : undefined}
+                      onClick={() => onSelectTicker(row.ticker)}
+                      className={`flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] ${
+                        selected
+                          ? 'bg-terminal-blue/15 text-terminal-fg'
+                          : 'text-terminal-muted hover:bg-terminal-elevated'
+                      }`}
+                    >
+                      <span className="w-12 shrink-0 truncate font-mono font-semibold text-terminal-fg">
+                        {text.ticker}
+                      </span>
+                      <span className="ml-auto shrink-0 font-mono">{text.price}</span>
+                      <span className={`w-12 shrink-0 text-right font-mono ${pctClass(row.dayPct)}`}>
+                        {text.dayPct}
+                      </span>
+                      {text.rvol ? (
+                        <span className="w-10 shrink-0 text-right font-mono text-terminal-dim">
+                          {text.rvol}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+            {listOpen ? (
+              <ResizeHandle variant="panel" label="Resize ticker list" onDelta={resizeList} />
+            ) : null}
             <div className="qm-split-chart">
               <Suspense
                 fallback={

@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react'
 import type { EarningsStatus, IntradayRvolMeta, PremarketMeta, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
@@ -24,6 +24,7 @@ import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/form
 import { useResizableColumns } from '../hooks/useResizableColumns'
 import { ResizeHandle } from './ResizeHandle'
 import { CopyForTradingView } from './CopyForTradingView'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
 const liveChip =
@@ -175,6 +176,8 @@ interface Props {
   premarketMeta?: PremarketMeta | null
   /** Scan clock, used when premarketMeta.asOf is absent. */
   scanAsOf?: string | null
+  /** Rows in the order currently painted (after a local column sort). */
+  onDisplayedChange?: (ideas: TradingIdea[]) => void
 }
 
 function OriginTags({ idea }: { idea: TradingIdea }) {
@@ -551,30 +554,29 @@ function GroupBannerBar({ banner }: { banner: GroupViewBanner }) {
       : null
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-terminal-border bg-terminal-blue/10 px-2 py-1.5 text-[11px] sm:px-3">
-      <span className="min-w-0 font-medium text-terminal-fg">
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-1 font-medium text-terminal-fg">
         Group: {banner.label}
-        <span className="font-normal text-terminal-muted">
-          {' · '}
-          <MetricTip id="memberPeriodPerf">
-            top {denom} by {banner.periodLabel} perf
-            {membershipDay ? '' : ' (Finviz)'}
-          </MetricTip>
-          {membershipDay ? (
-            <>
-              {' · '}
-              <MetricTip id="groupMembershipSnapshot">membership snapshot {membershipDay}</MetricTip>
-            </>
-          ) : null}
-        </span>
+        <InfoTip
+          id="ideasGroupBanner"
+          extra={[
+            `Top ${denom} by ${banner.periodLabel} perf.`,
+            membershipDay ? `Membership snapshot ${membershipDay}.` : 'Finviz membership.',
+          ].join(' ')}
+          label="Group results"
+        />
+        <InfoTip id="memberPeriodPerf" label="Period performance" />
+        {membershipDay ? (
+          <InfoTip id="groupMembershipSnapshot" extra={`Snapshot ${membershipDay}.`} label="Membership" />
+        ) : null}
         {banner.membershipStale ? (
           <MetricTip
             id="groupMembershipStale"
-            className="ml-1.5 rounded bg-terminal-amber-dim px-1 py-px text-[10px] font-medium uppercase tracking-wide text-terminal-amber"
+            className="rounded bg-terminal-amber-dim px-1 py-px text-[10px] font-medium uppercase tracking-wide text-terminal-amber"
           >
             stale
           </MetricTip>
         ) : banner.stale ? (
-          <MetricTip id="groupScoreStale" className="ml-1.5 text-terminal-amber">
+          <MetricTip id="groupScoreStale" className="text-terminal-amber">
             stale
           </MetricTip>
         ) : null}
@@ -594,7 +596,7 @@ function GroupBannerBar({ banner }: { banner: GroupViewBanner }) {
       ) : null}
       {filterNote ? (
         <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-terminal-amber">
-          <span>{filterNote}</span>
+          <InfoTip id="ideasHiddenRows" extra={filterNote} label="Hidden rows" />
           {banner.onShowAll ? (
             <button
               type="button"
@@ -626,10 +628,17 @@ export function IdeasTable({
   intradayRvolMeta = null,
   premarketMeta = null,
   scanAsOf = null,
+  onDisplayedChange,
 }: Props) {
   const [columnSort, setColumnSort] = useState<{ key: PremarketSortKey; dir: SortDir } | null>(null)
   const nowMs = premarketClockMs(premarketMeta, scanAsOf)
-  const shown = columnSort ? sortByPremarket(ideas, columnSort.key, columnSort.dir, nowMs) : ideas
+  const shown = useMemo(
+    () => (columnSort ? sortByPremarket(ideas, columnSort.key, columnSort.dir, nowMs) : ideas),
+    [ideas, columnSort, nowMs],
+  )
+  useLayoutEffect(() => {
+    onDisplayedChange?.(shown)
+  }, [shown, onDisplayedChange])
   const onColumnSort = (key: PremarketSortKey) => {
     setColumnSort((prev) => {
       if (!prev || prev.key !== key) return { key, dir: 'desc' }
@@ -649,14 +658,15 @@ export function IdeasTable({
   const tickerW = widthOf('ticker')
   const earnW = widthOf('earn')
 
-  const tickers = ideas.map((i) => i.ticker)
+  const tickers = shown.map((i) => i.ticker)
 
   return (
     <section className="flex flex-col rounded-lg border border-terminal-border bg-terminal-panel lg:h-full lg:min-h-0 lg:overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-terminal-border px-2 py-2 sm:px-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+          <h2 className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-terminal-muted">
             Scan results
+            {finvizPerf ? <InfoTip id="ideasFinvizNote" label="Finviz performance" /> : null}
           </h2>
           <span className="font-mono text-[10px] text-terminal-dim">
             <MetricTip id="shownCount">
@@ -674,12 +684,9 @@ export function IdeasTable({
       </div>
 
       {searchNote ? (
-        <p
-          className="border-b border-terminal-border px-2 py-1 text-[10px] text-terminal-dim sm:px-3"
-          {...metricTipAttrs('searchOverride')}
-        >
-          {SEARCH_POOL_NOTE}
-        </p>
+        <div className="flex items-center gap-1 border-b border-terminal-border px-2 py-1 sm:px-3">
+          <InfoTip id="searchOverride" extra={SEARCH_POOL_NOTE} label="Search pool" />
+        </div>
       ) : null}
 
       {groupBanner ? <GroupBannerBar banner={groupBanner} /> : null}

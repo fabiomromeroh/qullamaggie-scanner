@@ -124,10 +124,15 @@ function usedMetricIds(dir: string): Set<string> {
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.tsx')) continue
     const source = readFileSync(resolve(dir, name), 'utf8')
-    for (const body of balancedCallBodies(source, 'metricTipAttrs')) {
-      for (const id of quotedIds(body)) ids.add(id)
+    for (const name of ['metricTipAttrs', 'metricTooltipText', 'getMetricDef']) {
+      for (const body of balancedCallBodies(source, name)) {
+        for (const id of quotedIds(body)) ids.add(id)
+      }
     }
-    for (const tagName of ['MetricTip', 'MetricCell', 'CheckChip']) {
+    for (const hit of source.matchAll(/\btip="([a-z][A-Za-z0-9]*)"/g)) {
+      if (isMetricId(hit[1]!)) ids.add(hit[1]!)
+    }
+    for (const tagName of ['MetricTip', 'MetricCell', 'CheckChip', 'InfoTip']) {
       for (const tag of openingTags(source, tagName)) {
         for (const expr of idExpressions(tag)) {
           for (const id of idsInAttribute(expr)) {

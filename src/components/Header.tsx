@@ -1,5 +1,6 @@
 import { Activity, RefreshCw } from 'lucide-react'
 import type { MarketRegime } from '../types'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
 interface HeaderProps {
@@ -50,12 +51,10 @@ export function Header({
             <Activity className="h-4 w-4 text-terminal-green" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm font-semibold tracking-tight text-terminal-fg">
+            <h1 className="flex items-center gap-1 text-sm font-semibold tracking-tight text-terminal-fg">
               Qullamaggie Ideas
+              <InfoTip id="headerTagline" />
             </h1>
-            <p className="hidden text-[11px] text-terminal-muted sm:block">
-              Group RS → liquid leaders · US equities · Kyle-style proxies (bars)
-            </p>
           </div>
         </div>
 

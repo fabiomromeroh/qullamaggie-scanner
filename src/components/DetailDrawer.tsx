@@ -20,6 +20,7 @@ import {
   rvolDailyReasonText,
 } from '../lib/premarket'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 import { MiniSparkline } from './MiniSparkline'
 import { TickerNews } from './TickerNews'
@@ -83,22 +84,11 @@ function HighlightLegend() {
   const swatch = (tone: HighlightTone) =>
     `inline-block h-2 w-2 rounded-sm border ${metricHighlightSurfaceClass(tone)}`
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-terminal-dim"
-      title="Clear green: the matching filter is on and this value passes it. Pale green: that filter is off and the value meets the scanner default. Red: below the 200 SMA, earnings in 0–1 days, or extended past the ADR limit."
-    >
-      <span className="inline-flex items-center gap-1">
-        <span className={swatch('active')} />
-        Active pass
-      </span>
-      <span className="inline-flex items-center gap-1">
-        <span className={swatch('default')} />
-        Default good
-      </span>
-      <span className="inline-flex items-center gap-1">
-        <span className={swatch('fail')} />
-        Hard fail
-      </span>
+    <div className="flex items-center gap-1.5" aria-label="Pass colours">
+      <span className={swatch('active')} aria-hidden />
+      <span className={swatch('default')} aria-hidden />
+      <span className={swatch('fail')} aria-hidden />
+      <InfoTip id="highlightLegend" />
     </div>
   )
 }
@@ -522,12 +512,10 @@ export function DetailDrawer({
         </section>
 
         <section>
-          <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
-            <MetricTip id="ideaNotes">Notes</MetricTip>
+          <h3 className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
+            Notes
+            <InfoTip id="ideaNotes" extra={idea.notes || 'No note on this row.'} label="Notes" />
           </h3>
-          <p className="text-sm leading-relaxed text-terminal-muted">
-            <MetricTip id="ideaNotes">{idea.notes}</MetricTip>
-          </p>
         </section>
 
         <TickerProfile key={`profile-${idea.ticker}`} symbol={idea.ticker} />

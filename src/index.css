@@ -195,8 +195,8 @@ body.qm-resizing .qm-resize-handle--panel::after {
     max-height: none;
     height: 100%;
     min-height: 0;
-    width: var(--panel-groups, 340px);
-    flex: 0 0 var(--panel-groups, 340px);
+    width: var(--panel-groups, 526px);
+    flex: 0 0 var(--panel-groups, 526px);
     min-width: 0;
   }
 
@@ -272,28 +272,41 @@ body.qm-resizing .qm-resize-handle--panel::after {
   }
 }
 
+.qm-split-list {
+  display: none;
+}
+
 @media (min-width: 1024px) {
   .qm-split-sheet {
-    inset: 0 0 0 auto;
-    width: var(--split-sheet, 70vw);
+    position: absolute;
+    inset: 0;
+    width: auto;
     overflow: hidden;
     padding-bottom: 0;
-    border-left: 1px solid var(--color-terminal-border);
-  }
-  .qm-split-sheet--max {
-    left: 0;
-    width: auto;
+    border-left: 0;
   }
   .qm-split-body {
     flex: 1 1 auto;
     flex-direction: row;
     min-height: 0;
   }
+  .qm-split-list {
+    display: flex;
+    flex-direction: column;
+    width: var(--split-list, 260px);
+    flex: 0 0 var(--split-list, 260px);
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    background: var(--color-terminal-bg);
+    border-right: 1px solid var(--color-terminal-border);
+  }
   .qm-split-chart {
     height: auto;
     min-height: 0;
     flex: 1 1 auto;
     border-bottom: 0;
+    border-right: 0;
   }
   .qm-split-panel {
     width: var(--split-panel, 400px);
@@ -302,6 +315,7 @@ body.qm-resizing .qm-resize-handle--panel::after {
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
+    border-left: 1px solid var(--color-terminal-border);
   }
 }
 

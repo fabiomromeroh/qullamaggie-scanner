@@ -10,6 +10,8 @@ interface Props {
   label?: string
   /** 'col' = column border inside a table header; 'panel' = section divider */
   variant?: 'col' | 'panel'
+  /** Double-click restores a default width. */
+  onReset?: () => void
 }
 
 /**
@@ -22,6 +24,7 @@ export function ResizeHandle({
   className = '',
   label = 'Resize',
   variant = 'col',
+  onReset,
 }: Props) {
   const lastX = useRef<number | null>(null)
 
@@ -76,6 +79,12 @@ export function ResizeHandle({
       onPointerUp={end}
       onPointerCancel={end}
       onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => {
+        if (!onReset) return
+        e.preventDefault()
+        e.stopPropagation()
+        onReset()
+      }}
     />
   )
 }

@@ -13,23 +13,15 @@ import {
   rankGroups,
 } from '../lib/groupPeriod'
 import { metricTipAttrs } from '../lib/metricDefinitions'
+import { GROUP_COLUMNS_SUM, GROUP_DEFAULT_COLS, GROUPS_COL_WIDTHS_KEY } from '../lib/panelLayout'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 import { ResizeHandle } from './ResizeHandle'
 
 const GROUPS_EXPAND_KEY = 'qm-groups-expanded'
-const GROUPS_COL_KEY = 'qm-groups-col-widths'
 const LEADER_WINDOW = 25
 
-const DEFAULT_COLS: Record<string, number> = {
-  rank: 36,
-  name: 148,
-  leaders: 58,
-  d1: 52,
-  w1: 52,
-  m1: 52,
-  m3: 52,
-  m6: 52,
-}
+const DEFAULT_COLS: Record<string, number> = { ...GROUP_DEFAULT_COLS }
 
 type GroupsMeta = Pick<GroupsResponse, 'source' | 'stale' | 'fetchedAt' | 'membership'>
 type GroupSortKey = 'rank' | 'name' | 'leaders' | '1d' | '1w' | '1m' | '3m' | '6m'
@@ -237,14 +229,25 @@ function snapshotDay(iso: string): string {
   return match?.[1] ?? iso
 }
 
-function GroupsMetaLine({ meta }: { meta: GroupsMeta }) {
+function groupMetaExtra(meta: GroupsMeta): string {
+  const parts: string[] = []
   const updated = formatUpdatedHm(meta.fetchedAt)
+  parts.push(meta.source === 'fallback' ? 'Fallback: internal ranking.' : 'Finviz live.')
+  if (updated) parts.push(`Updated ${updated}.`)
+  const membershipDay = meta.membership?.generatedAt ? snapshotDay(meta.membership.generatedAt) : null
+  if (membershipDay) parts.push(`Membership snapshot ${membershipDay}.`)
+  if (meta.stale) parts.push('Groups payload is stale.')
+  if (meta.membership?.stale) parts.push('Membership file is stale.')
+  return parts.join(' ')
+}
+
+function GroupsMetaLine({ meta }: { meta: GroupsMeta }) {
   const membershipDay = meta.membership?.generatedAt ? snapshotDay(meta.membership.generatedAt) : null
   return (
     <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-normal normal-case tracking-normal text-terminal-dim">
       {meta.source === 'fallback' ? (
         <MetricTip id="groupSourceFallback" className="font-medium text-terminal-amber">
-          Fallback: internal ranking
+          Fallback
         </MetricTip>
       ) : (
         <MetricTip id="groupSourceFinviz">Finviz</MetricTip>
@@ -257,13 +260,7 @@ function GroupsMetaLine({ meta }: { meta: GroupsMeta }) {
           stale
         </MetricTip>
       ) : null}
-      {updated ? <span>updated {updated}</span> : null}
-      {meta.source === 'finviz' && membershipDay ? (
-        <MetricTip id="groupMembershipSnapshot" className="text-terminal-muted">
-          Membership: snapshot {membershipDay}
-        </MetricTip>
-      ) : null}
-      {meta.source === 'finviz' && meta.membership?.stale ? (
+      {meta.membership?.stale ? (
         <MetricTip
           id="groupMembershipStale"
           className="rounded bg-terminal-amber-dim px-1 py-px font-medium uppercase tracking-wide text-terminal-amber"
@@ -271,6 +268,12 @@ function GroupsMetaLine({ meta }: { meta: GroupsMeta }) {
           stale
         </MetricTip>
       ) : null}
+      <InfoTip id="groupMetaLine" extra={groupMetaExtra(meta)} label="Leading groups" />
+      <InfoTip
+        id="groupMembershipSnapshot"
+        extra={membershipDay ? `Snapshot ${membershipDay}.` : 'No membership snapshot.'}
+        label="Membership"
+      />
     </p>
   )
 }
@@ -422,7 +425,7 @@ export function GroupStrength({
   const [sortPeriod, setSortPeriod] = useState(period)
   const [sort, setSort] = useState<SortState>({ key: period, dir: 'desc' })
   const [requestedSlugs, setRequestedSlugs] = useState<string[]>([])
-  const { widthOf, resizeColumn } = useResizableColumns(GROUPS_COL_KEY, DEFAULT_COLS, {
+  const { widthOf, resizeColumn } = useResizableColumns(GROUPS_COL_WIDTHS_KEY, DEFAULT_COLS, {
     min: 36,
     max: 320,
   })
@@ -580,7 +583,7 @@ export function GroupStrength({
       <div className="hidden shrink-0 items-center justify-between gap-2 border-b border-terminal-border px-3 py-2 md:flex">
         <div className="min-w-0">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
-            Leading groups · Finviz live
+            Leading groups
           </h2>
           {loading && !meta ? (
             <p className="mt-0.5 text-[10px] font-normal normal-case tracking-normal text-terminal-dim">
@@ -597,7 +600,7 @@ export function GroupStrength({
       </div>
 
       <div className="hidden min-h-0 flex-1 overflow-auto md:block">
-        <table className="w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
+        <table className="w-full table-fixed text-left text-xs" style={{ minWidth: GROUP_COLUMNS_SUM }}>
           <colgroup>
             <col style={{ width: widthOf('rank') }} />
             <col style={{ width: widthOf('name') }} />

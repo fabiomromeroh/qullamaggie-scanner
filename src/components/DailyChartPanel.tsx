@@ -40,6 +40,7 @@ import {
 import { SMA_PERIODS } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
 interface BarsResponse {
@@ -728,6 +729,7 @@ export default function DailyChartPanel({
           <MetricTip id="chartDaily" className="text-[10px] uppercase tracking-wide text-terminal-dim">
             Daily
           </MetricTip>
+          <InfoTip id="chartCredit" />
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {SMA_META.map((meta) => {
@@ -897,9 +899,6 @@ export default function DailyChartPanel({
         ) : null}
       </div>
 
-      <p className="shrink-0 px-3 py-1 text-[9px] text-terminal-dim sm:px-4">
-        Lightweight Charts by TradingView · SMA overlays computed from these bars
-      </p>
     </div>
   )
 }

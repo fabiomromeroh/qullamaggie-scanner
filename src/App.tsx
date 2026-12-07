@@ -95,7 +95,7 @@ export default function App() {
             <ModuleSwitcher active={active} onChange={change} />
           </nav>
           {scannerMounted ? (
-            <div className={active === 'scanner' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            <div className={active === 'scanner' ? 'relative flex min-h-0 flex-1 flex-col' : 'hidden'}>
               <ScannerModule />
             </div>
           ) : null}

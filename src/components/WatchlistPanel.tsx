@@ -3,11 +3,9 @@ import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import type { TradingIdea } from '../types'
 import { useWatchlistQuotes } from '../hooks/useWatchlistQuotes'
 import { metricTipAttrs } from '../lib/metricDefinitions'
-import {
-  displayTickersNewestFirst,
-  USER_WATCHLIST_CAP,
-} from '../lib/userWatchlistStore'
+import { displayTickersNewestFirst } from '../lib/userWatchlistStore'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
+import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
 const WATCHLIST_EXPAND_KEY = 'qm-watchlist-expanded'
@@ -172,20 +170,12 @@ export function WatchlistPanel({
     </>
   )
 
-  const hint = (
-    <p className="mt-1 text-[10px] leading-snug text-terminal-dim">
-      <MetricTip id="watchlistOrder">
-        Newest first. Cap {USER_WATCHLIST_CAP}. This browser only.
-      </MetricTip>
-    </p>
-  )
-
   const listBody = (
     <div className="lg:flex-1 lg:overflow-y-auto">
       {!displayed.length ? (
-        <p className="px-3 py-6 text-center text-[11px] text-terminal-dim">
-          Your watchlist is empty. Type tickers above (e.g. NVDA, AMD) or pin a row from
-          the results table.
+        <p className="flex items-center justify-center gap-1 px-3 py-6 text-center text-[11px] text-terminal-dim">
+          No tickers yet.
+          <InfoTip id="watchlistEmpty" />
         </p>
       ) : (
         <ul className="divide-y divide-terminal-border/60">
@@ -304,40 +294,42 @@ export function WatchlistPanel({
   const headerBits = (
     <>
       {addForm}
-      {hint}
       {clearRow}
       {statusLines}
-      {regimeDowntrend ? (
-        <p className="mt-1 text-[10px] text-terminal-amber">
-          <MetricTip id="marketRegimeWarn">
-            QQQ ST Downtrend — new breakouts deprioritized (soft warn).
-          </MetricTip>
-        </p>
-      ) : null}
     </>
+  )
+
+  const titleIcons = (
+    <span className="ml-1.5 inline-flex items-center gap-1 normal-case tracking-normal">
+      <InfoTip id="watchlistOrder" />
+      {regimeDowntrend ? <InfoTip id="marketRegimeWarn" label="Regime" /> : null}
+    </span>
   )
 
   return (
     <section className="flex flex-col overflow-hidden rounded-lg border border-terminal-border bg-terminal-panel lg:h-full lg:min-h-0">
       <div className="lg:hidden">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex min-h-9 w-full items-center justify-between gap-2 border-b border-terminal-border px-3 py-2 text-left"
-          aria-expanded={expanded}
-        >
-          <span className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
-            Watchlist
-            <span className="ml-1.5 font-mono normal-case tracking-normal text-terminal-dim">
-              · {tickers.length}
+        <div className="flex min-h-9 items-center gap-1 border-b border-terminal-border px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-h-8 flex-1 items-center justify-between gap-2 text-left"
+            aria-expanded={expanded}
+          >
+            <span className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+              Watchlist
+              <span className="ml-1.5 font-mono normal-case tracking-normal text-terminal-dim">
+                · {tickers.length}
+              </span>
             </span>
-          </span>
-          {expanded ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-terminal-dim" />
-          ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-terminal-dim" />
-          )}
-        </button>
+            {expanded ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-terminal-dim" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-terminal-dim" />
+            )}
+          </button>
+          {titleIcons}
+        </div>
         {expanded ? (
           <>
             <div className="border-b border-terminal-border px-3 py-1.5">{headerBits}</div>
@@ -349,8 +341,9 @@ export function WatchlistPanel({
       <div className="hidden h-full min-h-0 flex-col lg:flex">
         <div className="border-b border-terminal-border px-3 py-2">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+            <h2 className="inline-flex items-center text-xs font-semibold uppercase tracking-wider text-terminal-muted">
               Watchlist
+              {titleIcons}
             </h2>
             <span className="font-mono text-[10px] text-terminal-dim">{tickers.length}</span>
           </div>

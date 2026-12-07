@@ -1,69 +1,77 @@
 import { useCallback, useEffect, useState } from 'react'
-import { readJson, writeJson } from '../lib/persist'
+import {
+  DEFAULT_GROUPS_WIDTH,
+  PANEL_MAX,
+  PANEL_MIN,
+  PANEL_WIDTHS_KEY,
+  clampGroupsWidth,
+  loadPanelWidths,
+  type PanelWidths,
+} from '../lib/panelLayout'
+import { writeJson } from '../lib/persist'
 
-export const PANEL_WIDTHS_KEY = 'qm-panel-widths'
-
-export interface PanelWidths {
-  groups: number
-  watchlist: number
+function viewportWidth(): number {
+  if (typeof window === 'undefined') return 0
+  return window.innerWidth
 }
 
-/** Wider groups default so # / Group / Leaders / 1D / 1M / 3M / 6M fit without clipping. */
-export const DEFAULT_PANEL_WIDTHS: PanelWidths = {
-  groups: 340,
-  watchlist: 280,
-}
-
-export const PANEL_MIN = {
-  groups: 240,
-  watchlist: 200,
-  results: 360,
-} as const
-
-export const PANEL_MAX = {
-  groups: 520,
-  watchlist: 440,
-} as const
-
-function clamp(n: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, Math.round(n)))
-}
-
-function normalize(raw: Partial<PanelWidths> | null): PanelWidths {
-  return {
-    groups: clamp(raw?.groups ?? DEFAULT_PANEL_WIDTHS.groups, PANEL_MIN.groups, PANEL_MAX.groups),
-    watchlist: clamp(
-      raw?.watchlist ?? DEFAULT_PANEL_WIDTHS.watchlist,
-      PANEL_MIN.watchlist,
-      PANEL_MAX.watchlist,
-    ),
-  }
-}
-
+/**
+ * Groups and watchlist widths. The groups preference is stored under
+ * `qm-panel-widths-v2`. The old key is not used for groups. The rendered
+ * groups width still leaves the results column its minimum.
+ */
 export function useResizablePanels() {
-  const [widths, setWidths] = useState<PanelWidths>(() =>
-    normalize(readJson<Partial<PanelWidths>>(PANEL_WIDTHS_KEY)),
-  )
+  const [pref, setPref] = useState<PanelWidths>(() => {
+    try {
+      if (typeof localStorage === 'undefined') return loadPanelWidths(null)
+      return loadPanelWidths(localStorage)
+    } catch {
+      return loadPanelWidths(null)
+    }
+  })
+  const [viewport, setViewport] = useState(viewportWidth)
 
   useEffect(() => {
-    writeJson(PANEL_WIDTHS_KEY, widths)
-  }, [widths])
+    const onResize = () => setViewport(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
+    writeJson(PANEL_WIDTHS_KEY, pref)
+  }, [pref])
 
   const resizeGroups = useCallback((deltaPx: number) => {
-    setWidths((w) => ({
-      ...w,
-      groups: clamp(w.groups + deltaPx, PANEL_MIN.groups, PANEL_MAX.groups),
-    }))
+    setPref((w) => {
+      const cap =
+        typeof window === 'undefined'
+          ? PANEL_MAX.groups
+          : Math.min(PANEL_MAX.groups, clampGroupsWidth(PANEL_MAX.groups, window.innerWidth, w.watchlist))
+      if (deltaPx > 0 && w.groups >= cap) return w
+      const base = Math.min(w.groups, cap)
+      const next = Math.min(PANEL_MAX.groups, Math.max(PANEL_MIN.groups, Math.round(base + deltaPx)))
+      return { ...w, groups: next }
+    })
+  }, [])
+
+  const resetGroupsWidth = useCallback(() => {
+    setPref((w) => ({ ...w, groups: DEFAULT_GROUPS_WIDTH }))
   }, [])
 
   const resizeWatchlist = useCallback((deltaPx: number) => {
-    // Dragging the left edge of watchlist: positive dx = grow watchlist (handle moves right)
-    // Our handle sits between results and watchlist; dragging right grows watchlist.
-    setWidths((w) => ({
+    setPref((w) => ({
       ...w,
-      watchlist: clamp(w.watchlist + deltaPx, PANEL_MIN.watchlist, PANEL_MAX.watchlist),
+      watchlist: Math.min(
+        PANEL_MAX.watchlist,
+        Math.max(PANEL_MIN.watchlist, Math.round(w.watchlist + deltaPx)),
+      ),
     }))
   }, [])
 
-  return { widths, resizeGroups, resizeWatchlist }
+  const widths: PanelWidths = {
+    groups: clampGroupsWidth(pref.groups, viewport, pref.watchlist),
+    watchlist: pref.watchlist,
+  }
+
+  return { widths, resizeGroups, resizeWatchlist, resetGroupsWidth }
 }

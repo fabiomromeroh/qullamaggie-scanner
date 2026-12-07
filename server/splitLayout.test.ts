@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  NARROW_LIST_RVOL_MIN,
   SPLIT_FLOOR_CHART,
   SPLIT_FLOOR_PANEL,
+  SPLIT_LIST_DEFAULT,
+  SPLIT_LIST_MAX,
+  SPLIT_LIST_MIN,
   SPLIT_MIN_CHART,
   SPLIT_MIN_PANEL,
-  SPLIT_RESULTS_STRIP,
-  SPLIT_SHEET_RATIO,
-  clampSheetWidth,
+  clampListPref,
+  clampListWidth,
   clampSplitWidths,
-  defaultSheetWidth,
   escClosesSheet,
+  formatNarrowRow,
   isTypingTarget,
-  maxSheetWidth,
+  narrowListShowsRvol,
   nextTickerIndex,
-  splitReservedLeft,
 } from '../src/lib/splitLayout.ts'
 
 const MINS = { chart: SPLIT_MIN_CHART, panel: SPLIT_MIN_PANEL }
@@ -80,29 +82,51 @@ test('clampSplitWidths sums to the rounded total and stays non-negative', () => 
   }
 })
 
-test('clampSheetWidth leaves the reserved strip and respects the preferred minimum', () => {
-  assert.equal(maxSheetWidth(2000, 580), 1420)
-  assert.equal(clampSheetWidth(1400, 2000, 580), 1400)
-  assert.equal(clampSheetWidth(5000, 2000, 580), 1420)
-  assert.equal(clampSheetWidth(100, 2000, 580), SPLIT_MIN_CHART + SPLIT_MIN_PANEL)
+test('clampListPref keeps the narrow list inside 220–320', () => {
+  assert.equal(SPLIT_LIST_MIN, 220)
+  assert.equal(SPLIT_LIST_MAX, 320)
+  assert.equal(SPLIT_LIST_DEFAULT, 260)
+  assert.equal(clampListPref(260), 260)
+  assert.equal(clampListPref(100), 220)
+  assert.equal(clampListPref(999), 320)
+  assert.equal(clampListPref(220.6), 221)
+  assert.equal(clampListPref(Number.NaN), 260)
+  assert.equal(clampListPref(Number.POSITIVE_INFINITY), 260)
 })
 
-test('clampSheetWidth shrinks to the viewport when the strip consumes the preferred minimum', () => {
-  assert.equal(clampSheetWidth(900, 1024, 580), 444)
-  assert.equal(clampSheetWidth(Number.NaN, 0, 0), 0)
+test('clampListWidth collapses when closed or when the floors do not fit', () => {
+  assert.equal(clampListWidth(260, 1400, true), 260)
+  assert.equal(clampListWidth(260, 1400, false), 0)
+  assert.equal(clampListWidth(100, 1400), 220)
+  assert.equal(clampListWidth(400, 1400), 320)
+  assert.equal(clampListWidth(260, 0), 0)
+  assert.equal(clampListWidth(260, Number.NaN), 0)
+  assert.equal(clampListWidth(260, 300), 0)
+  assert.equal(clampListWidth(260, 400), 40)
+  assert.equal(clampListWidth(260, SPLIT_FLOOR_CHART + SPLIT_FLOOR_PANEL + 220), 220)
 })
 
-test('defaultSheetWidth is about 70% of the viewport until the strip clamps it', () => {
-  const wide = defaultSheetWidth(2000, 400)
-  assert.equal(wide, Math.round(2000 * SPLIT_SHEET_RATIO))
-  assert.equal(defaultSheetWidth(1600, 580), 1020)
-  assert.equal(defaultSheetWidth(1024, 580), 444)
-})
-
-test('splitReservedLeft adds the results strip to the groups column', () => {
-  assert.equal(splitReservedLeft(340), 340 + SPLIT_RESULTS_STRIP)
-  assert.equal(splitReservedLeft(-10), SPLIT_RESULTS_STRIP)
-  assert.equal(splitReservedLeft(Number.NaN), SPLIT_RESULTS_STRIP)
+test('narrow rows show price and day%, and RVOL only when the list is wide enough', () => {
+  assert.equal(NARROW_LIST_RVOL_MIN, 280)
+  assert.equal(narrowListShowsRvol(279), false)
+  assert.equal(narrowListShowsRvol(280), true)
+  assert.deepEqual(formatNarrowRow({ ticker: ' nvda ', price: 123.4, dayPct: 1.5, rvol: 2 }), {
+    ticker: 'NVDA',
+    price: '123.40',
+    dayPct: '+1.5%',
+    rvol: null,
+  })
+  assert.equal(
+    formatNarrowRow({ ticker: 'AAA', price: 1500.1, dayPct: -2.25, rvol: 1.2 }, true).rvol,
+    '1.20x',
+  )
+  assert.deepEqual(formatNarrowRow({ ticker: 'BBB', price: null, dayPct: null, rvol: null }, true), {
+    ticker: 'BBB',
+    price: '—',
+    dayPct: '—',
+    rvol: null,
+  })
+  assert.equal(formatNarrowRow({ ticker: 'CCC', price: 10, dayPct: 0 }).dayPct, '0.0%')
 })
 
 test('nextTickerIndex wraps at the ends and handles an empty list', () => {
