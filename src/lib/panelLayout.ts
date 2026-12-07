@@ -47,6 +47,8 @@ export const PANEL_WIDTHS_KEY = 'qm-panel-widths-v2'
 export const PANEL_WIDTHS_KEY_V1 = 'qm-panel-widths'
 
 export const GROUPS_COL_WIDTHS_KEY = 'qm-groups-col-widths-v2'
+/** Theme table columns. The panel width stays on the groups slot. */
+export const THEMES_COL_WIDTHS_KEY = 'qm-themes-col-widths-v1'
 
 export interface PanelWidths {
   groups: number

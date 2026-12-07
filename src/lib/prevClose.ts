@@ -109,7 +109,7 @@ function clockOffset(input: PriceClock): number | null {
   )
 }
 
-export function filterPerfBars<T extends PrevCloseBar>(bars: T[]): T[] {
+export function filterPerfBars<T extends PrevCloseBar>(bars: readonly T[]): T[] {
   return bars
     .filter((bar) => Number.isFinite(bar.t) && Number.isFinite(bar.c) && bar.c > 0)
     .sort((a, b) => a.t - b.t)
@@ -164,7 +164,7 @@ export interface PriceSessionPlacement<T extends PrevCloseBar = PrevCloseBar> {
 }
 
 export function placePriceSession<T extends PrevCloseBar>(
-  bars: T[],
+  bars: readonly T[],
   price: number,
   input: PriceClock = {},
 ): PriceSessionPlacement<T> | null {
@@ -176,7 +176,7 @@ export function placePriceSession<T extends PrevCloseBar>(
 
 /** Close `sessions` completed daily bars before the session that produced `price`. */
 export function closeSessionsBeforePrice(
-  bars: PrevCloseBar[],
+  bars: readonly PrevCloseBar[],
   price: number,
   sessions: number,
   input: PriceClock = {},

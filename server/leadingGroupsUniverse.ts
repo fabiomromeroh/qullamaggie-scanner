@@ -207,6 +207,31 @@ export function universeFromGroups(
   }
 }
 
+/**
+ * Industry label for a ticker from the membership snapshot.
+ * When `groups` is the live Finviz list, the better-ranked top group wins,
+ * matching the leading-groups scan. With no groups list, the first snapshot
+ * hit is used. Nothing is invented when the ticker is absent.
+ */
+export function industryLabelLookup(
+  snapshot: MembershipSnapshot,
+  groups: IndustryGroup[] | null,
+  period: GroupPeriod = LEADING_GROUPS_PERIOD,
+): (symbol: string) => IdeaGroupLabel | null {
+  const ranked = groups?.length ? rankGroups(groups, period) : []
+  const rankBySlug = new Map<string, number>()
+  for (const group of ranked) rankBySlug.set(groupSlug(group), group.rsRank)
+  const index = buildIndex(snapshot, rankBySlug)
+  const topSlugs = new Set(ranked.slice(0, LEADING_GROUPS_COUNT).map((group) => groupSlug(group)))
+  return (symbol: string): IdeaGroupLabel | null => {
+    const hitsFor = index.get(symbol.trim().toUpperCase())
+    if (!hitsFor?.length) return null
+    const chosen = preferMembershipHit(hitsFor, topSlugs)
+    if (!chosen) return null
+    return { groupId: chosen.slug, groupName: chosen.name, company: chosen.company }
+  }
+}
+
 export async function buildLeadingGroupsUniverse(
   options: UniverseOptions = {},
 ): Promise<LeadingUniverseResult> {

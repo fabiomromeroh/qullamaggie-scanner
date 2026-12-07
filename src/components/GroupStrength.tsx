@@ -14,9 +14,11 @@ import {
 } from '../lib/groupPeriod'
 import { metricTipAttrs } from '../lib/metricDefinitions'
 import { GROUP_COLUMNS_SUM, GROUP_DEFAULT_COLS, GROUPS_COL_WIDTHS_KEY } from '../lib/panelLayout'
+import type { ScanSource } from '../lib/scanSource'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 import { ResizeHandle } from './ResizeHandle'
+import { ScanSourceControl } from './ScanSourceControl'
 
 const LEADER_WINDOW = 25
 
@@ -50,6 +52,8 @@ interface Props {
   onReset: () => void
   period: GroupPeriod
   onPeriodChange: (period: GroupPeriod) => void
+  scanSource: ScanSource
+  onScanSourceChange: (source: ScanSource) => void
   meta?: GroupsMeta | null
   loading?: boolean
 }
@@ -405,6 +409,8 @@ export function GroupStrength({
   onReset,
   period,
   onPeriodChange,
+  scanSource,
+  onScanSourceChange,
   meta = null,
   loading = false,
 }: Props) {
@@ -448,6 +454,7 @@ export function GroupStrength({
     <section className="flex h-full min-h-0 flex-col rounded-lg border border-terminal-border bg-terminal-panel">
       <div className="qm-group-phone min-w-0 md:hidden">
         <div className="flex flex-wrap items-center gap-1 border-b border-terminal-border px-2 py-1">
+          <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
           <span className="min-w-0 flex-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
             Leading groups
           </span>
@@ -540,9 +547,12 @@ export function GroupStrength({
 
       <div className="hidden shrink-0 items-center justify-between gap-2 border-b border-terminal-border px-3 py-2 md:flex">
         <div className="min-w-0">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
-            Leading groups
-          </h2>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+              Leading groups
+            </h2>
+            <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
+          </div>
           {loading && !meta ? (
             <p className="mt-0.5 text-[10px] font-normal normal-case tracking-normal text-terminal-dim">
               Loading…

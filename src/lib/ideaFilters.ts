@@ -100,6 +100,8 @@ export interface FilterableIdea {
   /** Finviz Theme / Sub-theme slugs. Missing means untagged. */
   themes?: readonly string[]
   subthemes?: readonly string[]
+  /** Theme that placed the ticker in a leading-themes scan. */
+  universeThemeName?: string | null
 }
 
 export interface PassesFiltersOptions {
@@ -446,7 +448,7 @@ export function ideaMatchesSearch(idea: FilterableIdea, search: string): boolean
   const ticker = idea.ticker.toLowerCase()
   if (ticker === q || ticker.startsWith(q)) return true
   const hay =
-    `${idea.ticker} ${idea.name} ${idea.groupName} ${(idea.characteristics ?? []).join(' ')}`.toLowerCase()
+    `${idea.ticker} ${idea.name} ${idea.groupName} ${idea.universeThemeName ?? ''} ${(idea.characteristics ?? []).join(' ')}`.toLowerCase()
   return hay.includes(q)
 }
 
