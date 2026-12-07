@@ -238,20 +238,15 @@ export interface TradingIdea {
   price: number
   dayPct: number
   /**
-   * Effective relative volume. Time-of-day RVOL when `rvolSource` is `tod`,
-   * otherwise the 10-day daily fallback (`rvolDaily10`). Filters, kyleScore,
-   * catalyst candidates, and sorting read this field. The time-of-day pass
-   * runs only for names above both the 200-day and 50-day SMAs.
+   * Volume of the last completed session divided by the average of the 10
+   * sessions before it. A daily number, not an intraday print. Filters,
+   * kyleScore, catalyst candidates, and sorting read this field.
    */
   rvol: number
-  /** Latest daily volume / average of the prior 20 sessions. Not the effective value. */
+  /** Last completed session / average of the prior 20 sessions. Not what filters use. */
   rvol20: number
-  /** Latest daily volume / average of the prior 10 sessions. Daily fallback. */
+  /** Same ratio as `rvol` (last completed session / prior 10). */
   rvolDaily10: number
-  /** Cumulative time-of-day RVOL through the last completed 5-minute slot. Null outside the gate. */
-  rvolTod: number | null
-  /** `tod` when `rvol` is the intraday print; `daily` when it is `rvolDaily10`. */
-  rvolSource: 'tod' | 'daily'
   adrPct: number
   pctFrom52wHigh: number
   perf1M: number
@@ -456,20 +451,10 @@ export interface DashboardData {
   stage15MissingSmaCount?: number
   /** Catalyst lookup coverage for the ideas in this payload. */
   catalystMeta?: CatalystMeta
-  /** Time-of-day RVOL phase from the scan that produced this payload. */
-  intradayRvolMeta?: IntradayRvolMeta
   /** Pre-market gap and volume phase from the scan that produced this payload. */
   premarketMeta?: PremarketMeta | null
   /** Scan clock, bar session, universe size, and membership stamp. Same object as cache meta. */
   scanFreshness?: ScanFreshness | null
-}
-
-/** Counts from the scan's time-of-day RVOL pass. `daily` includes every non-TOD idea. */
-export interface IntradayRvolMeta {
-  asOf: string
-  tod: number
-  daily: number
-  errors: number
 }
 
 /**

@@ -30,20 +30,14 @@ function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
   }
 }
 
-test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', async () => {
+test('full-scan scoring keeps a below-200 name and only warms pre-market for names above both SMAs', async () => {
   clearPremarketCache()
-  const intradaySymbols: string[][] = []
   const earningsCalls: string[][] = []
   const result = await scoreTickers(['BELOW', 'ABOVE', 'SHORT'], {
-    intradayRvol: true,
     loadSnapshot: async (symbol) => {
       if (symbol === 'BELOW') return snapshot(symbol, 50, 220)
       if (symbol === 'ABOVE') return snapshot(symbol, 150, 220)
       return snapshot(symbol, 100, 40)
-    },
-    loadIntradayRvol: async (symbols) => {
-      intradaySymbols.push([...symbols])
-      return new Map(symbols.map((symbol) => [symbol, { rvolTod: 2.2 }]))
     },
     loadEarnings: async (symbols) => {
       earningsCalls.push([...symbols])
@@ -62,13 +56,11 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
   assert.ok(below && above)
   assert.equal(below.aboveSma200, false)
   assert.equal(below.aboveSma50, false)
-  assert.equal(below.rvolSource, 'daily')
-  assert.equal(below.rvolTod, null)
   assert.equal(above.aboveSma200, true)
   assert.equal(above.aboveSma50, true)
-  assert.equal(above.rvolSource, 'tod')
-  assert.equal(above.rvolTod, 2.2)
-  assert.deepEqual(intradaySymbols, [['ABOVE']])
+  assert.equal(typeof above.rvol, 'number')
+  assert.ok(above.rvol > 0)
+  assert.equal(above.rvol, below.rvol)
   assert.deepEqual(premarketScheduledSymbols(), ['ABOVE'])
   assert.equal(result.premarket?.attempted, 1)
   assert.equal(result.premarket?.pending, 1)
@@ -77,8 +69,6 @@ test('full-scan scoring keeps a below-200 name and skips intraday RVOL for it', 
   assert.equal(below.pmVolume, null)
   assert.equal(above.pmGapPct, null)
   assert.equal(above.pmLive, null)
-  assert.equal(result.intradayRvol?.tod, 1)
-  assert.equal(result.intradayRvol?.daily, 1)
   assert.ok(earningsCalls.length === 1)
   assert.deepEqual([...earningsCalls[0]!].sort(), ['ABOVE', 'BELOW'])
   assert.equal('bars' in below, false)

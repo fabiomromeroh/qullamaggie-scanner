@@ -32,7 +32,7 @@ import {
   type YahooPmBar,
 } from '../src/lib/premarket.ts'
 import { aboveBothSma } from '../src/lib/metrics.ts'
-import { isRegularSession } from '../src/lib/rvolTod.ts'
+import { isRegularSession } from '../src/lib/etTime.ts'
 import { createJobQueue } from './requestBudget.ts'
 import { isBreadthJobRunning } from './jobActivity.ts'
 import {
@@ -95,7 +95,7 @@ function emptyFetchStats(): FetchStats {
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
 
-/** Same browser headers as server/intradayVolume.ts. */
+/** Same browser headers as the Yahoo chart client. */
 const YAHOO_HEADERS: Record<string, string> = {
   'User-Agent': BROWSER_UA,
   Accept: 'application/json,text/plain,*/*',

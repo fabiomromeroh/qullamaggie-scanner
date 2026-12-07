@@ -14,7 +14,6 @@ import {
   TIGHT_DAYS_PROXY,
   kyleScoreHeuristic,
 } from '../src/lib/metrics.ts'
-import { INTRADAY_RVOL_CONFIG } from '../src/lib/rvolTod.ts'
 import {
   METRIC_DEFS,
   getMetricDef,
@@ -224,16 +223,13 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMin}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMax}`)
 
-  includes('rvol', `${INTRADAY_RVOL_CONFIG.sessionsBack}`)
-  includes('rvol', `${INTRADAY_RVOL_CONFIG.dailyFallbackSessions}`)
-  includes('rvol', '09:30')
-  includes('rvol', '16:00')
-  includes('rvolTod', `${INTRADAY_RVOL_CONFIG.sessionsBack}`)
-  includes('rvolTod', `${INTRADAY_RVOL_CONFIG.slotMinutes}`)
-  includes('rvolTod', '09:30')
-  includes('rvolTod', 'pre-market')
-  includes('rvolDaily10', `${INTRADAY_RVOL_CONFIG.dailyFallbackSessions}`)
+  includes('rvol', 'last completed session')
+  includes('rvol', '10 sessions')
+  includes('rvol', 'daily number')
+  assert.equal(isMetricId('rvolTod'), false)
+  assert.equal(isMetricId('rvolDaily10'), false)
   includes('rvol20', `${BAR_WINDOWS.rvolSessions}`)
+  includes('rvol20', 'completed session')
   includes('adrPct', `${BAR_WINDOWS.adrSessions}`)
   includes('extensionAdr50', EXTENSION_ADR50_FORMULA)
   includes('extensionAdr50', `${BAR_WINDOWS.adrSessions}`)

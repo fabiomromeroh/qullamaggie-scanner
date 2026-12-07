@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, describe, test } from 'node:test'
 import type { TradingIdea } from '../src/types/index.ts'
-import { etParts } from '../src/lib/rvolTod.ts'
+import { etParts } from '../src/lib/etTime.ts'
 import {
   PREMARKET_CONFIG,
   assemblePremarket,

@@ -55,8 +55,6 @@ import {
   EXTENSION_ADR50_STRETCHED,
 } from './extensionAdr'
 import { CHART_RIGHT_OFFSET_BARS, VOLUME_SMA_PERIOD } from './chartData'
-import { INTRADAY_RVOL_CONFIG, MIN_FULL_BASELINE_SESSIONS } from './rvolTod'
-import { RVOL_DAILY_TOOLTIP } from './premarket'
 import type { GroupPeriod } from '../types'
 import { BREADTH_RULES as BR } from './breadth'
 
@@ -100,16 +98,6 @@ export function kyleScoreRuleText(): string {
   ]
     .map((line) => `• ${line}`)
     .join('\n')
-}
-
-function rvolHow(): string {
-  const c = INTRADAY_RVOL_CONFIG
-  return `On a weekday from 09:30 to 16:00 ET this is today's volume so far versus the usual volume at that time over the last ${c.sessionsBack} sessions. Outside that window it is the last session versus the prior ${c.dailyFallbackSessions}-session average.`
-}
-
-function rvolTodHow(): string {
-  const c = INTRADAY_RVOL_CONFIG
-  return `Today's regular-hours volume through the last finished ${c.slotMinutes}-minute bar, divided by the average at that time over the last ${c.sessionsBack} sessions. It is blank outside weekdays 09:30–16:00 ET and never uses pre-market volume.`
 }
 
 function adrHow(): string {
@@ -266,25 +254,14 @@ export const METRIC_DEFS = {
   dayPct: d('Day%', "Today's move versus yesterday's close.", '(price / previous regular close − 1) × 100.'),
   rvol: d(
     'RVOL',
-    'How heavy volume is compared with a normal day.',
-    rvolHow(),
-    `prev is the daily fallback and matches RVOL 10D. A TOD tag during regular hours can differ. ${RVOL_DAILY_TOOLTIP}`,
-  ),
-  rvolTod: d(
-    'RVOL TOD',
-    'Regular-hours volume versus the usual volume at this time of day.',
-    rvolTodHow(),
-    `Blank when fewer than ${MIN_FULL_BASELINE_SESSIONS} full prior sessions are available.`,
-  ),
-  rvolDaily10: d(
-    'RVOL 10D',
-    'Last session volume versus the prior 10 sessions.',
-    `Latest daily volume divided by the average of the prior ${INTRADAY_RVOL_CONFIG.dailyFallbackSessions} sessions. This is the number RVOL uses when the market is closed.`,
+    'How heavy the last completed session was versus a normal day.',
+    'Volume of the last completed session divided by the average of the 10 sessions before it.',
+    'This is a daily number, not an intraday print.',
   ),
   rvol20: d(
     'RVOL 20D',
-    'Last session volume versus the prior 20 sessions.',
-    `Latest daily volume divided by the average of the prior ${BAR_WINDOWS.rvolSessions} sessions, not counting today. Filters and the score do not use this.`,
+    'Last completed session versus the prior 20 sessions.',
+    `Last completed session's volume divided by the average of the ${BAR_WINDOWS.rvolSessions} sessions before it. Filters and the score do not use this.`,
   ),
   pmGapPct: d(
     'PM gap',

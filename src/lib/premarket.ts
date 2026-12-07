@@ -17,7 +17,7 @@
  * Pure helpers only. HTTP lives in server/premarket.ts.
  */
 import type { TradingIdea } from '../types'
-import { etParts, isRegularSession } from './rvolTod'
+import { etParts, isRegularSession } from './etTime'
 
 export const PREMARKET_CONFIG = {
   /**
@@ -745,44 +745,4 @@ export function sortByPremarket<T extends PremarketIdeaFields>(
   return indexed.map((row) => row.idea)
 }
 
-export const RVOL_DAILY_TOOLTIP =
-  "Last session's RVOL (10-day daily average). Live time-of-day RVOL only runs 09:30-16:00 ET for names above both SMAs."
 
-export type RvolDailyReason = 'outside_hours' | 'below_sma' | 'lookup_failed' | 'not_requested'
-
-/**
- * Why a daily-fallback RVOL cell is not the live time-of-day print.
- * Null when rvolSource is tod. The session check uses the scan's asOf, not the browser clock.
- */
-export function rvolDailyReason(
-  idea: { rvolSource?: 'tod' | 'daily'; aboveSma200?: boolean; aboveSma50?: boolean },
-  meta: { asOf?: string | null } | null | undefined,
-): RvolDailyReason | null {
-  if (idea.rvolSource === 'tod') return null
-  if (idea.aboveSma200 !== true || idea.aboveSma50 !== true) return 'below_sma'
-  if (!meta?.asOf) return 'not_requested'
-  const ms = Date.parse(meta.asOf)
-  if (!Number.isFinite(ms) || !isRegularSession(ms)) return 'outside_hours'
-  return 'lookup_failed'
-}
-
-export function rvolDailyReasonText(reason: RvolDailyReason): string {
-  switch (reason) {
-    case 'outside_hours':
-      return 'This scan ran outside 09:30–16:00 ET.'
-    case 'below_sma':
-      return 'This name is not above both the 200-day and 50-day SMAs.'
-    case 'lookup_failed':
-      return 'The intraday lookup did not return a time-of-day value.'
-    case 'not_requested':
-      return 'This view stays on the daily fallback.'
-  }
-}
-
-/** Header marker. `live` when the scan's asOf is inside the cash session. */
-export function rvolHeaderMode(meta: { asOf?: string | null } | null | undefined): 'live' | 'prev' {
-  if (!meta?.asOf) return 'prev'
-  const ms = Date.parse(meta.asOf)
-  if (!Number.isFinite(ms)) return 'prev'
-  return isRegularSession(ms) ? 'live' : 'prev'
-}

@@ -9,17 +9,10 @@ import {
   type HighlightTone,
 } from '../lib/metricHighlights'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
-import type { IdeaFilters, IntradayRvolMeta, TradingIdea } from '../types'
+import type { IdeaFilters, TradingIdea } from '../types'
 import { formatIdeaGroupRank, type IdeaGroupRank } from '../lib/groupPeriod'
 import { TIGHT_CONFIG } from '../lib/tightConsolidation'
-import {
-  RVOL_DAILY_TOOLTIP,
-  formatEtClock,
-  formatShareCount,
-  rvolDailyReason,
-  rvolDailyReasonText,
-  visiblePremarket,
-} from '../lib/premarket'
+import { formatEtClock, formatShareCount, visiblePremarket } from '../lib/premarket'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
@@ -37,8 +30,6 @@ interface Props {
    * period. Null/undefined hides the rank (Other, unknown, or groups not loaded).
    */
   groupRank?: IdeaGroupRank | null
-  /** Scan intraday meta. Null in group view so a daily RVOL is labelled as the fallback. */
-  intradayRvolMeta?: IntradayRvolMeta | null
   /** IdeaFilters currently applied to the visible table (scan or group view). */
   filters: IdeaFilters
   /** Shared Price > $5 / Avg vol > 100k / $Vol > $20M toggles the table uses. */
@@ -224,15 +215,11 @@ export function DetailDrawer({
   isPinned,
   onTogglePin,
   groupRank,
-  intradayRvolMeta = null,
   filters,
   liquidity,
   nowMs = 0,
 }: Props) {
   const highlights = metricHighlights(idea, filters, liquidity)
-  const rvolReason = rvolDailyReason(idea, intradayRvolMeta)
-  const rvolMark = idea.rvolSource === 'tod' ? 'TOD' : 'prev'
-  const rvolExtra = rvolReason ? `${RVOL_DAILY_TOOLTIP} ${rvolDailyReasonText(rvolReason)}` : undefined
   const pmView = visiblePremarket(idea, nowMs)
   const pmLiveLabel = pmView.sessionLabel ?? '—'
   return (
@@ -380,15 +367,7 @@ export function DetailDrawer({
 
         <HighlightLegend />
         <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
-          <MetricCell
-            id="rvol"
-            label="RVOL"
-            value={`${fmtRvol(idea.rvol)} ${rvolMark}`}
-            extra={rvolExtra}
-            tone={highlights.rvol}
-          />
-          <MetricCell id="rvolTod" label="RVOL TOD" value={idea.rvolTod == null ? '—' : fmtRvol(idea.rvolTod)} />
-          <MetricCell id="rvolDaily10" label="RVOL 10D" value={fmtRvol(idea.rvolDaily10)} />
+          <MetricCell id="rvol" label="RVOL" value={fmtRvol(idea.rvol)} tone={highlights.rvol} />
           <MetricCell id="rvol20" label="RVOL 20D" value={fmtRvol(idea.rvol20)} />
           <MetricCell id="adrPct" label="ADR%" value={`${idea.adrPct.toFixed(1)}%`} tone={highlights.adrPct} />
           <MetricCell id="pctFrom52wHigh" label="vs 52w" value={fmtPct(idea.pctFrom52wHigh)} tone={highlights.pctFrom52wHigh} />

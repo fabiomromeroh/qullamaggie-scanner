@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import type { DashboardData, IntradayRvolMeta, LeadingGroupsMeta, PremarketMeta, ScanFreshness } from '../src/types/index.ts'
+import type { DashboardData, LeadingGroupsMeta, PremarketMeta, ScanFreshness } from '../src/types/index.ts'
 
 /**
  * Bump when cached idea math changes so old files are not served as fresh.
@@ -48,9 +48,11 @@ import type { DashboardData, IntradayRvolMeta, LeadingGroupsMeta, PremarketMeta,
  * surfer flags, or range-base detail.
  * v13: ideas store pre-market gap and volume (pmGapPct, pmPrice, pmVolume,
  * pmSessionDate, pmAsOf, pmLive, openGapPct, openGapDate).
- * meta.premarket counts that pass. PM RVOL is not stored. Older files are discarded.
+ * meta.premarket counts that pass. PM RVOL is not stored.
+ * v14: time-of-day RVOL is gone (rvolTod, rvolSource, intradayRvol). rvol is the
+ * last completed session versus the prior 10. Older files are discarded.
  */
-export const SCAN_CACHE_SCHEMA = 13
+export const SCAN_CACHE_SCHEMA = 14
 
 export interface ScanCacheMeta {
   schemaVersion?: number
@@ -75,8 +77,6 @@ export interface ScanCacheMeta {
   scanDurationMs: number
   errors: string[]
   emergencyFallback: boolean
-  /** Present on schema 10 scans. Absent when the pass did not run. */
-  intradayRvol?: IntradayRvolMeta
   /** Present on schema 13 scans. Absent when the pass did not run. */
   premarket?: PremarketMeta
   /** Present on schema 11 scans. */

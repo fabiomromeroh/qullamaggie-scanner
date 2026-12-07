@@ -9,7 +9,7 @@ import {
 } from '../lib/splitLayout'
 import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
 import type { LiquidityFilters } from '../lib/liquidityFilters'
-import type { IdeaFilters, IntradayRvolMeta, TradingIdea } from '../types'
+import type { IdeaFilters, TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
 import { pctClass } from '../utils/format'
 import { DetailDrawer } from './DetailDrawer'
@@ -29,7 +29,6 @@ interface Props {
   onTogglePin?: (ticker: string) => void
   /** Selected idea's group rank on the Leading groups period. */
   groupRank?: IdeaGroupRank | null
-  intradayRvolMeta?: IntradayRvolMeta | null
   /** IdeaFilters currently applied to the visible table (scan or group view). */
   filters: IdeaFilters
   /** Shared liquidity toggles the table uses. */
@@ -61,7 +60,6 @@ export function SplitDetailSheet({
   isPinned,
   onTogglePin,
   groupRank,
-  intradayRvolMeta = null,
   filters,
   liquidity,
   premarketNowMs = 0,
@@ -303,7 +301,6 @@ export function SplitDetailSheet({
                 isPinned={isPinned?.(idea.ticker) ?? false}
                 onTogglePin={onTogglePin ? () => onTogglePin(idea.ticker) : undefined}
                 groupRank={groupRank}
-                intradayRvolMeta={intradayRvolMeta}
                 filters={filters}
                 liquidity={liquidity}
                 nowMs={premarketNowMs}
