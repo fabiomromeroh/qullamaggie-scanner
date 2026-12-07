@@ -115,12 +115,13 @@ interface Props {
 function readExpandedPreference(): boolean {
   try {
     const v = sessionStorage.getItem(FILTERS_EXPAND_KEY)
-    if (v === '1') return true
     if (v === '0') return false
+    if (v === '1') return true
   } catch {
     /* ignore */
   }
-  return false
+  // Phones start open so every control is on the page. md+ already shows the body.
+  return true
 }
 
 export function FiltersBar({
@@ -180,7 +181,7 @@ export function FiltersBar({
   }
 
   const filterBody = (
-    <div className="flex max-h-[50vh] flex-wrap items-end gap-2 overflow-y-auto overscroll-contain sm:max-h-none sm:gap-3">
+    <div className="qm-filter-body flex max-h-[50vh] flex-wrap items-end gap-2 overflow-y-auto overscroll-contain sm:max-h-none sm:gap-3">
       <FilterGroup label="Search" tip="filterSearch">
         <label className="flex min-w-[8rem] flex-col gap-0.5 text-[10px] text-terminal-dim">
           <input
@@ -417,7 +418,7 @@ export function FiltersBar({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-h-9 flex-1 items-center justify-between gap-2 rounded-md px-1 text-left"
+          className="qm-filters-toggle flex min-h-9 flex-1 items-center justify-between gap-2 rounded-md px-1 text-left"
           aria-expanded={expanded}
         >
           <span className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">

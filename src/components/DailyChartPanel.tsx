@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Maximize2 } from 'lucide-react'
 import {
   CandlestickSeries,
   ColorType,
@@ -39,6 +40,9 @@ import {
 } from '../lib/chartSmaColors'
 import { SMA_PERIODS } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
+import { COARSE_POINTER_MQ, PHONE_MQ } from '../lib/chartPhone'
+import { applyOverlayBox, clearOverlayBox, lockPageScroll, readOverlayBox } from '../lib/chartOverlay'
+import { useChartTouch } from '../hooks/useChartTouch'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
@@ -304,7 +308,10 @@ export default function DailyChartPanel({
   const barsToken = `${symbol}:${bars.length}:${bars[bars.length - 1]?.t ?? 0}`
   const tokenRef = useRef(barsToken)
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
+  const [maximized, setMaximized] = useState(false)
+  const [legendOpen, setLegendOpen] = useState(false)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null)
   const volSmaRef = useRef<ISeriesApi<'Line'> | null>(null)
@@ -358,6 +365,62 @@ export default function DailyChartPanel({
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
+
+  useEffect(() => {
+    if (!maximized) return
+    const node = rootRef.current
+    if (node) applyOverlayBox(node, readOverlayBox())
+    const unlock = lockPageScroll()
+    const place = () => {
+      const el = rootRef.current
+      if (el) applyOverlayBox(el, readOverlayBox())
+    }
+    const vv = window.visualViewport
+    vv?.addEventListener('resize', place)
+    vv?.addEventListener('scroll', place)
+    window.addEventListener('orientationchange', place)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (measureModeRef.current) return
+      const target = e.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return
+      if (target instanceof HTMLElement && target.isContentEditable) return
+      e.preventDefault()
+      setMaximized(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      unlock()
+      vv?.removeEventListener('resize', place)
+      vv?.removeEventListener('scroll', place)
+      window.removeEventListener('orientationchange', place)
+      window.removeEventListener('keydown', onKey, true)
+      if (node) clearOverlayBox(node)
+    }
+  }, [maximized])
+
+  useChartTouch(
+    hostRef,
+    (point) => {
+      const chart = chartRef.current
+      const candle = candleRef.current
+      const host = hostRef.current
+      if (!chart || !candle || !host) return
+      const rect = host.getBoundingClientRect()
+      const x = point.clientX - rect.left
+      const y = point.clientY - rect.top
+      const time = chart.timeScale().coordinateToTime(x)
+      if (time == null) return
+      const price = candle.coordinateToPrice(y)
+      const fallback = candle.coordinateToPrice(rect.height * 0.4)
+      const at = price ?? fallback
+      if (at == null || !Number.isFinite(at)) return
+      chart.setCrosshairPosition(at, time, candle)
+    },
+    () => {
+      chartRef.current?.clearCrosshairPosition()
+    },
+  )
 
   useEffect(() => {
     const id = ++requestRef.current
@@ -434,6 +497,18 @@ export default function DailyChartPanel({
     })
     chartRef.current = chart
 
+    if (typeof matchMedia === 'function' && matchMedia(COARSE_POINTER_MQ).matches) {
+      // Touch only. A mouse desktop keeps the createChart handleScroll block above.
+      chart.applyOptions({
+        handleScroll: {
+          mouseWheel: true,
+          pressedMouseMove: true,
+          horzTouchDrag: false,
+          vertTouchDrag: false,
+        },
+      })
+    }
+
     const applySize = () => {
       const node = hostRef.current
       if (!node) return
@@ -442,8 +517,27 @@ export default function DailyChartPanel({
       if (width <= 0 || height <= 0) return
       chart.applyOptions({ width, height })
     }
+    // Desktop resizes stay synchronous. Phones batch in one frame so a toolbar
+    // reflow and the plot min-height land as a single applyOptions.
+    let frame = 0
+    const onResize = () => {
+      const phone = typeof matchMedia === 'function' && matchMedia(PHONE_MQ).matches
+      if (!phone) {
+        if (frame) {
+          cancelAnimationFrame(frame)
+          frame = 0
+        }
+        applySize()
+        return
+      }
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        applySize()
+      })
+    }
     applySize()
-    const ro = new ResizeObserver(applySize)
+    const ro = new ResizeObserver(onResize)
     ro.observe(el)
 
     const onCrosshair = (param: MouseEventParams<Time>) => {
@@ -510,6 +604,7 @@ export default function DailyChartPanel({
     chart.subscribeClick(onChartClick)
 
     return () => {
+      if (frame) cancelAnimationFrame(frame)
       ro.disconnect()
       chart.unsubscribeClick(onChartClick)
       chart.unsubscribeCrosshairMove(onCrosshair)
@@ -705,7 +800,18 @@ export default function DailyChartPanel({
   const chartInteractive = !hideCanvas && !showStale
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-terminal-bg">
+    <div
+      ref={rootRef}
+      className={`qm-chart-root flex h-full min-h-0 w-full flex-col bg-terminal-bg${maximized ? ' qm-chart-overlay' : ''}`}
+    >
+      <button
+        type="button"
+        className="qm-chart-close"
+        aria-label="Close chart"
+        onClick={() => setMaximized(false)}
+      >
+        Close
+      </button>
       <header className="shrink-0 px-3 py-2 sm:px-4">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <MetricTip id="ticker" className="font-mono text-lg font-bold text-terminal-fg">
@@ -731,7 +837,15 @@ export default function DailyChartPanel({
           </MetricTip>
           <InfoTip id="chartCredit" />
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="qm-chart-toolbar mt-2 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="qm-chart-max"
+            aria-label="Maximize chart"
+            onClick={() => setMaximized(true)}
+          >
+            <Maximize2 className="h-4 w-4" aria-hidden />
+          </button>
           {SMA_META.map((meta) => {
             const on = enabled[meta.n]
             const color = colors[meta.key]
@@ -813,7 +927,14 @@ export default function DailyChartPanel({
       </header>
 
       {hover ? (
-        <div className="shrink-0 px-3 py-1 font-mono text-[11px] text-terminal-muted sm:px-4">
+        <div
+          className={`qm-chart-legend shrink-0 px-3 py-1 font-mono text-[11px] text-terminal-muted sm:px-4${legendOpen ? ' is-open' : ''}`}
+          onClick={() => {
+            if (typeof matchMedia === 'function' && matchMedia(PHONE_MQ).matches) {
+              setLegendOpen((open) => !open)
+            }
+          }}
+        >
           <MetricTip id="chartOhlc" className="text-terminal-fg">
             {barDate(hover.time)}
             {'  '}O {fmtPrice(hover.open)} H {fmtPrice(hover.high)} L {fmtPrice(hover.low)} C{' '}
@@ -849,10 +970,10 @@ export default function DailyChartPanel({
         </div>
       ) : null}
 
-      <div className="relative min-h-0 flex-1">
+      <div className="qm-chart-plot relative min-h-0 flex-1">
         <div
           ref={hostRef}
-          className={`h-full w-full ${hideCanvas || showStale ? 'pointer-events-none' : ''} ${
+          className={`qm-chart-host h-full w-full ${hideCanvas || showStale ? 'pointer-events-none' : ''} ${
             hideCanvas ? 'invisible' : ''
           }`}
         />

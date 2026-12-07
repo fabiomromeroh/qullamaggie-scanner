@@ -44,8 +44,8 @@ export function Header({
   })()
 
   return (
-    <header className="shrink-0 border-b border-terminal-border bg-terminal-panel px-3 py-2 sm:px-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+    <header className="qm-header shrink-0 border-b border-terminal-border bg-terminal-panel px-3 py-2 sm:px-4">
+      <div className="qm-header-row flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-terminal-border-bright bg-terminal-elevated">
             <Activity className="h-4 w-4 text-terminal-green" />
@@ -58,8 +58,8 @@ export function Header({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-4 text-xs">
-          <div className="hidden sm:flex items-center gap-3 font-mono text-terminal-muted">
+        <div className="qm-header-cluster flex items-center gap-2 sm:gap-4 text-xs">
+          <div className="qm-header-stats hidden sm:flex items-center gap-3 font-mono text-terminal-muted">
             {marketRegime ? (
               <>
                 <MetricTip
@@ -155,14 +155,18 @@ export function Header({
         </div>
       </div>
 
-      {/* Compact mobile stats strip */}
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-terminal-muted sm:hidden">
-        <MetricTip id="shownCount">
-          Shown <span className="text-terminal-fg">{ideaCount}</span>
-        </MetricTip>
+      {/* Below lg only. lg:hidden keeps this out of the desktop layout. */}
+      <div className="qm-header-mobile-stats mt-2 font-mono text-[11px] text-terminal-muted lg:hidden">
         {marketRegime ? (
           <>
-            <span className="text-terminal-border-bright">·</span>
+            <MetricTip
+              id="marketRegime10gt20"
+              extra={marketRegime.detail}
+              className={marketRegime.qqq10gt20 ? 'text-terminal-green' : 'text-terminal-amber'}
+            >
+              QQQ 10&gt;20{' '}
+              <span className="text-terminal-fg">{marketRegime.qqq10gt20 ? 'ON' : 'OFF'}</span>
+            </MetricTip>
             <MetricTip
               id="marketRegimeSt"
               extra={marketRegime.detail}
@@ -174,10 +178,49 @@ export function Header({
                     : 'text-terminal-amber'
               }
             >
-              ST {marketRegime.stDirection}
+              ST <span className="text-terminal-fg">{marketRegime.stDirection}</span>
             </MetricTip>
+            {downtrend ? (
+              <MetricTip
+                id="marketRegimeWarn"
+                className="qm-header-span rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] text-terminal-amber"
+              >
+                Soft warn · QQQ downtrend
+              </MetricTip>
+            ) : null}
           </>
         ) : null}
+        {typeof scanUniverseSize === 'number' ? (
+          <MetricTip id="scanUniverse">
+            Scan <span className="text-terminal-fg">{scanUniverseSize}</span>
+          </MetricTip>
+        ) : null}
+        {typeof stage1Count === 'number' ? (
+          <MetricTip id="stage1Universe">
+            Univ <span className="text-terminal-fg">{stage1Count}</span>
+          </MetricTip>
+        ) : null}
+        {typeof stage15Count === 'number' ? (
+          <MetricTip id="stage15Sma">
+            SMA <span className="text-terminal-fg">{stage15Count}</span>
+          </MetricTip>
+        ) : null}
+        {typeof shortlistCount === 'number' ? (
+          <MetricTip id="stage2Deep">
+            Deep <span className="text-terminal-fg">{shortlistCount}</span>
+          </MetricTip>
+        ) : null}
+        {emergencyFallback ? (
+          <MetricTip id="emergencyUniverse" className="text-terminal-amber">
+            Emergency universe
+          </MetricTip>
+        ) : null}
+        <MetricTip id="shownCount">
+          Shown <span className="text-terminal-fg">{ideaCount}</span>
+        </MetricTip>
+        <MetricTip id="asOf" extra={source === 'live' ? 'Live' : source} className="qm-asof">
+          As of {asOfLabel} IST
+        </MetricTip>
       </div>
     </header>
   )
