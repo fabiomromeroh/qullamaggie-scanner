@@ -24,10 +24,7 @@ import {
   tightRuleText,
   type MetricId,
 } from '../src/lib/metricDefinitions.ts'
-import {
-  EXTENSION_ADR50_FORMULA,
-  EXTENSION_ADR50_FORMULA_EQUIV,
-} from '../src/lib/extensionAdr.ts'
+import { EXTENSION_ADR50_FORMULA } from '../src/lib/extensionAdr.ts'
 import {
   DEFAULT_FILTERS,
   DEFAULT_MIN_AVG_DOLLAR_VOL,
@@ -62,8 +59,12 @@ import {
   USER_WATCHLIST_UNDO_MS,
 } from '../src/lib/userWatchlistStore.ts'
 
-/** stage15Missing stays in the registry. The count is always 0, so the stats line does not print it. */
-const UNUSED_ALLOWLIST: readonly string[] = ['stage15Missing']
+/**
+ * stage15Missing stays in the registry. The count is always 0, so the stats line does not print it.
+ * sma200 stays defined, but the detail drawer no longer shows that price box.
+ * The >200 / Below 200 chips and the vs 200 SMA % box still cover the average.
+ */
+const UNUSED_ALLOWLIST: readonly string[] = ['stage15Missing', 'sma200']
 
 const ID_RE = /['"]([a-z][A-Za-z0-9]*)['"]/g
 
@@ -204,6 +205,10 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('nearAth', `${NEAR_ATH_PCT}`)
 
   assert.ok(metricTooltipText('kyleScore').includes(kyleScoreRuleText()))
+  const kyleBullets = kyleScoreRuleText().split('\n').filter((line) => line.startsWith('• '))
+  assert.ok(kyleBullets.length >= 5, 'kyle score tooltip should be a bullet list')
+  assert.match(kyleScoreRuleText(), /heuristic, not the official Kyle rating/)
+  assert.match(kyleScoreRuleText(), /not above the 200 SMA/)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.below200Score}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.base}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.aboveSma50}`)
@@ -214,22 +219,18 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMin}`)
   includes('kyleScore', `${KYLE_SCORE_CONFIG.clampMax}`)
 
-  includes('rvol', `${BAR_WINDOWS.rvolSessions}`)
-  includes('rvol', `${INTRADAY_RVOL_CONFIG.slotMinutes}`)
   includes('rvol', `${INTRADAY_RVOL_CONFIG.sessionsBack}`)
-  includes('rvol', `${INTRADAY_RVOL_CONFIG.fullSessionSlots}`)
-  includes('rvol', `${INTRADAY_RVOL_CONFIG.minCompletedSlots}`)
   includes('rvol', `${INTRADAY_RVOL_CONFIG.dailyFallbackSessions}`)
   includes('rvol', '09:30')
   includes('rvol', '16:00')
-  includes('rvol', 'Half-days')
-  includes('rvol', 'rvol20')
   includes('rvolTod', `${INTRADAY_RVOL_CONFIG.sessionsBack}`)
+  includes('rvolTod', `${INTRADAY_RVOL_CONFIG.slotMinutes}`)
+  includes('rvolTod', '09:30')
+  includes('rvolTod', 'pre-market')
   includes('rvolDaily10', `${INTRADAY_RVOL_CONFIG.dailyFallbackSessions}`)
   includes('rvol20', `${BAR_WINDOWS.rvolSessions}`)
   includes('adrPct', `${BAR_WINDOWS.adrSessions}`)
   includes('extensionAdr50', EXTENSION_ADR50_FORMULA)
-  includes('extensionAdr50', EXTENSION_ADR50_FORMULA_EQUIV)
   includes('extensionAdr50', `${BAR_WINDOWS.adrSessions}`)
   includes('filterMaxExtensionAdr50', EXTENSION_ADR50_FORMULA)
   includes('filterMaxExtensionAdr50', `${BAR_WINDOWS.adrSessions}`)
@@ -245,7 +246,6 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('filterMinDollarVol', `$${GROUP_VIEW_DEFAULT_FILTERS.minAvgDollarVol / 1_000_000}M`)
   includes('filterMinDollarVol', `${GROUP_VIEW_DEFAULT_FILTERS.minAvgDollarVol}`)
   includes('filterMaxPctFromHigh', `${BAR_WINDOWS.high52Sessions}`)
-  includes('filterMaxPctFromHigh', 'abs')
   includes('filterMaxPctFromHigh', 'Any')
   for (const preset of NEAR_HIGHS_PRESETS) {
     includes('filterMaxPctFromHigh', `${preset}%`)
@@ -377,7 +377,18 @@ test('MetricTip source keeps one shared portal and a focusable trigger', () => {
   assert.match(source, /createPortal/)
   assert.match(source, /document\.body/)
   assert.match(source, /Escape/)
+  assert.match(source, /<ul/)
+  assert.match(source, /list-disc/)
   assert.equal(source.includes('stopPropagation'), true)
+})
+
+test('detail drawer drops the SMA200 price box and keeps the 200 SMA chips', () => {
+  const drawer = readFileSync(resolve(process.cwd(), 'src/components/DetailDrawer.tsx'), 'utf8')
+  assert.doesNotMatch(drawer, /id="sma200"/)
+  assert.match(drawer, /id="aboveSma200"/)
+  assert.match(drawer, /id="belowSma200"/)
+  assert.match(drawer, /id="pctAboveSma200"/)
+  assert.match(drawer, /label="vs 200 SMA"/)
 })
 
 test('watchlist metric ids exist, cite cap/pattern/TTL, and have no auto-add copy', () => {

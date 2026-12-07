@@ -405,7 +405,6 @@ export function DetailDrawer({
             value={`${formatExtensionAdr50(idea.extensionAdr50)} ADR`}
             tone={highlights.extensionAdr50}
           />
-          <MetricCell id="sma200" label="SMA200" value={fmtPrice(idea.sma200)} />
           <MetricCell id="priorRunPct" label="Prior run%" value={fmtPct(idea.priorRunPct, 0)} />
           <MetricCell id="tightDays" label="Tight days" value={String(idea.tightDays)} tone={highlights.tight} />
           <MetricCell id="baseLengthDays" label="Base length" value={`${idea.baseLengthDays}d`} />

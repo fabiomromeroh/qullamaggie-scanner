@@ -14,6 +14,28 @@ import { placeTooltip, TOOLTIP_MAX_WIDTH } from '../lib/tooltipPosition'
 const TOOLTIP_ID = 'qm-metric-tooltip'
 const HOVER_MS = 250
 
+function isBulletLine(line: string): boolean {
+  return /^[•*-]\s+\S/.test(line)
+}
+
+/** `how` lines that each start with a bullet render as a real list. */
+function HowBody({ how }: { how: string }) {
+  const lines = how
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  if (lines.length > 0 && lines.every(isBulletLine)) {
+    return (
+      <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[12px] leading-snug text-terminal-fg">
+        {lines.map((line, index) => (
+          <li key={index}>{line.replace(/^[•*-]\s+/, '')}</li>
+        ))}
+      </ul>
+    )
+  }
+  return <p className="mt-1 text-[12px] leading-snug text-terminal-fg">{how}</p>
+}
+
 type Reason = TipReason
 
 interface TipModel {
@@ -337,7 +359,7 @@ export function MetricTipRoot({ children }: { children: ReactNode }) {
           >
             <div className="text-[12px] font-semibold leading-snug text-terminal-fg">{def.label}</div>
             <div className="mt-0.5 text-[11px] leading-snug text-terminal-muted">{def.short}</div>
-            <p className="mt-1 text-[12px] leading-snug text-terminal-fg">{def.how}</p>
+            <HowBody how={def.how} />
             {def.notes ? (
               <p className="mt-1 text-[11px] leading-snug text-terminal-dim">{def.notes}</p>
             ) : null}
