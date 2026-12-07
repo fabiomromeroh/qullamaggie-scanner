@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { FiltersBar } from '../components/FiltersBar'
 import { GroupStrength } from '../components/GroupStrength'
+import { ThemeStrength } from '../components/ThemeStrength'
 import { Header } from '../components/Header'
 import { IdeasTable } from '../components/IdeasTable'
 import { ResizeHandle } from '../components/ResizeHandle'
@@ -9,6 +10,7 @@ import { SplitDetailSheet } from '../components/SplitDetailSheet'
 import { StatusBanner } from '../components/StatusBanner'
 import { WatchlistPanel } from '../components/WatchlistPanel'
 import { useDashboard } from '../hooks/useDashboard'
+import { useThemePerformance } from '../hooks/useThemePerformance'
 import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
@@ -43,12 +45,15 @@ export function ScannerModule() {
     groupsLoading,
     period,
     setPeriod,
+    scanSource,
+    setScanSource,
     resetGroup,
     retryGroup,
     showAllGroupStocks,
     groupView,
     liquidity,
   } = useDashboard()
+  const themePerf = useThemePerformance(period, scanSource === 'themes')
 
   const { widths: panelWidths, resizeGroups, resizeWatchlist, resetGroupsWidth } = useResizablePanels()
   const [tableOrder, setTableOrder] = useState<TradingIdea[] | null>(null)
@@ -157,21 +162,35 @@ export function ScannerModule() {
           <div className="dashboard-body flex-1 lg:min-h-0" style={panelStyle}>
             {/* Results first in DOM on mobile via CSS grid areas; groups stay above visually */}
             <aside className="dashboard-groups lg:h-full lg:min-h-0">
-              <GroupStrength
-                groups={groups}
-                meta={groupsMeta}
-                loading={groupsLoading}
-                selectedGroupId={filters.groupId}
-                onSelectGroup={(id) => setFilters({ ...filters, groupId: id })}
-                onReset={resetGroup}
-                period={period}
-                onPeriodChange={setPeriod}
-              />
+              {scanSource === 'themes' ? (
+                <ThemeStrength
+                  payload={themePerf.data}
+                  loading={themePerf.loading}
+                  error={themePerf.error}
+                  period={period}
+                  onPeriodChange={setPeriod}
+                  scanSource={scanSource}
+                  onScanSourceChange={setScanSource}
+                />
+              ) : (
+                <GroupStrength
+                  groups={groups}
+                  meta={groupsMeta}
+                  loading={groupsLoading}
+                  selectedGroupId={filters.groupId}
+                  onSelectGroup={(id) => setFilters({ ...filters, groupId: id })}
+                  onReset={resetGroup}
+                  period={period}
+                  onPeriodChange={setPeriod}
+                  scanSource={scanSource}
+                  onScanSourceChange={setScanSource}
+                />
+              )}
             </aside>
 
             <ResizeHandle
               variant="panel"
-              label="Resize leading groups panel"
+              label={scanSource === 'themes' ? 'Resize leading themes panel' : 'Resize leading groups panel'}
               onDelta={resizeGroups}
               onReset={resetGroupsWidth}
             />

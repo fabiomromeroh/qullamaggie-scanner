@@ -18,6 +18,7 @@ import { getIdeaForSymbol } from './ideaLookup.ts'
 import { matchMarketSymbolRoute, parseIdeaLookupSymbol, parseMarketSymbol } from './marketSymbol.ts'
 import { getScanRuntimeStatus, loadScanCache } from './scanCache.ts'
 import { DEFAULT_GROUP_PERIOD, parseGroupPeriod } from '../src/lib/groupPeriod.ts'
+import { parseScanSourceParam } from '../src/lib/scanSource.ts'
 import { kickScanOnBoot, triggerScan } from './scanEngine.ts'
 import { fetchTickerNews } from './tickerNews.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
@@ -835,6 +836,7 @@ if (url.pathname === '/api/market/dashboard') {
             catalystMeta: merged.meta,
             stage1Source: meta?.stage1Source,
             leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,
+            leadingThemesMeta: meta?.leadingThemesMeta ?? null,
             stage1Count: meta?.stage1Count,
             stage15Count: meta?.stage15Count,
             shortlistCount: meta?.shortlistCount,
@@ -876,10 +878,40 @@ if (url.pathname === '/api/market/dashboard') {
           }
           period = parsed
         }
-        const result = await triggerScan('client-refresh', period)
+        const rawSource = url.searchParams.get('source')
+        let source: 'groups' | 'themes' | undefined
+        if (rawSource != null && rawSource.trim()) {
+          const parsed = parseScanSourceParam(rawSource)
+          if (!parsed) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ error: 'source must be groups or themes' }))
+            return
+          }
+          source = parsed
+        }
+        const result = await triggerScan('client-refresh', period, source)
         res.statusCode =
           result.started && result.status !== 'already-scanning' ? 202 : 200
         res.end(JSON.stringify({ ...result, statusDetail: getScanRuntimeStatus() }))
+        return
+      }
+
+      if (url.pathname === '/api/market/themes' || url.pathname === '/api/market/themes/') {
+        const rawThemePeriod = url.searchParams.get('period')
+        let themePeriod = DEFAULT_GROUP_PERIOD
+        if (rawThemePeriod != null && rawThemePeriod.trim()) {
+          const parsed = parseGroupPeriod(rawThemePeriod)
+          if (!parsed) {
+            res.statusCode = 400
+            res.end(JSON.stringify({ error: 'period must be one of 1d, 1w, 1m, 3m, 6m' }))
+            return
+          }
+          themePeriod = parsed
+        }
+        const { getThemesPerformance } = await import('./themePerformance.ts')
+        const themes = getThemesPerformance(themePeriod)
+        res.statusCode = 200
+        res.end(JSON.stringify(themes))
         return
       }
 

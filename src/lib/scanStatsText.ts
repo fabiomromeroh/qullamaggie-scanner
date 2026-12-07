@@ -36,6 +36,12 @@ export function formatScanStatsExtra(data: DashboardData): string {
         data.leadingGroupsMeta.period.toUpperCase()
       bits.push(`top${data.leadingGroupsMeta.groups.length} ${label}`)
     }
+    if (data.leadingThemesMeta) {
+      const label =
+        GROUP_PERIODS[data.leadingThemesMeta.period]?.label ??
+        data.leadingThemesMeta.period.toUpperCase()
+      bits.push(`top${data.leadingThemesMeta.themes.length} themes ${label}`)
+    }
     if (data.stage15BelowSma200Count != null || data.stage15BelowSma50Count != null) {
       bits.push(
         `−200:${data.stage15BelowSma200Count ?? 0}`,

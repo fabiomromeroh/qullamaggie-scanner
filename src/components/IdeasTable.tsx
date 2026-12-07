@@ -424,6 +424,12 @@ function IdeaCard({
             <span className="text-terminal-dim">
               {' '}
               · <MetricTip id="ideaGroup">{idea.groupName}</MetricTip>
+              {idea.universeThemeName ? (
+                <>
+                  {' · '}
+                  <MetricTip id="universeTheme">{idea.universeThemeName}</MetricTip>
+                </>
+              ) : null}
             </span>
           </p>
         </div>
@@ -948,6 +954,12 @@ export function IdeasTable({
                   </td>
                   <td className="hidden truncate px-2 py-1.5 text-terminal-muted lg:table-cell">
                     <MetricTip id="ideaGroup">{idea.groupName}</MetricTip>
+                    {idea.universeThemeName ? (
+                      <>
+                        <span className="text-terminal-dim"> · </span>
+                        <MetricTip id="universeTheme">{idea.universeThemeName}</MetricTip>
+                      </>
+                    ) : null}
                   </td>
                   <td className="overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-fg">
                     <MetricTip id="price">{fmtPrice(idea.price)}</MetricTip>

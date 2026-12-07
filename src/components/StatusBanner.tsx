@@ -39,6 +39,7 @@ export function StatusBanner({ mode, source, error, scanning, scanMessage }: Pro
           LIVE ERROR
         </span>
         <span className="min-w-0 text-terminal-red">Could not load live data — no demo fallback.</span>
+        {error ? <span className="min-w-0 text-terminal-muted">{error}</span> : null}
       </div>
     )
   }

@@ -290,6 +290,12 @@ export function DetailDrawer({
           </p>
           <p className="text-[11px] text-terminal-dim">
             <MetricTip id="ideaGroup">Finviz · {idea.groupName}</MetricTip>
+            {idea.universeThemeName ? (
+              <>
+                {' · '}
+                <MetricTip id="universeTheme">{idea.universeThemeName}</MetricTip>
+              </>
+            ) : null}
             {groupRank ? (
               <>
                 {' · '}

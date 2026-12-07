@@ -15,6 +15,7 @@ import {
 import { DEFAULT_GROUP_PERIOD, GROUP_PERIODS, isGroupPeriod, isGroupSlug } from '../lib/groupPeriod'
 import { selectGroupViewRows } from '../lib/groupView'
 import { resetLiquidityFilters, useLiquidityFilters } from '../lib/liquidityFilters'
+import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { resetThemeFilters } from '../lib/themeFilters'
 import type {
@@ -31,6 +32,9 @@ import { useUserWatchlist } from './useUserWatchlist'
 
 const GROUPS_PERIOD_KEY = 'qm-groups-period'
 const PERIOD_SCAN_DEBOUNCE_MS = 400
+const THEME_RETRY_MS = 3000
+/** Theme member fills can run for several minutes. Group scans keep the shorter cap. */
+const THEME_SCAN_WAIT_CAP_MS = 10 * 60 * 1000
 
 function readStoredPeriod(): GroupPeriod {
   try {
@@ -40,6 +44,19 @@ function readStoredPeriod(): GroupPeriod {
     /* ignore */
   }
   return DEFAULT_GROUP_PERIOD
+}
+
+function readStoredScanSource(): ScanSource {
+  try {
+    if (typeof localStorage === 'undefined') return 'groups'
+    return loadScanSource(localStorage)
+  } catch {
+    return 'groups'
+  }
+}
+
+function isThemeUniversePending(message: string | null | undefined): boolean {
+  return typeof message === 'string' && /still computing/i.test(message)
 }
 
 function errorText(value: unknown, status: number): string {
@@ -86,6 +103,7 @@ export function useDashboard() {
   )
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null)
   const [period, setPeriodState] = useState<GroupPeriod>(readStoredPeriod)
+  const [scanSource, setScanSourceState] = useState<ScanSource>(readStoredScanSource)
   const [groupRetry, setGroupRetry] = useState(0)
   const [groupStocks, setGroupStocks] = useState<{
     slug: string
@@ -104,14 +122,25 @@ export function useDashboard() {
   const { payload: groupsPayload, loading: groupsFetchLoading } = useGroups()
   const pollStartedAt = useRef<number | null>(null)
   const periodRef = useRef<GroupPeriod>(period)
+  const sourceRef = useRef<ScanSource>(scanSource)
   const modeRef = useRef<'live' | 'demo'>(mode)
   const periodRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reloadRef = useRef<
-    (opts?: { refreshScan?: boolean; soft?: boolean; period?: GroupPeriod }) => Promise<void>
+    (opts?: {
+      refreshScan?: boolean
+      soft?: boolean
+      period?: GroupPeriod
+      source?: ScanSource
+    }) => Promise<void>
   >(async () => undefined)
 
   const reload = useCallback(
-    async (opts?: { refreshScan?: boolean; soft?: boolean; period?: GroupPeriod }) => {
+    async (opts?: {
+      refreshScan?: boolean
+      soft?: boolean
+      period?: GroupPeriod
+      source?: ScanSource
+    }) => {
       if (opts?.refreshScan && periodRefreshTimer.current) {
         clearTimeout(periodRefreshTimer.current)
         periodRefreshTimer.current = null
@@ -121,12 +150,43 @@ export function useDashboard() {
       // Initial page load reads cache only. Explicit Refresh asks the server to rescan.
       if (opts?.refreshScan) {
         const scanPeriod = opts.period ?? periodRef.current
+        const activeSource = opts.source ?? sourceRef.current
         const periodLabel = GROUP_PERIODS[scanPeriod].label
         setScanning(true)
-        setScanMessage(`Scanning ${periodLabel} leading groups…`)
+        setScanMessage(
+          activeSource === 'themes'
+            ? `Scanning ${periodLabel} leading themes…`
+            : `Scanning ${periodLabel} leading groups…`,
+        )
         if (pollStartedAt.current == null) pollStartedAt.current = Date.now()
         try {
-          const body = await requestScanRefresh(scanPeriod)
+          const body = await requestScanRefresh(scanPeriod, activeSource)
+          if (body?.status === 'error') {
+            const message = body.error?.trim() || 'Scan failed'
+            const started = pollStartedAt.current ?? Date.now()
+            const waiting = isThemeUniversePending(message) && Date.now() - started < THEME_SCAN_WAIT_CAP_MS
+            if (waiting) {
+              setScanMessage(message)
+              setError(null)
+              if (!opts?.soft) setLoading(false)
+              periodRefreshTimer.current = setTimeout(() => {
+                periodRefreshTimer.current = null
+                void reloadRef.current({
+                  refreshScan: true,
+                  soft: true,
+                  period: scanPeriod,
+                  source: activeSource,
+                })
+              }, THEME_RETRY_MS)
+              return
+            }
+            setScanning(false)
+            setScanMessage(null)
+            setError(message)
+            if (!opts?.soft) setLoading(false)
+            pollStartedAt.current = null
+            return
+          }
           if (body?.status === 'already-scanning') {
             if (!opts?.soft) setLoading(false)
             return
@@ -186,12 +246,19 @@ export function useDashboard() {
       const started = pollStartedAt.current ?? Date.now()
       if (pollStartedAt.current == null) pollStartedAt.current = started
       const elapsed = Date.now() - started
+      const waitCap = sourceRef.current === 'themes' ? THEME_SCAN_WAIT_CAP_MS : SCAN_POLL_CAP_MS
 
-      if (elapsed >= SCAN_POLL_CAP_MS) {
+      if (elapsed >= waitCap) {
+        if (periodRefreshTimer.current) {
+          clearTimeout(periodRefreshTimer.current)
+          periodRefreshTimer.current = null
+        }
         setScanning(false)
         setScanMessage(null)
         setError(
-          'Market scan is taking longer than expected. Click Retry — the server may still be warming on a free-tier cold start.',
+          sourceRef.current === 'themes'
+            ? 'Theme scan is taking longer than expected. Click Retry — member returns may still be filling.'
+            : 'Market scan is taking longer than expected. Click Retry — the server may still be warming on a free-tier cold start.',
         )
         pollStartedAt.current = null
         return
@@ -204,11 +271,23 @@ export function useDashboard() {
           status.hasCache ||
             (status.cacheAsOf && status.cacheAgeMs != null),
         )
-        if (!status.scanning && hasCache) {
+        if (!status.scanning && hasCache && !status.lastError) {
           await reloadRef.current()
           return
         }
-        if (!status.scanning && !hasCache) {
+        if (!status.scanning && isThemeUniversePending(status.lastError)) {
+          setScanMessage(status.lastError)
+        } else if (!status.scanning && status.lastError) {
+          if (periodRefreshTimer.current) {
+            clearTimeout(periodRefreshTimer.current)
+            periodRefreshTimer.current = null
+          }
+          setScanning(false)
+          setScanMessage(null)
+          setError(status.lastError)
+          pollStartedAt.current = null
+          return
+        } else if (!status.scanning && !hasCache) {
           setScanning(false)
           setScanMessage(null)
           setError(
@@ -218,11 +297,13 @@ export function useDashboard() {
           pollStartedAt.current = null
           return
         }
-        setScanMessage(
-          status.stage1Count != null
-            ? `Scanning US market… Stage 1 found ${status.stage1Count} names`
-            : 'Scanning US market…',
-        )
+        if (status.scanning) {
+          setScanMessage(
+            status.stage1Count != null
+              ? `Scanning US market… Stage 1 found ${status.stage1Count} names`
+              : 'Scanning US market…',
+          )
+        }
       } catch {
         // Keep polling through transient status failures.
       }
@@ -285,6 +366,7 @@ export function useDashboard() {
 
   const groupSlug = resolvedGroupId
   const groupViewActive =
+    scanSource === 'groups' &&
     mode !== 'demo' &&
     groupsMeta?.source === 'finviz' &&
     Boolean(groupSlug) &&
@@ -477,11 +559,41 @@ export function useDashboard() {
     if (periodRefreshTimer.current) clearTimeout(periodRefreshTimer.current)
     const periodLabel = GROUP_PERIODS[next].label
     setScanning(true)
-    setScanMessage(`Rebuilding universe for ${periodLabel}…`)
+    setScanMessage(
+      sourceRef.current === 'themes'
+        ? `Rebuilding theme universe for ${periodLabel}…`
+        : `Rebuilding universe for ${periodLabel}…`,
+    )
     if (pollStartedAt.current == null) pollStartedAt.current = Date.now()
     periodRefreshTimer.current = setTimeout(() => {
       periodRefreshTimer.current = null
       void reloadRef.current({ refreshScan: true, period: next })
+    }, PERIOD_SCAN_DEBOUNCE_MS)
+  }, [])
+
+  const setScanSource = useCallback((next: ScanSource) => {
+    if (next === sourceRef.current) return
+    sourceRef.current = next
+    setScanSourceState(next)
+    saveScanSource(typeof localStorage === 'undefined' ? null : localStorage, next)
+    if (next === 'themes') {
+      setScanFilters((prev) => (prev.groupId == null ? prev : { ...prev, groupId: null }))
+      setGroupFilters(() => cloneIdeaFilters(GROUP_VIEW_DEFAULT_FILTERS))
+      setGroupStocks(null)
+    }
+    if (modeRef.current === 'demo') return
+    if (periodRefreshTimer.current) clearTimeout(periodRefreshTimer.current)
+    const periodLabel = GROUP_PERIODS[periodRef.current].label
+    setScanning(true)
+    setScanMessage(
+      next === 'themes'
+        ? `Rebuilding theme universe for ${periodLabel}…`
+        : `Rebuilding universe for ${periodLabel}…`,
+    )
+    pollStartedAt.current = Date.now()
+    periodRefreshTimer.current = setTimeout(() => {
+      periodRefreshTimer.current = null
+      void reloadRef.current({ refreshScan: true, source: next })
     }, PERIOD_SCAN_DEBOUNCE_MS)
   }, [])
 
@@ -557,6 +669,8 @@ export function useDashboard() {
     groupsLoading,
     period,
     setPeriod,
+    scanSource,
+    setScanSource,
     resetGroup,
     retryGroup,
     showAllGroupStocks,

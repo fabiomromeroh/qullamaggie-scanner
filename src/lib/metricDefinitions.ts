@@ -33,6 +33,7 @@ import {
   MEMBERSHIP_STALE_DAYS,
 } from './groupPeriod'
 import { LEADER_POOL_SIZE, PERIOD_SESSIONS } from './memberPerf'
+import { LEADING_THEMES_COUNT } from './themePerformance'
 import {
   LIQUIDITY_AVG_VOL_FLOOR,
   LIQUIDITY_DOLLAR_VOL_FLOOR,
@@ -735,6 +736,48 @@ export const METRIC_DEFS = {
     'Leading groups',
     'The Finviz groups this scan was built from.',
     `The top 12 groups for the selected period, default ${GROUP_PERIODS[DEFAULT_GROUP_PERIOD].label}. Changing the period rebuilds the list and scans again.`,
+  ),
+  leadingThemesUniverse: d(
+    'Leading themes',
+    'The Finviz themes this scan was built from.',
+    `The top ${LEADING_THEMES_COUNT} themes by median member return for the selected period. Changing the period or the scan source rebuilds the list.`,
+  ),
+  scanSource: d(
+    'Scan source',
+    'Groups or themes as the scan universe.',
+    `Groups uses the top 12 Finviz industries. Themes uses the top ${LEADING_THEMES_COUNT} theme medians. The choice is saved in this browser.`,
+  ),
+  themeRank: d(
+    '#',
+    'Position after sorting themes by the selected period.',
+    'The best median is rank 1. Missing medians sort last, the same way groups do.',
+  ),
+  themeName: d(
+    'Theme',
+    'The Finviz theme.',
+    'Click the row to keep scan rows in this theme. Click again to clear that filter.',
+  ),
+  themeLeaders: d(
+    'Leaders',
+    'How many theme leaders are also in the scan.',
+    `Of the top ${LEADER_POOL_SIZE} members with a return, how many are up on the selected period and also in the scan. Shown as in-scan / names with data.`,
+    'Blank when the scan cache is not ready or a member return is still loading. The scan list is not limited to names above both averages.',
+  ),
+  themePerf: d(
+    'Theme performance',
+    "Median return of the theme's members over the period, from Yahoo daily bars.",
+    'The figure is the median of members with a real return for that period. Each member uses the same 1D, 1W, 1M, 3M, and 6M maths as the group leaders.',
+    'Blank when fewer than 3 members, or fewer than 30% of the theme, have that period.',
+  ),
+  themeCovered: d(
+    'Theme coverage',
+    'How many theme members had a real return.',
+    'Shown as covered / members in the snapshot. Covered counts a member with at least one period. A single period stays blank when its own sample is under the floor.',
+  ),
+  universeTheme: d(
+    'Universe theme',
+    'The theme that put this ticker in the scan.',
+    `Set in themes mode. A ticker in more than one of the top ${LEADING_THEMES_COUNT} uses the better-ranked theme. The industry group label stays on the row.`,
   ),
   stage15Sma: d(
     'Above both SMAs',

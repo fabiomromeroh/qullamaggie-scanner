@@ -19,6 +19,8 @@
  *  - New 52w high / low: today's high ≥ max high of the prior 252 sessions /
  *    today's low ≤ min low of the prior 252 sessions (needs 252 prior bars).
  */
+import { PERIOD_SESSIONS } from './memberPerf.ts'
+import { closeSessionsBeforePrice } from './prevClose.ts'
 
 export interface BreadthBar {
   t: number
@@ -372,16 +374,39 @@ export interface ChartQuote {
   dollarVolume20: number
   /** ET date of the last bar. */
   barDate: string
+  /**
+   * Close `PERIOD_SESSIONS` before the price session (1W/1M/3M/6M).
+   * Theme medians recompute the return with `memberPeriodReturnPct`.
+   * Absent on snapshots written before this field existed.
+   */
+  periodClose?: Partial<Record<'1w' | '1m' | '3m' | '6m', number>>
 }
 
 export function chartQuote(
   ticker: string,
-  series: { price: number; prevClose: number; bars: readonly BreadthBar[] },
+  series: {
+    price: number
+    prevClose: number
+    bars: readonly BreadthBar[]
+    regularMarketTime?: number | null
+    gmtoffset?: number | null
+    exchangeTimezoneName?: string | null
+  },
 ): ChartQuote | null {
   const { price, prevClose, bars } = series
   if (!bars.length || !(price > 0) || !(prevClose > 0)) return null
   const slice = bars.slice(-20)
   const dollarVolume20 = slice.reduce((acc, b) => acc + b.c * b.v, 0) / slice.length
+  const clock = {
+    regularMarketTime: series.regularMarketTime,
+    gmtoffset: series.gmtoffset,
+    exchangeTimezoneName: series.exchangeTimezoneName,
+  }
+  const periodClose: Partial<Record<'1w' | '1m' | '3m' | '6m', number>> = {}
+  for (const period of ['1w', '1m', '3m', '6m'] as const) {
+    const close = closeSessionsBeforePrice(bars, price, PERIOD_SESSIONS[period], clock)
+    if (close != null && close > 0) periodClose[period] = close
+  }
   return {
     ticker,
     price,
@@ -389,6 +414,7 @@ export function chartQuote(
     changePct: (price / prevClose - 1) * 100,
     dollarVolume20,
     barDate: etDate(bars[bars.length - 1]!.t),
+    periodClose,
   }
 }
 

@@ -10,6 +10,7 @@ function statGlossary(): string {
     getMetricDef('scanBelow200'),
     getMetricDef('scanFails'),
     getMetricDef('leadingGroupsUniverse'),
+    getMetricDef('leadingThemesUniverse'),
     getMetricDef('stage15Below200'),
     getMetricDef('stage15Below50'),
     getMetricDef('scanFreshness'),

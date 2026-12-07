@@ -15,7 +15,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import type { DashboardData, LeadingGroupsMeta, PremarketMeta, ScanFreshness } from '../src/types/index.ts'
+import type {
+  DashboardData,
+  LeadingGroupsMeta,
+  LeadingThemesMeta,
+  PremarketMeta,
+  ScanFreshness,
+} from '../src/types/index.ts'
 
 /**
  * Bump when cached idea math changes so old files are not served as fresh.
@@ -52,14 +58,18 @@ import type { DashboardData, LeadingGroupsMeta, PremarketMeta, ScanFreshness } f
  * meta.premarket counts that pass. PM RVOL is not stored.
  * v14: time-of-day RVOL is gone (rvolTod, rvolSource, intradayRvol). rvol is the
  * last completed session versus the prior 10. Older files are discarded.
+ * v15: meta.leadingThemesMeta when Stage 1 used the top 12 themes. Ideas may
+ * store universeTheme / universeThemeName. Older files are discarded.
  */
-export const SCAN_CACHE_SCHEMA = 14
+export const SCAN_CACHE_SCHEMA = 15
 
 export interface ScanCacheMeta {
   schemaVersion?: number
   stage1Source: string
-  /** Top-12 Finviz universe. Null when Stage 1 fell back to Yahoo or the emergency list. */
+  /** Top-12 Finviz groups. Null when Stage 1 did not use that universe. */
   leadingGroupsMeta?: LeadingGroupsMeta | null
+  /** Top-12 themes. Null when Stage 1 did not use that universe. */
+  leadingThemesMeta?: LeadingThemesMeta | null
   stage1Count: number
   /** Scored names above both the 200-day and 50-day SMAs (bar flags). */
   stage15Count: number

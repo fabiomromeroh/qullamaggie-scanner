@@ -8,7 +8,16 @@
  *          chips hide names below those averages. Names below either average
  *          skip the pre-market warm and the catalyst lookup.
  */
-import type { GroupPeriod, IndustryGroup, LeadingGroupsMeta, PremarketMeta, ScanFreshness, TradingIdea } from '../src/types/index.ts'
+import type { ScanSource } from '../src/lib/scanSource.ts'
+import type {
+  GroupPeriod,
+  IndustryGroup,
+  LeadingGroupsMeta,
+  LeadingThemesMeta,
+  PremarketMeta,
+  ScanFreshness,
+  TradingIdea,
+} from '../src/types/index.ts'
 import { barsAsOfFromEpochs } from '../src/lib/scanFreshness.ts'
 import {
   aboveBothSma,
@@ -35,9 +44,15 @@ import {
   LEADING_GROUPS_PERIOD,
   LEADING_STAGE1_SOURCE,
   buildLeadingGroupsUniverse,
+  industryLabelLookup,
   type IdeaGroupLabel,
 } from './leadingGroupsUniverse.ts'
-import { membershipSnapshotGeneratedAt } from './groupMembers.ts'
+import {
+  LEADING_THEMES_STAGE1_SOURCE,
+  buildLeadingThemesUniverse,
+  type IdeaThemeLabel,
+} from './leadingThemesUniverse.ts'
+import { loadMembershipSnapshot, membershipSnapshotGeneratedAt } from './groupMembers.ts'
 import {
   beginScanLock,
   endScanLock,
@@ -361,8 +376,33 @@ export function buildDynamicGroups(ideas: TradingIdea[]): IndustryGroup[] {
   return groups
 }
 
+/** Still-loading theme medians must not be replaced with the Yahoo screen. */
+class ThemeUniversePending extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ThemeUniversePending'
+  }
+}
+
+async function loadIndustryLookup(
+  period: GroupPeriod,
+): Promise<(symbol: string) => IdeaGroupLabel | null> {
+  const loaded = loadMembershipSnapshot()
+  if (!loaded.ok) return () => null
+  let groups: IndustryGroup[] | null = null
+  try {
+    const { getIndustryGroups } = await import('./finvizGroups.ts')
+    const response = await getIndustryGroups()
+    if (response.source === 'finviz') groups = response.groups
+  } catch {
+    groups = null
+  }
+  return industryLabelLookup(loaded.snapshot, groups, period)
+}
+
 export async function runFullScan(
   period: GroupPeriod = LEADING_GROUPS_PERIOD,
+  source: ScanSource = 'groups',
 ): Promise<ScanCachePayload> {
   const t0 = Date.now()
   const errors: string[] = []
@@ -377,37 +417,70 @@ export async function runFullScan(
 
   let hits: ScreenerHit[] = []
   let leadingGroupsMeta: LeadingGroupsMeta | null = null
+  let leadingThemesMeta: LeadingThemesMeta | null = null
   let lookup: ((symbol: string) => IdeaGroupLabel | null) | null = null
+  let themeLookup: ((symbol: string) => IdeaThemeLabel | null) | null = null
+  let industryLookup: ((symbol: string) => IdeaGroupLabel | null) | null = null
   /** Unique top-12 members before the stage-1 cap. */
   let universeSizeBeforeFilter: number | null = null
   let groupsPeriodForFreshness: GroupPeriod | null = null
   let groupsFetchedAt: string | null = null
   try {
-    const built = await buildLeadingGroupsUniverse({ cap: STAGE1_CAP, period })
-    if (!built.ok) throw new Error(built.error)
-    if (built.hits.length < 20) {
-      throw new Error(`leading-groups universe too thin (${built.hits.length})`)
-    }
-    hits = built.hits
-    lookup = built.lookup
-    leadingGroupsMeta = built.meta
-    universeSizeBeforeFilter = built.leadingSymbols.size
-    groupsPeriodForFreshness = built.meta.period
-    groupsFetchedAt = built.groupsFetchedAt
-    stage1Source = LEADING_STAGE1_SOURCE
-    stage1Filters = {
-      universe: LEADING_STAGE1_SOURCE,
-      period: built.meta.period,
-      leadingGroupCount: built.meta.groups.length,
-      symbolCount: built.meta.symbolCount,
-      snapshotGeneratedAt: built.meta.snapshotGeneratedAt,
-      stage1Cap: STAGE1_CAP,
+    if (source === 'themes') {
+      const built = await buildLeadingThemesUniverse({ cap: STAGE1_CAP, period })
+      if (!built.ok) {
+        if (built.incomplete) throw new ThemeUniversePending(built.error)
+        throw new Error(built.error)
+      }
+      if (built.hits.length < 20) {
+        throw new Error(`leading-themes universe too thin (${built.hits.length})`)
+      }
+      hits = built.hits
+      themeLookup = built.lookup
+      leadingThemesMeta = built.meta
+      universeSizeBeforeFilter = built.leadingSymbols.size
+      groupsPeriodForFreshness = built.meta.period
+      stage1Source = LEADING_THEMES_STAGE1_SOURCE
+      stage1Filters = {
+        universe: LEADING_THEMES_STAGE1_SOURCE,
+        period: built.meta.period,
+        leadingThemeCount: built.meta.themes.length,
+        symbolCount: built.meta.symbolCount,
+        snapshotGeneratedAt: built.meta.snapshotGeneratedAt,
+        stage1Cap: STAGE1_CAP,
+      }
+      industryLookup = await loadIndustryLookup(period)
+    } else {
+      const built = await buildLeadingGroupsUniverse({ cap: STAGE1_CAP, period })
+      if (!built.ok) throw new Error(built.error)
+      if (built.hits.length < 20) {
+        throw new Error(`leading-groups universe too thin (${built.hits.length})`)
+      }
+      hits = built.hits
+      lookup = built.lookup
+      leadingGroupsMeta = built.meta
+      universeSizeBeforeFilter = built.leadingSymbols.size
+      groupsPeriodForFreshness = built.meta.period
+      groupsFetchedAt = built.groupsFetchedAt
+      stage1Source = LEADING_STAGE1_SOURCE
+      stage1Filters = {
+        universe: LEADING_STAGE1_SOURCE,
+        period: built.meta.period,
+        leadingGroupCount: built.meta.groups.length,
+        symbolCount: built.meta.symbolCount,
+        snapshotGeneratedAt: built.meta.snapshotGeneratedAt,
+        stage1Cap: STAGE1_CAP,
+      }
     }
   } catch (err) {
+    if (err instanceof ThemeUniversePending) throw err
     const message = err instanceof Error ? err.message : String(err)
-    errors.push(`stage1 leading-groups: ${message}`)
+    errors.push(`stage1 ${source === 'themes' ? 'leading-themes' : 'leading-groups'}: ${message}`)
     lookup = null
+    themeLookup = null
+    industryLookup = null
     leadingGroupsMeta = null
+    leadingThemesMeta = null
     universeSizeBeforeFilter = null
     groupsPeriodForFreshness = null
     groupsFetchedAt = null
@@ -444,6 +517,14 @@ export async function runFullScan(
     {
       describe(symbol) {
         const group = resolveGroup(hitBySym.get(symbol.toUpperCase()), symbol)
+        if (source === 'themes') {
+          const industry = industryLookup?.(symbol)
+          return {
+            name: industry?.company || group.name,
+            groupId: industry?.groupId ?? group.groupId,
+            groupName: industry?.groupName ?? group.groupName,
+          }
+        }
         const snap = lookup?.(symbol)
         if (!snap) return { name: group.name, groupId: group.groupId, groupName: group.groupName }
         return { name: group.name, groupId: snap.groupId, groupName: snap.groupName }
@@ -451,6 +532,14 @@ export async function runFullScan(
     },
   )
   const ideas = scored.ideas
+  if (themeLookup) {
+    for (const idea of ideas) {
+      const theme = themeLookup(idea.ticker)
+      if (!theme) continue
+      idea.universeTheme = theme.themeId
+      idea.universeThemeName = theme.themeName
+    }
+  }
   retainPremarketDailyBars(ideas.map((idea) => idea.ticker))
   let aboveBoth = 0
   let below200 = 0
@@ -508,6 +597,7 @@ export async function runFullScan(
       schemaVersion: SCAN_CACHE_SCHEMA,
       stage1Source,
       leadingGroupsMeta,
+      leadingThemesMeta,
       stage1Count: stage1Hits.length,
       stage15Count: aboveBoth,
       shortlistCount: stage1Hits.length,
@@ -550,28 +640,34 @@ export async function runFullScan(
 }
 
 let desiredScanPeriod: GroupPeriod = LEADING_GROUPS_PERIOD
+let desiredScanSource: ScanSource = 'groups'
 
 export async function triggerScan(
   reason: string,
   period?: GroupPeriod,
-): Promise<{ started: boolean; status: string }> {
+  source?: ScanSource,
+): Promise<{ started: boolean; status: string; error?: string }> {
   if (period) desiredScanPeriod = period
+  if (source) desiredScanSource = source
   if (!beginScanLock()) {
     return { started: false, status: 'already-scanning' }
   }
-  console.log(JSON.stringify({ scan: 'start', reason, period: desiredScanPeriod }))
+  console.log(
+    JSON.stringify({ scan: 'start', reason, period: desiredScanPeriod, source: desiredScanSource }),
+  )
   try {
     let result: ScanCachePayload
     for (;;) {
       const periodNow = desiredScanPeriod
-      result = await runFullScan(periodNow)
-      if (desiredScanPeriod === periodNow) break
+      const sourceNow = desiredScanSource
+      result = await runFullScan(periodNow, sourceNow)
+      if (desiredScanPeriod === periodNow && desiredScanSource === sourceNow) break
     }
     console.log(
       JSON.stringify({
         scan: 'done',
         reason,
-        period: result.meta.leadingGroupsMeta?.period ?? period,
+        period: result.meta.leadingThemesMeta?.period ?? result.meta.leadingGroupsMeta?.period ?? period,
         stage1: result.meta.stage1Count,
         stage15: result.meta.stage15Count,
         scored: result.meta.scoredCount,
@@ -579,6 +675,7 @@ export async function triggerScan(
         hits: result.scanHitCount,
         source: result.meta.stage1Source,
         leadingGroups: result.meta.leadingGroupsMeta?.groups.length ?? 0,
+        leadingThemes: result.meta.leadingThemesMeta?.themes.length ?? 0,
         ms: result.meta.scanDurationMs,
         emergencyFallback: result.meta.emergencyFallback,
       }),
@@ -589,7 +686,7 @@ export async function triggerScan(
     const msg = err instanceof Error ? err.message : String(err)
     console.error(JSON.stringify({ scan: 'error', reason, error: msg }))
     endScanLock(msg)
-    return { started: true, status: 'error' }
+    return { started: true, status: 'error', error: msg }
   }
 }
 

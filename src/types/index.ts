@@ -98,6 +98,30 @@ export interface LeadingGroupsMeta {
   snapshotGeneratedAt: string | null
 }
 
+/** One Finviz theme inside the themes Stage-1 universe. */
+export interface LeadingThemeRef {
+  slug: string
+  name: string
+  /** 1-based rank on the selected period. */
+  rank: number
+  /** Unique snapshot members of this theme. */
+  memberCount: number
+  /** Median member return for the selected period. Null when coverage failed. */
+  perf: number | null
+}
+
+/**
+ * On the scan cache and `GET /api/market/dashboard` when Stage 1 used the
+ * top themes. `null` when that build failed and another universe ran instead.
+ */
+export interface LeadingThemesMeta {
+  period: GroupPeriod
+  themes: LeadingThemeRef[]
+  /** Symbols scanned after the Stage-1 cap. */
+  symbolCount: number
+  snapshotGeneratedAt: string | null
+}
+
 /**
  * Freshness of one completed scan. Stored on the scan cache meta and returned
  * at the top level of `GET /api/market/dashboard` and `GET /api/market/scan/status`.
@@ -235,6 +259,13 @@ export interface TradingIdea {
   themes?: string[]
   /** Finviz Sub-theme slugs from the theme snapshot (server-attached). Absent when untagged. */
   subthemes?: string[]
+  /**
+   * Theme slug that placed this ticker in a leading-themes scan.
+   * Absent on group scans and on names outside that universe.
+   */
+  universeTheme?: string
+  /** Display name for `universeTheme`. */
+  universeThemeName?: string
   price: number
   dayPct: number
   /**
@@ -418,13 +449,18 @@ export interface DashboardData {
   scanFailCount?: number
   /** Scored ideas whose bar-based price is not above the 200-day SMA. They stay in the payload. */
   scanBelow200Count?: number
-  /** Stage-1 universe source (`leading-groups-top12`, Yahoo, or emergency). */
+  /** Stage-1 universe source (`leading-groups-top12`, `leading-themes-top12`, Yahoo, or emergency). */
   stage1Source?: string
   /**
    * Top Finviz groups used as the Stage-1 universe.
-   * `null` when that build failed and the Yahoo path ran.
+   * `null` when that build failed and another universe ran.
    */
   leadingGroupsMeta?: LeadingGroupsMeta | null
+  /**
+   * Top themes used as the Stage-1 universe.
+   * `null` when the scan used groups, Yahoo, or the emergency list.
+   */
+  leadingThemesMeta?: LeadingThemesMeta | null
   /** Stage-1 ticker count sent to deep scoring. */
   stage1Count?: number
   /**
