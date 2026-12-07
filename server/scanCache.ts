@@ -11,6 +11,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -155,6 +156,36 @@ function loadScanCacheFromDisk(): ScanCachePayload | null {
   }
 }
 
+/**
+ * Status-only view of the cache. Reuses the last parse while the file's mtime
+ * and size are unchanged, and skips the afterLoad overlay. Callers must treat
+ * the result as read-only. The full loadScanCache() parse plus overlay costs
+ * hundreds of ms on a 0.1 CPU instance, and status is polled often.
+ */
+let peekMemo: { path: string; mtimeMs: number; size: number; payload: ScanCachePayload | null } | null = null
+
+function peekScanCache(): ScanCachePayload | null {
+  const path = cachePath()
+  let mtimeMs = -1
+  let size = -1
+  try {
+    const st = statSync(path)
+    mtimeMs = st.mtimeMs
+    size = st.size
+  } catch {
+    peekMemo = null
+    if (memoryCache && memoryCache.meta?.schemaVersion === SCAN_CACHE_SCHEMA) return memoryCache
+    return null
+  }
+  if (peekMemo && peekMemo.path === path && peekMemo.mtimeMs === mtimeMs && peekMemo.size === size) {
+    return peekMemo.payload ?? (memoryCache?.meta?.schemaVersion === SCAN_CACHE_SCHEMA ? memoryCache : null)
+  }
+  const fromDisk = loadScanCacheFromDisk()
+  peekMemo = { path, mtimeMs, size, payload: fromDisk }
+  if (fromDisk) return fromDisk
+  return memoryCache?.meta?.schemaVersion === SCAN_CACHE_SCHEMA ? memoryCache : null
+}
+
 export function loadScanCache(): ScanCachePayload | null {
   const fromDisk = loadScanCacheFromDisk()
   if (fromDisk) {
@@ -199,8 +230,13 @@ let startedAt: string | null = null
 let finishedAt: string | null = null
 let lastError: string | null = null
 
+/** True while a scan holds the lock. Cheap: no cache read. */
+export function isScanRunning(): boolean {
+  return scanning
+}
+
 export function getScanRuntimeStatus(): ScanStatus {
-  const cache = loadScanCache()
+  const cache = peekScanCache()
   return {
     scanning,
     startedAt,

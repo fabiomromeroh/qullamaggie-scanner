@@ -36,7 +36,7 @@ import { isRegularSession } from '../src/lib/etTime.ts'
 import { createJobQueue } from './requestBudget.ts'
 import { isBreadthJobRunning } from './jobActivity.ts'
 import {
-  getScanRuntimeStatus,
+  isScanRunning,
   loadScanCache,
   setScanCacheAfterLoad,
   type ScanCachePayload,
@@ -749,11 +749,9 @@ function resolveFetch(): typeof fetch | null {
 
 function scanIsRunning(): boolean {
   if (control.isScanRunning) return control.isScanRunning()
-  try {
-    return getScanRuntimeStatus().scanning
-  } catch {
-    return false
-  }
+  // Cheap lock read. getScanRuntimeStatus() used to parse the whole cache file
+  // here, 4 workers x every 300ms while breadth ran, which pinned the 0.1 CPU.
+  return isScanRunning()
 }
 
 function breadthIsRunning(): boolean {
