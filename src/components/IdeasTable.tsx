@@ -406,7 +406,7 @@ function IdeaCard({
       aria-selected={selected}
       onClick={() => onSelect(idea.ticker)}
       onKeyDown={onKey}
-      className={`w-full scroll-mt-8 rounded-lg border border-terminal-border/80 px-3 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-terminal-blue active:bg-terminal-elevated ${rowHighlight(idea)} ${
+      className={`qm-idea-card w-full min-w-0 max-w-full scroll-mt-8 rounded-lg border border-terminal-border/80 px-3 py-2.5 text-left transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-terminal-blue active:bg-terminal-elevated ${rowHighlight(idea)} ${
         selected ? 'ring-1 ring-terminal-blue/60' : ''
       } ${avoid ? 'opacity-90' : ''}`}
     >
@@ -442,7 +442,7 @@ function IdeaCard({
           onTogglePin={onTogglePin}
         />
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
+      <div className="qm-idea-metrics mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-[10px]">
         <TrendBadges idea={idea} />
         <TightBadge idea={idea} />
         <RvolReadout
@@ -682,7 +682,7 @@ export function IdeasTable({
       ) : (
         <>
       {/* Mobile: card list in document flow (no nested scroll trapping results) */}
-      <div className="space-y-2 p-2 md:hidden">
+      <div className="min-w-0 max-w-full space-y-2 p-2 md:hidden">
         {shown.map((idea) => (
           <IdeaCard
             key={idea.ticker}
@@ -699,8 +699,8 @@ export function IdeasTable({
       </div>
 
       {/* Desktop / tablet: full table with sticky ticker and earnings */}
-      <div className="hidden min-h-0 flex-1 overflow-auto md:block">
-        <table className="w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
+      <div className="qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto md:block">
+        <table className="qm-ideas-table w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
           <thead className="sticky top-0 z-10 bg-terminal-elevated text-[10px] uppercase tracking-wide text-terminal-dim shadow-[0_1px_0_0_var(--color-terminal-border)]">
             <tr>
               <ResizableTh

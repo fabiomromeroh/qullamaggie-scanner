@@ -166,10 +166,19 @@ body.qm-resizing .qm-resize-handle--panel::after {
   min-height: 0;
 }
 
-/* Tablet: still stacked but slightly taller groups allowed */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* Tablet: several group rows. Does not match a 1024px-wide desktop. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
   .dashboard-groups {
-    max-height: 8rem;
+    display: flex;
+    flex-direction: column;
+    height: 22rem;
+    max-height: 22rem;
+    overflow: hidden;
+  }
+  .dashboard-groups > section {
+    height: 100%;
+    min-height: 0;
+    max-height: 100%;
   }
 }
 
@@ -349,4 +358,295 @@ th.qm-th-resizable {
   .qm-tape {
     overflow-x: auto;
   }
+}
+
+/*
+ * Below 1024px only. None of these queries match a desktop viewport
+ * (1024x768, 1280x800, 1800x1100). Desktop rules above stay in force.
+ */
+
+@media (max-width: 1023.98px) {
+  .dashboard-body,
+  .dashboard-groups,
+  .dashboard-results,
+  .dashboard-watchlist {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .qm-header-stats {
+    display: none;
+  }
+
+  .qm-header-mobile-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.3rem 0.75rem;
+    align-items: center;
+  }
+
+  .qm-header-mobile-stats .qm-header-span,
+  .qm-header-mobile-stats .qm-asof {
+    grid-column: 1 / -1;
+  }
+
+  .qm-split-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+
+  .qm-split-title {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .qm-split-sheet {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .qm-header-mobile-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .qm-ideas-scroll {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .qm-ideas-table {
+    width: max-content;
+    min-width: 100%;
+    table-layout: auto;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .dashboard-groups {
+    max-height: none;
+    height: auto;
+    /* Width stays the grid cell. Height grows with the chip row, so this only clips sideways overflow. */
+    overflow: hidden;
+  }
+
+  .dashboard-groups > section {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .qm-group-strip {
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .qm-group-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .qm-group-chip {
+    scroll-snap-align: start;
+  }
+
+  .qm-filters-toggle {
+    min-height: 44px;
+  }
+
+  .qm-filter-body {
+    display: grid;
+    grid-template-columns: 1fr;
+    max-height: none;
+    align-items: stretch;
+    gap: 0.75rem;
+    overflow: visible;
+  }
+
+  .qm-filter-body input:not([type='checkbox']),
+  .qm-filter-body select,
+  .qm-filter-body button,
+  .qm-filter-body label,
+  [data-liquidity-filters] label {
+    min-height: 42px;
+  }
+
+  .qm-filter-body input:not([type='checkbox']),
+  .qm-filter-body select {
+    width: 100%;
+    font-size: 14px;
+  }
+
+  .qm-idea-card,
+  .qm-idea-metrics {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 480px) and (max-width: 767.98px) {
+  .qm-filter-body {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.qm-chart-max,
+.qm-chart-close {
+  display: none;
+}
+
+/* Phone chart. Same query as PHONE_MQ. A 1024px desktop matches neither clause. */
+@media (max-width: 767.98px), ((max-height: 500px) and (hover: none)) {
+  .qm-split-chart {
+    height: auto;
+    min-height: calc(max(360px, 58dvh) + 96px);
+    flex-shrink: 0;
+  }
+
+  .qm-split-chart > * {
+    flex: 1 0 auto;
+    min-height: auto;
+    height: auto;
+  }
+
+  .qm-chart-root {
+    height: auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .qm-chart-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    max-width: 100%;
+    gap: 4px;
+  }
+
+  .qm-chart-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .qm-chart-toolbar > * {
+    flex: none;
+  }
+
+  .qm-chart-toolbar button,
+  .qm-chart-toolbar input[type='color'] {
+    height: 38px;
+    min-height: 38px;
+    max-height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .qm-chart-toolbar input[type='color'] {
+    width: 38px;
+    padding: 2px;
+  }
+
+  .qm-chart-max {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    min-width: 38px;
+    padding: 0;
+    border: 1px solid var(--color-terminal-border-bright);
+    border-radius: 8px;
+    background: var(--color-terminal-elevated);
+    color: var(--color-terminal-fg);
+    cursor: pointer;
+  }
+
+  .qm-chart-legend {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    line-height: 1.35;
+    max-width: 100%;
+  }
+
+  .qm-chart-legend.is-open {
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .qm-chart-plot {
+    position: relative;
+    min-height: max(360px, 58dvh);
+    flex: 1 0 auto;
+    height: auto;
+  }
+
+  .qm-chart-host {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+  }
+}
+
+/* phone chart overlay — present only after the phone maximize button is pressed */
+.qm-chart-overlay {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0;
+  max-height: none;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--color-terminal-bg);
+  padding:
+    env(safe-area-inset-top, 0px)
+    env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+}
+
+.qm-chart-overlay .qm-chart-plot {
+  min-height: 0;
+  flex: 1 1 auto;
+  height: auto;
+}
+
+.qm-chart-overlay .qm-chart-max {
+  display: none;
+}
+
+.qm-chart-overlay .qm-chart-toolbar {
+  padding-right: 4.75rem;
+}
+
+.qm-chart-overlay .qm-chart-close {
+  display: inline-flex;
+  position: absolute;
+  z-index: 20;
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--color-terminal-border-bright);
+  border-radius: 8px;
+  background: var(--color-terminal-elevated);
+  color: var(--color-terminal-fg);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
 }

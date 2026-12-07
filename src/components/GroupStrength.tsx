@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-react'
 import type { GroupLeadersEntry, GroupPeriod, GroupsResponse, IndustryGroup } from '../types'
 import { fmtPct, pctClass } from '../utils/format'
@@ -18,7 +18,6 @@ import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 import { ResizeHandle } from './ResizeHandle'
 
-const GROUPS_EXPAND_KEY = 'qm-groups-expanded'
 const LEADER_WINDOW = 25
 
 const DEFAULT_COLS: Record<string, number> = { ...GROUP_DEFAULT_COLS }
@@ -53,17 +52,6 @@ interface Props {
   onPeriodChange: (period: GroupPeriod) => void
   meta?: GroupsMeta | null
   loading?: boolean
-}
-
-function readGroupsExpanded(): boolean {
-  try {
-    const v = sessionStorage.getItem(GROUPS_EXPAND_KEY)
-    if (v === '1') return true
-    if (v === '0') return false
-  } catch {
-    /* ignore */
-  }
-  return false
 }
 
 function finite(n: number | undefined): n is number {
@@ -421,7 +409,6 @@ export function GroupStrength({
   loading = false,
 }: Props) {
   const ranked = useMemo(() => rankGroups(groups, period), [groups, period])
-  const [stripOpen, setStripOpen] = useState(readGroupsExpanded)
   const [sortPeriod, setSortPeriod] = useState(period)
   const [sort, setSort] = useState<SortState>({ key: period, dir: 'desc' })
   const [requestedSlugs, setRequestedSlugs] = useState<string[]>([])
@@ -442,14 +429,6 @@ export function GroupStrength({
     setRequestedSlugs(wanted)
   }
 
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(GROUPS_EXPAND_KEY, stripOpen ? '1' : '0')
-    } catch {
-      /* ignore */
-    }
-  }, [stripOpen])
-
   const onSort = (key: GroupSortKey) => {
     setSort((prev) => {
       if (prev.key === key) return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
@@ -460,8 +439,6 @@ export function GroupStrength({
 
   const order = GROUP_PERIODS[period].order
   const periodLabel = GROUP_PERIODS[period].label
-  const top3 = sorted.slice(0, 3)
-  const topSummary = top3.map((g) => g.name.split(' ')[0] || g.name).join(' · ')
   const wantedSet = new Set(wanted)
   const stripPeriods = [period, ...(['1m', '3m', '6m'] as GroupPeriod[]).filter((id) => id !== period)].slice(0, 3)
 
@@ -469,28 +446,11 @@ export function GroupStrength({
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-lg border border-terminal-border bg-terminal-panel">
-      <div className="md:hidden">
-        <div className="flex items-center gap-1 border-b border-terminal-border px-2 py-1">
-          <button
-            type="button"
-            onClick={() => setStripOpen((v) => !v)}
-            className="flex min-h-8 min-w-0 flex-1 items-center justify-between gap-2 text-left"
-            aria-expanded={stripOpen}
-          >
-            <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
-              Leading groups
-              {!stripOpen ? (
-                <span className="ml-1.5 font-mono normal-case tracking-normal text-terminal-dim">
-                  · top 3 · {topSummary || '—'}
-                </span>
-              ) : null}
-            </span>
-            {stripOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-terminal-dim" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-terminal-dim" />
-            )}
-          </button>
+      <div className="qm-group-phone min-w-0 md:hidden">
+        <div className="flex flex-wrap items-center gap-1 border-b border-terminal-border px-2 py-1">
+          <span className="min-w-0 flex-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
+            Leading groups
+          </span>
           <PeriodControl period={period} onChange={onPeriodChange} />
           <ResetButton onReset={onReset} className="px-1.5" />
         </div>
@@ -505,79 +465,77 @@ export function GroupStrength({
           </div>
         ) : null}
 
-        {stripOpen ? (
-          <div className="overflow-x-auto p-1.5">
-            {sorted.length === 0 ? (
-              <p className="px-1 py-2 text-[10px] text-terminal-dim">
-                {loading ? 'Loading leading groups…' : 'No groups'}
-              </p>
-            ) : (
-              <div className="flex gap-1.5 snap-x snap-mandatory">
-                {sorted.map((g) => {
-                  const active = selectedGroupId === g.id
-                  const slug = slugOf(g)
-                  const entry = slug ? entries[slug] : undefined
-                  return (
-                    <div
-                      key={g.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => onSelectGroup(active ? null : g.id)}
-                      onKeyDown={(event) => {
-                        if (event.target !== event.currentTarget) return
-                        if (event.key !== 'Enter' && event.key !== ' ') return
-                        event.preventDefault()
-                        onSelectGroup(active ? null : g.id)
-                      }}
-                      className={`snap-start shrink-0 min-w-[9.75rem] max-w-[11rem] rounded-md border px-2 py-1 text-left transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-terminal-blue ${
-                        active
-                          ? 'border-terminal-blue/50 bg-terminal-blue/10'
-                          : 'border-terminal-border bg-terminal-bg hover:bg-terminal-elevated'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1">
-                        <MetricTip id="groupRank" className="font-mono text-[9px] text-terminal-dim">
-                          #{g.rsRank}
-                        </MetricTip>
-                        <MetricTip
-                          id="groupName"
-                          extra={`${groupTitle(g)}${entry ? `\n${leaderTooltip(entry, periodLabel)}` : ''}`}
-                          className="truncate text-[10px] font-medium leading-tight text-terminal-fg"
-                        >
-                          {g.name}
-                        </MetricTip>
-                      </div>
-                      <div className="mt-0.5 flex flex-nowrap items-center gap-1.5 overflow-visible font-mono text-[9px] leading-tight whitespace-nowrap">
-                        {stripPeriods.map((id) => {
-                          const value = g[GROUP_PERIODS[id].field]
-                          return (
-                            <MetricTip
-                              key={id}
-                              id={
-                                id === '1d'
-                                  ? 'groupPerf1d'
-                                  : id === '1w'
-                                    ? 'groupPerf1w'
-                                    : id === '1m'
-                                      ? 'groupPerf1m'
-                                      : id === '3m'
-                                        ? 'groupPerf3m'
-                                        : 'groupPerf6m'
-                              }
-                              className={cellClass(value)}
-                            >
-                              {GROUP_PERIODS[id].label} {fmtCell(value, id === '1d' ? 1 : 0)}
-                            </MetricTip>
-                          )
-                        })}
-                      </div>
+        <div className="qm-group-strip min-w-0 max-w-full overflow-x-auto overscroll-x-contain p-1.5">
+          {sorted.length === 0 ? (
+            <p className="px-1 py-2 text-[10px] text-terminal-dim">
+              {loading ? 'Loading leading groups…' : 'No groups'}
+            </p>
+          ) : (
+            <div className="flex w-max gap-1.5">
+              {sorted.map((g) => {
+                const active = selectedGroupId === g.id
+                const slug = slugOf(g)
+                const entry = slug ? entries[slug] : undefined
+                return (
+                  <div
+                    key={g.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectGroup(active ? null : g.id)}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      onSelectGroup(active ? null : g.id)
+                    }}
+                    className={`qm-group-chip shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-left transition-colors focus-visible:outline focus-visible:outline-1 focus-visible:outline-terminal-blue ${
+                      active
+                        ? 'border-terminal-blue/50 bg-terminal-blue/10'
+                        : 'border-terminal-border bg-terminal-bg hover:bg-terminal-elevated'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1 whitespace-nowrap">
+                      <MetricTip id="groupRank" className="font-mono text-[9px] text-terminal-dim">
+                        #{g.rsRank}
+                      </MetricTip>
+                      <MetricTip
+                        id="groupName"
+                        extra={`${groupTitle(g)}${entry ? `\n${leaderTooltip(entry, periodLabel)}` : ''}`}
+                        className="whitespace-nowrap text-[10px] font-medium leading-tight text-terminal-fg"
+                      >
+                        {g.name}
+                      </MetricTip>
                     </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        ) : null}
+                    <div className="mt-0.5 flex flex-nowrap items-center gap-1.5 overflow-visible font-mono text-[9px] leading-tight whitespace-nowrap">
+                      {stripPeriods.map((id) => {
+                        const value = g[GROUP_PERIODS[id].field]
+                        return (
+                          <MetricTip
+                            key={id}
+                            id={
+                              id === '1d'
+                                ? 'groupPerf1d'
+                                : id === '1w'
+                                  ? 'groupPerf1w'
+                                  : id === '1m'
+                                    ? 'groupPerf1m'
+                                    : id === '3m'
+                                      ? 'groupPerf3m'
+                                      : 'groupPerf6m'
+                            }
+                            className={cellClass(value)}
+                          >
+                            {GROUP_PERIODS[id].label} {fmtCell(value, id === '1d' ? 1 : 0)}
+                          </MetricTip>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="hidden shrink-0 items-center justify-between gap-2 border-b border-terminal-border px-3 py-2 md:flex">

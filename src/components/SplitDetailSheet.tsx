@@ -11,7 +11,7 @@ import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
 import type { LiquidityFilters } from '../lib/liquidityFilters'
 import type { IdeaFilters, TradingIdea } from '../types'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
-import { pctClass } from '../utils/format'
+import { fmtPct, fmtPrice, pctClass } from '../utils/format'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
 import { ThemeBadges } from './ThemeBadges'
@@ -166,7 +166,7 @@ export function SplitDetailSheet({
         <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
           <header className="qm-split-header sticky top-0 z-10 flex shrink-0 items-center gap-2 border-b border-terminal-border bg-terminal-panel px-3 py-1.5">
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1">
+              <div className="qm-split-title flex items-center gap-1">
                 {tickers.length > 1 ? (
                   <>
                     <button
@@ -207,6 +207,12 @@ export function SplitDetailSheet({
                     {position.index + 1} / {tickers.length}
                   </span>
                 ) : null}
+                <span className="shrink-0 font-mono text-sm text-terminal-fg lg:hidden">
+                  {fmtPrice(idea.price)}
+                </span>
+                <span className={`shrink-0 font-mono text-sm lg:hidden ${pctClass(idea.dayPct)}`}>
+                  {fmtPct(idea.dayPct)}
+                </span>
               </div>
               <div className="truncate text-xs text-terminal-muted">{idea.name}</div>
               <ThemeBadges themes={idea.themes} subthemes={idea.subthemes} />
