@@ -1197,7 +1197,7 @@ test('stored filters older than v4 take Min ADR% default; v4 and v5 keep explici
 
 test('FiltersBar renders the ADR% select with > labels and Any', () => {
   const src = readFileSync(resolve(process.cwd(), 'src/components/FiltersBar.tsx'), 'utf8')
-  assert.match(src, /metricTipAttrs\('filterMinAdrPct'\)/)
+  assert.match(src, /id="filterMinAdrPct"/)
   assert.match(src, /MIN_ADR_PCT_PRESETS\.map/)
   assert.match(src, /`> \$\{t\}`/)
   assert.match(src, /aria-label="Min ADR%"/)

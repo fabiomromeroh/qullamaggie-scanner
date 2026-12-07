@@ -635,6 +635,7 @@ export const METRIC_DEFS = {
     'Newest first',
     'The newest ticker is shown first.',
     `The list holds ${USER_WATCHLIST_CAP} names. Storage keeps the oldest first and the panel flips that order.`,
+    'Saved in this browser only.',
   ),
   watchlistMissing: d(
     'Not in scan',
@@ -974,6 +975,99 @@ export const METRIC_DEFS = {
     'How many stocks were counted that day.',
     `US common stocks from Nasdaq Trader nasdaqlisted.txt and otherlisted.txt, with ETFs and warrants excluded. ${BREADTH_ELIGIBLE}`,
     'Stocks under those floors are left out of the other columns.',
+  ),
+  scanWorkflow: d(
+    'Scan workflow',
+    'How a name gets from the liquid list to a pin.',
+    'Stage 1 keeps liquid names, every name is then deep-scored, the 200 and 50 SMA chips filter the table, and you pin what you want.',
+    'Catalyst headlines are checked after the scan, inside a 48-hour window.',
+  ),
+  scanStatsGuide: d(
+    'Scan stats',
+    'How the universe shrinks through the scan.',
+    'Univ is stage 1, SMA is names above both averages, deep is fully scored, then hits, names below the 200-day average, and failures.',
+  ),
+  scanColdStart: d(
+    'Cold start',
+    'The first scan on a free data tier is slow.',
+    'A cold cache can take 30–60 seconds while the background scan fills.',
+  ),
+  headerTagline: d(
+    'Scanner',
+    'Group relative strength, then liquid leaders.',
+    'US equities, ranked with Kyle-style proxies computed from daily bars.',
+  ),
+  statusLiveFeed: d(
+    'Live data',
+    'Quotes come from a live market feed.',
+    'Real market data via Finnhub, then Yahoo (unofficial), then Stooq. Catalysts fill from headlines inside 48 hours after the scan.',
+  ),
+  statusDemoMode: d(
+    'Demo mode',
+    'Seed data only, not live quotes.',
+    'Demo mode is explicit, so every figure is sample data.',
+  ),
+  statusScanWait: d(
+    'Scanning',
+    'A live scan is running.',
+    'A free-tier cold start can take 30–60 seconds.',
+  ),
+  filterBarGuide: d(
+    'Filter defaults',
+    'Which chips start on.',
+    '>200 SMA starts on. >50 SMA starts on in a normal scan and off in a group view. >10 SMA, >20 SMA, and Tight consolidation start off.',
+    'Liquidity chips default on and stay visible. Badges stay on each row.',
+  ),
+  catalystCoverage: d(
+    'Catalyst coverage',
+    'How many candidates have been checked for a headline.',
+    'Checked means the headline lookup finished. Unchecked ideas are still waiting, so Has catalyst can hide them.',
+  ),
+  liquidityGuide: d(
+    'Liquidity',
+    'Price, share volume, and dollar-volume floors.',
+    'These chips filter the table after the scan. They default on and are shared across views.',
+  ),
+  themeFilterGuide: d(
+    'Theme',
+    'Keep names in one theme or sub-theme.',
+    'Any theme and Any sub-theme show the full list. Sub-theme options follow the chosen theme.',
+  ),
+  groupMetaLine: d(
+    'Group source',
+    'Where the industry table and its members came from.',
+    'Finviz is the live industry ranking. Updated is when that table was fetched. Membership is the snapshot date used to pick leaders.',
+    'Fallback means Finviz was down and the scan ranked industries itself. Stale means a refresh failed and the last good copy is showing.',
+  ),
+  ideasGroupBanner: d(
+    'Group results',
+    'The table is the leaders of one industry.',
+    'Rows are the top members by the selected period. Membership comes from the snapshot, and the chips can hide some of them.',
+  ),
+  ideasHiddenRows: d(
+    'Hidden rows',
+    'Some group members are off screen.',
+    'The hidden count is members that failed the current chips. Show all turns the group gates off.',
+  ),
+  ideasFinvizNote: d(
+    'Finviz performance',
+    'The group return Finviz prints for this period.',
+    'Member returns are computed from bars and can differ a little from the Finviz figure.',
+  ),
+  watchlistEmpty: d(
+    'Empty watchlist',
+    'No tickers are saved in this browser.',
+    'Type symbols in the box, or pin a row in the results table.',
+  ),
+  highlightLegend: d(
+    'Pass colours',
+    'What the green and red boxes mean.',
+    '• Active pass: the matching filter is on and this value passes it.\n• Default good: that filter is off and the value meets the scanner default.\n• Hard fail: below the 200 SMA, earnings in 0–1 days, or extended past the ADR limit.',
+  ),
+  chartCredit: d(
+    'Chart credit',
+    'The daily chart is drawn with Lightweight Charts.',
+    'Lightweight Charts by TradingView. SMA overlays are computed from these bars.',
   ),
 } as const satisfies Record<string, MetricDef>
 

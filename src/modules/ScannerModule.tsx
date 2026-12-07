@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { FiltersBar } from '../components/FiltersBar'
 import { GroupStrength } from '../components/GroupStrength'
 import { Header } from '../components/Header'
@@ -13,7 +13,9 @@ import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
 import { useResizablePanels } from '../hooks/useResizablePanels'
-import { splitReservedLeft } from '../lib/splitLayout'
+import { formatCatalystCoverage } from '../lib/scanStatsText'
+import type { TradingIdea } from '../types'
+import { InfoTip } from '../components/InfoTip'
 
 /** The original scanner view, unchanged in behaviour; now one module of the app shell. */
 export function ScannerModule() {
@@ -47,7 +49,17 @@ export function ScannerModule() {
     liquidity,
   } = useDashboard()
 
-  const { widths: panelWidths, resizeGroups, resizeWatchlist } = useResizablePanels()
+  const { widths: panelWidths, resizeGroups, resizeWatchlist, resetGroupsWidth } = useResizablePanels()
+  const [tableOrder, setTableOrder] = useState<TradingIdea[] | null>(null)
+  const onDisplayedChange = useCallback((next: TradingIdea[]) => {
+    setTableOrder((prev) => {
+      if (prev && prev.length === next.length && prev.every((row, index) => row === next[index])) {
+        return prev
+      }
+      return next
+    })
+  }, [])
+  const orderedIdeas = tableOrder ?? filteredIdeas
 
   // Same ranking as the Leading groups panel (rankGroups on the selected period).
   const selectedGroupRank = useMemo(
@@ -55,7 +67,6 @@ export function ScannerModule() {
     [selectedIdea, groups, period],
   )
 
-  const isLive = mode === 'live' && data?.source === 'live'
   const catalystMeta = groupView?.catalystMeta ?? data?.catalystMeta ?? null
   const catalystIdeas = groupView?.ideas ?? data?.ideas ?? []
   const uncheckedCatalysts = countCatalystUnchecked(catalystIdeas, filters, {
@@ -118,14 +129,16 @@ export function ScannerModule() {
             uncheckedCount={uncheckedCatalysts}
             lookupStatus={lookupStatus}
           />
-          <div className="mt-1.5 hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-terminal-dim sm:flex">
-            <span>
-              Workflow: Stage 1 liquid → deep score (all) → 200/50 SMA chips → pin.
-              {' '}
-              {catalystMeta
-                ? `Catalyst: checked ${catalystMeta.checked} of ${catalystMeta.candidates} candidates.`
-                : 'Catalyst lookup runs after the scan (48h window).'}
-            </span>
+          <div className="mt-1.5 hidden items-center gap-2 sm:flex">
+            <InfoTip
+              id="scanWorkflow"
+              extra={formatCatalystCoverage(
+                catalystMeta,
+                uncheckedCatalysts,
+                filters.hasCatalyst,
+              )}
+              label="Scan workflow"
+            />
             <ScanStatsLine data={data} />
           </div>
         </div>
@@ -134,9 +147,9 @@ export function ScannerModule() {
       <main className="mx-auto flex w-full max-w-none flex-1 flex-col p-2 sm:p-3 lg:min-h-0">
         {(loading || scanning) && !data ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 py-16 text-sm text-terminal-muted lg:py-0">
-            <span>{scanMessage || 'Scanning US market…'}</span>
-            <span className="text-xs text-terminal-dim">
-              Free-tier cold start can take 30–60s while the background scan fills the cache.
+            <span className="inline-flex items-center gap-1">
+              {scanMessage || 'Scanning US market…'}
+              <InfoTip id="scanColdStart" />
             </span>
           </div>
         ) : data ? (
@@ -159,6 +172,7 @@ export function ScannerModule() {
               variant="panel"
               label="Resize leading groups panel"
               onDelta={resizeGroups}
+              onReset={resetGroupsWidth}
             />
 
             <section className="dashboard-results flex min-w-0 flex-col lg:h-full lg:min-h-0">
@@ -208,6 +222,7 @@ export function ScannerModule() {
                 intradayRvolMeta={groupView ? null : (data.intradayRvolMeta ?? null)}
                 premarketMeta={groupView?.premarketMeta ?? data.premarketMeta ?? null}
                 scanAsOf={data.asOf}
+                onDisplayedChange={onDisplayedChange}
               />
             </section>
 
@@ -253,21 +268,16 @@ export function ScannerModule() {
       </main>
 
       <footer className="shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[9px] text-terminal-dim sm:px-4 sm:py-1.5 sm:text-[10px]">
-        {isLive
-          ? 'Live market scan · Not investment advice · Qullamaggie / Kyle-style process reference only'
-          : mode === 'demo'
-            ? 'DEMO mode · Not investment advice · Qullamaggie / Kyle-style process reference only'
-            : 'Not investment advice · Qullamaggie / Kyle-style process reference only'}
+        Not investment advice · Kyle-style reference only
       </footer>
 
       {selectedIdea ? (
         <SplitDetailSheet
           idea={selectedIdea}
-          tickers={filteredIdeas.map((idea) => idea.ticker)}
+          ideas={orderedIdeas}
           onSelectTicker={setSelectedTicker}
           onClose={() => setSelectedTicker(null)}
           source={data?.source}
-          reservedLeft={splitReservedLeft(panelWidths.groups)}
           isPinned={userWatchlist.isPinned}
           onTogglePin={userWatchlist.toggle}
           groupRank={selectedGroupRank}

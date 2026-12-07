@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { readJson, writeJson } from '../lib/persist'
 import {
   SPLIT_DEFAULT_PANEL,
+  SPLIT_LIST_DEFAULT,
+  SPLIT_LIST_WIDTH_KEY,
   SPLIT_MIN_CHART,
   SPLIT_MIN_PANEL,
   SPLIT_PANEL_WIDTH_KEY,
-  SPLIT_SHEET_WIDTH_KEY,
-  clampSheetWidth,
+  clampListPref,
+  clampListWidth,
   clampSplitWidths,
-  defaultSheetWidth,
 } from '../lib/splitLayout'
 
 const SPLIT_MINS = { chart: SPLIT_MIN_CHART, panel: SPLIT_MIN_PANEL }
@@ -27,14 +28,14 @@ function viewportWidth(): number {
 }
 
 /**
- * Desktop sheet and panel widths. Preferences persist; the rendered sizes
- * are clamped to the current viewport. Maximize is not stored here.
+ * Full-width detail view. The narrow list and the detail panel persist.
+ * Chart takes whatever width is left. `listOpen` collapses the list to 0.
  */
-export function useSplitLayout(reservedLeft: number, maximized: boolean) {
+export function useSplitLayout(listOpen: boolean) {
   const [viewport, setViewport] = useState(viewportWidth)
-  const [sheetPref, setSheetPref] = useState(() => {
-    return readWidth(SPLIT_SHEET_WIDTH_KEY) ?? defaultSheetWidth(viewportWidth(), reservedLeft)
-  })
+  const [listPref, setListPref] = useState(
+    () => readWidth(SPLIT_LIST_WIDTH_KEY) ?? SPLIT_LIST_DEFAULT,
+  )
   const [panelPref, setPanelPref] = useState(
     () => readWidth(SPLIT_PANEL_WIDTH_KEY) ?? SPLIT_DEFAULT_PANEL,
   )
@@ -46,40 +47,39 @@ export function useSplitLayout(reservedLeft: number, maximized: boolean) {
   }, [])
 
   useEffect(() => {
-    writeJson(SPLIT_SHEET_WIDTH_KEY, sheetPref)
-  }, [sheetPref])
+    writeJson(SPLIT_LIST_WIDTH_KEY, listPref)
+  }, [listPref])
 
   useEffect(() => {
     writeJson(SPLIT_PANEL_WIDTH_KEY, panelPref)
   }, [panelPref])
 
-  const sheet = maximized ? viewport : clampSheetWidth(sheetPref, viewport, reservedLeft)
-  const split = clampSplitWidths(sheet, sheet - panelPref, panelPref, SPLIT_MINS)
+  const list = clampListWidth(listPref, viewport, listOpen)
+  const rest = Math.max(0, viewport - list)
+  const split = clampSplitWidths(rest, rest - panelPref, panelPref, SPLIT_MINS)
 
-  const resizeSheetEdge = useCallback(
-    (deltaPx: number) => {
-      setSheetPref((prev) => clampSheetWidth(prev - deltaPx, window.innerWidth, reservedLeft))
-    },
-    [reservedLeft],
-  )
+  const resizeList = useCallback((deltaPx: number) => {
+    setListPref((prev) => clampListPref(prev + deltaPx))
+  }, [])
 
   const resizeDivider = useCallback(
     (deltaPx: number) => {
       setPanelPref((prev) => {
         const vp = window.innerWidth
-        const total = maximized ? vp : clampSheetWidth(sheetPref, vp, reservedLeft)
+        const shownList = clampListWidth(listPref, vp, listOpen)
+        const total = Math.max(0, vp - shownList)
         const nextPanel = prev - deltaPx
         return clampSplitWidths(total, total - nextPanel, nextPanel, SPLIT_MINS).panel
       })
     },
-    [maximized, reservedLeft, sheetPref],
+    [listOpen, listPref],
   )
 
   return {
-    sheet,
+    list,
     chart: split.chart,
     panel: split.panel,
-    resizeSheetEdge,
+    resizeList,
     resizeDivider,
   }
 }

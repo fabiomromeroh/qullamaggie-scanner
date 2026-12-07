@@ -1,3 +1,5 @@
+import { InfoTip } from './InfoTip'
+
 interface Props {
   mode: 'live' | 'demo'
   source?: 'live' | 'demo'
@@ -13,9 +15,7 @@ export function StatusBanner({ mode, source, error, scanning, scanMessage }: Pro
         <span className="rounded bg-terminal-amber px-1.5 py-0.5 font-mono font-bold tracking-wide text-terminal-bg">
           DEMO
         </span>
-        <span className="min-w-0 text-terminal-amber">
-          Explicit demo mode — seed data only, not live quotes.
-        </span>
+        <InfoTip id="statusDemoMode" />
       </div>
     )
   }
@@ -26,9 +26,8 @@ export function StatusBanner({ mode, source, error, scanning, scanMessage }: Pro
         <span className="rounded bg-terminal-blue px-1.5 py-0.5 font-mono font-bold tracking-wide text-terminal-bg">
           SCANNING
         </span>
-        <span className="min-w-0 text-terminal-muted">
-          {scanMessage || 'Scanning US market…'} Cold start on free tier can take 30–60s.
-        </span>
+        <span className="min-w-0 text-terminal-muted">{scanMessage || 'Scanning US market…'}</span>
+        <InfoTip id="statusScanWait" />
       </div>
     )
   }
@@ -49,12 +48,7 @@ export function StatusBanner({ mode, source, error, scanning, scanMessage }: Pro
       <span className="rounded bg-terminal-green px-1.5 py-0.5 font-mono font-bold tracking-wide text-terminal-bg">
         LIVE
       </span>
-      <span className="min-w-0 text-terminal-muted">
-        <span className="sm:hidden">Live market data</span>
-        <span className="hidden sm:inline">
-          Real market data via Finnhub → Yahoo (unofficial) → Stooq cascade. Catalysts fill from headlines inside 48 hours after the scan.
-        </span>
-      </span>
+      <InfoTip id="statusLiveFeed" />
     </div>
   )
 }

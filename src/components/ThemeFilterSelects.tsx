@@ -1,5 +1,6 @@
 import { subthemeOptions, withTheme, setThemeFilters } from '../lib/themeFilters'
 import { useEffectiveThemeFilters, useThemeCatalog } from '../lib/themeCatalog'
+import { InfoTip } from './InfoTip'
 
 const SELECT_CLASS =
   'min-h-8 min-w-[120px] max-w-[16rem] rounded border border-terminal-border-bright bg-terminal-bg px-2 py-1 text-[10px] text-terminal-fg outline-none focus:border-terminal-blue disabled:opacity-50 sm:min-w-[140px]'
@@ -12,12 +13,12 @@ export function ThemeFilterSelects({ className = '' }: { className?: string }) {
   const { catalog, loading, error } = useThemeCatalog()
   const filters = useEffectiveThemeFilters()
   const disabled = !catalog
-  const note = error ? `Theme data unavailable: ${error}` : loading ? 'Loading themes…' : undefined
   const subs = subthemeOptions(catalog, filters.theme)
   const themeName = (slug: string) => catalog?.themes.find((t) => t.slug === slug)?.name ?? slug
 
   return (
-    <div className={`flex flex-wrap items-end gap-2 ${className}`} data-theme-filters title={note}>
+    <div className={`flex flex-wrap items-end gap-2 ${className}`} data-theme-filters>
+      <InfoTip id="themeFilterGuide" />
       <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
         <select
           aria-label="Theme"
@@ -75,6 +76,10 @@ export function ThemeFilterSelects({ className = '' }: { className?: string }) {
           Clear
         </button>
       ) : null}
+      {loading && !catalog ? (
+        <span className="text-[10px] text-terminal-dim">Loading themes…</span>
+      ) : null}
+      {error ? <span className="text-[10px] text-terminal-red">{error}</span> : null}
     </div>
   )
 }

@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { readFreeInfoTip } from '../lib/infoTip'
 import { getMetricDef, isMetricId, type MetricId } from '../lib/metricDefinitions'
 import { dismissDelay, type DismissEvent, type TipReason } from '../lib/tooltipDismiss'
 import { placeTooltip, TOOLTIP_MAX_WIDTH } from '../lib/tooltipPosition'
@@ -38,9 +39,12 @@ function HowBody({ how }: { how: string }) {
 
 type Reason = TipReason
 
+type TipBody =
+  | { kind: 'metric'; id: MetricId; extra: string }
+  | { kind: 'free'; title: string; text: string }
+
 interface TipModel {
-  id: MetricId
-  extra: string
+  body: TipBody
   el: HTMLElement
   reason: Reason
 }
@@ -113,23 +117,31 @@ function findTrigger(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof Element)) return null
   if (target.closest('.qm-resize-handle')) return null
   if (target.closest('[data-metric-popover]')) return null
-  const el = target.closest('[data-metric]')
+  const el = target.closest('[data-metric], [data-info-tip]')
   return el instanceof HTMLElement ? el : null
 }
 
-function readTip(el: HTMLElement): { id: MetricId; extra: string } | null {
+function readTip(el: HTMLElement): TipBody | null {
+  if (el.hasAttribute('data-info-tip')) {
+    const free = readFreeInfoTip({
+      title: el.getAttribute('data-info-title'),
+      text: el.getAttribute('data-info-text'),
+    })
+    if (!free) return null
+    return { kind: 'free', title: free.title, text: free.text }
+  }
   const raw = el.getAttribute('data-metric')
   if (!raw || !isMetricId(raw)) return null
-  return { id: raw, extra: el.getAttribute('data-metric-extra') ?? '' }
+  return { kind: 'metric', id: raw, extra: el.getAttribute('data-metric-extra') ?? '' }
 }
 
 function show(el: HTMLElement, reason: Reason): void {
   if (resizing()) return
-  const data = readTip(el)
-  if (!data) return
+  const body = readTip(el)
+  if (!body) return
   cancelHide()
   cancelHover()
-  setTip({ ...data, el, reason })
+  setTip({ body, el, reason })
 }
 
 function scheduleHover(el: HTMLElement): void {
@@ -303,12 +315,17 @@ export function MetricTipRoot({ children }: { children: ReactNode }) {
     const el = model?.el
     if (!el) return
     const previous = el.getAttribute('aria-describedby')
+    const hadExpanded = el.hasAttribute('aria-expanded')
+    const prevExpanded = el.getAttribute('aria-expanded')
     el.setAttribute('aria-describedby', TOOLTIP_ID)
+    el.setAttribute('aria-expanded', 'true')
     return () => {
       if (el.getAttribute('aria-describedby') === TOOLTIP_ID) {
         if (previous) el.setAttribute('aria-describedby', previous)
         else el.removeAttribute('aria-describedby')
       }
+      if (hadExpanded) el.setAttribute('aria-expanded', prevExpanded ?? 'false')
+      else el.removeAttribute('aria-expanded')
     }
   }, [model])
 
@@ -338,9 +355,9 @@ export function MetricTipRoot({ children }: { children: ReactNode }) {
     }
   }, [model])
 
-  const def = model ? getMetricDef(model.id) : null
+  const def = model?.body.kind === 'metric' ? getMetricDef(model.body.id) : null
   const pop =
-    model && def && typeof document !== 'undefined'
+    model && (def || model.body.kind === 'free') && typeof document !== 'undefined'
       ? createPortal(
           <div
             ref={popRef}
@@ -357,16 +374,33 @@ export function MetricTipRoot({ children }: { children: ReactNode }) {
             }}
             className="pointer-events-none max-h-72 w-max overflow-y-auto rounded-md border border-terminal-border-bright bg-terminal-elevated px-2.5 py-2 text-left shadow-[0_8px_24px_rgb(0_0_0/0.45)]"
           >
-            <div className="text-[12px] font-semibold leading-snug text-terminal-fg">{def.label}</div>
-            <div className="mt-0.5 text-[11px] leading-snug text-terminal-muted">{def.short}</div>
-            <HowBody how={def.how} />
-            {def.notes ? (
-              <p className="mt-1 text-[11px] leading-snug text-terminal-dim">{def.notes}</p>
-            ) : null}
-            {model.extra ? (
-              <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] leading-snug text-terminal-amber">
-                {model.extra}
-              </p>
+            {model.body.kind === 'free' ? (
+              <>
+                {model.body.title ? (
+                  <div className="text-[12px] font-semibold leading-snug text-terminal-fg">
+                    {model.body.title}
+                  </div>
+                ) : null}
+                {model.body.text ? (
+                  <p className="mt-1 whitespace-pre-wrap text-[12px] leading-snug text-terminal-fg">
+                    {model.body.text}
+                  </p>
+                ) : null}
+              </>
+            ) : def ? (
+              <>
+                <div className="text-[12px] font-semibold leading-snug text-terminal-fg">{def.label}</div>
+                <div className="mt-0.5 text-[11px] leading-snug text-terminal-muted">{def.short}</div>
+                <HowBody how={def.how} />
+                {def.notes ? (
+                  <p className="mt-1 text-[11px] leading-snug text-terminal-dim">{def.notes}</p>
+                ) : null}
+                {model.body.extra ? (
+                  <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] leading-snug text-terminal-amber">
+                    {model.body.extra}
+                  </p>
+                ) : null}
+              </>
             ) : null}
           </div>,
           document.body,

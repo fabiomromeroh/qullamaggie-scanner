@@ -10,17 +10,17 @@ import {
   SEARCH_POOL_NOTE,
   searchQuery,
 } from '../lib/ideaFilters'
-import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
+import { formatCatalystCoverage } from '../lib/scanStatsText'
+import type { MetricId } from '../lib/metricDefinitions'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { countActiveThemeFilters } from '../lib/themeFilters'
+import { InfoTip } from './InfoTip'
 import { LiquidityFilterBar } from './LiquidityFilterBar'
 import { ThemeFilterSelects } from './ThemeFilterSelects'
-import { MetricTip } from './MetricTip'
 
 const FILTERS_EXPAND_KEY = 'qm-filters-expanded'
 
-const CHIP =
-  'flex min-h-8 cursor-help items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px]'
+const CHIP = 'flex min-h-8 items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px]'
 
 function chipClass(on: boolean, tone: 'green' | 'blue' | 'amber' | 'purple' | 'red' | 'gold' | 'goldBright' | 'goldLite' = 'green'): string {
   if (!on) return `${CHIP} border-terminal-border bg-terminal-bg text-terminal-dim`
@@ -40,10 +40,21 @@ function earningsLabel(status: EarningsStatus): string {
   return 'Avoid'
 }
 
-function FilterGroup({ label, children }: { label: string; children: ReactNode }) {
+function FilterGroup({
+  label,
+  tip,
+  children,
+}: {
+  label: string
+  tip?: MetricId
+  children: ReactNode
+}) {
   return (
     <div className="flex flex-col gap-0.5" data-filter-group={label}>
-      <span className="text-[10px] uppercase tracking-wide text-terminal-dim">{label}</span>
+      <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-terminal-dim">
+        {label}
+        {tip ? <InfoTip id={tip} /> : null}
+      </span>
       <div className="flex flex-wrap items-center gap-1">{children}</div>
     </div>
   )
@@ -63,15 +74,18 @@ function CheckChip({
   tone?: 'green' | 'gold' | 'goldBright' | 'goldLite'
 }) {
   return (
-    <label {...metricTipAttrs(id)} className={chipClass(checked, tone)}>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="accent-terminal-green"
-      />
-      <span>{label}</span>
-    </label>
+    <span className="inline-flex items-center gap-0.5">
+      <label className={chipClass(checked, tone)}>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="accent-terminal-green"
+        />
+        <span>{label}</span>
+      </label>
+      <InfoTip id={id} />
+    </span>
   )
 }
 
@@ -167,11 +181,8 @@ export function FiltersBar({
 
   const filterBody = (
     <div className="flex max-h-[50vh] flex-wrap items-end gap-2 overflow-y-auto overscroll-contain sm:max-h-none sm:gap-3">
-      <FilterGroup label="Search">
-        <label
-          {...metricTipAttrs('filterSearch')}
-          className="flex min-w-[8rem] cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim"
-        >
+      <FilterGroup label="Search" tip="filterSearch">
+        <label className="flex min-w-[8rem] flex-col gap-0.5 text-[10px] text-terminal-dim">
           <input
             value={filters.search}
             onChange={(e) => onChange({ ...filters, search: e.target.value })}
@@ -182,8 +193,8 @@ export function FiltersBar({
         </label>
       </FilterGroup>
 
-      <FilterGroup label="Group">
-        <label {...metricTipAttrs('filterGroup')} className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim">
+      <FilterGroup label="Group" tip="filterGroup">
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <select
             value={filters.groupId ?? ''}
             aria-label="Group"
@@ -199,12 +210,7 @@ export function FiltersBar({
           </select>
         </label>
         {filters.groupId ? (
-          <button
-            type="button"
-            {...metricTipAttrs('filterGroup')}
-            className={chipClass(false)}
-            onClick={clearGroup}
-          >
+          <button type="button" className={chipClass(false)} onClick={clearGroup}>
             Clear group
           </button>
         ) : null}
@@ -215,8 +221,11 @@ export function FiltersBar({
       </FilterGroup>
 
       <FilterGroup label="Numeric">
-        <label {...metricTipAttrs('filterMinRvol')} className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim">
-          Min RVOL
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+          <span className="inline-flex items-center gap-1">
+            Min RVOL
+            <InfoTip id="filterMinRvol" />
+          </span>
           <input
             type="number"
             min={0}
@@ -227,11 +236,11 @@ export function FiltersBar({
             className="w-16 rounded border border-terminal-border-bright bg-terminal-bg px-2 py-1 font-mono text-xs text-terminal-fg outline-none focus:border-terminal-blue sm:w-20"
           />
         </label>
-        <label
-          {...metricTipAttrs('filterMinDollarVol')}
-          className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim"
-        >
-          Min DolVol
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+          <span className="inline-flex items-center gap-1">
+            Min DolVol
+            <InfoTip id="filterMinDollarVol" />
+          </span>
           <span className="flex items-center gap-1">
             <span>$</span>
             <input
@@ -252,11 +261,11 @@ export function FiltersBar({
             <span>M</span>
           </span>
         </label>
-        <label
-          {...metricTipAttrs('filterMaxPctFromHigh')}
-          className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim"
-        >
-          Near highs ≤
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+          <span className="inline-flex items-center gap-1">
+            Near highs ≤
+            <InfoTip id="filterMaxPctFromHigh" />
+          </span>
           <select
             value={filters.maxPctFromHigh ?? ''}
             aria-label="Near highs ≤"
@@ -276,11 +285,11 @@ export function FiltersBar({
             ))}
           </select>
         </label>
-        <label
-          {...metricTipAttrs('filterMaxExtensionAdr50')}
-          className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim"
-        >
-          Max ADR extension from 50 SMA
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+          <span className="inline-flex items-center gap-1">
+            Max ADR extension from 50 SMA
+            <InfoTip id="filterMaxExtensionAdr50" />
+          </span>
           <select
             value={filters.maxExtensionAdr50 ?? ''}
             aria-label="Max ADR extension from 50 SMA"
@@ -300,11 +309,11 @@ export function FiltersBar({
             ))}
           </select>
         </label>
-        <label
-          {...metricTipAttrs('filterMinAdrPct')}
-          className="flex cursor-help flex-col gap-0.5 text-[10px] text-terminal-dim"
-        >
-          ADR%
+        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+          <span className="inline-flex items-center gap-1">
+            ADR%
+            <InfoTip id="filterMinAdrPct" />
+          </span>
           <select
             value={filters.minAdrPct ?? ''}
             aria-label="Min ADR%"
@@ -347,35 +356,35 @@ export function FiltersBar({
           const on = filters.earningsStatuses.includes(s)
           const tone = s === 'avoid' ? 'red' : s === 'alert' ? 'amber' : 'green'
           return (
-            <button
-              key={s}
-              type="button"
-              onClick={() => toggleEarnings(s)}
-              {...metricTipAttrs(s === 'avoid' ? 'earningsAvoid' : s === 'alert' ? 'earningsAlert' : 'earningsClear')}
-              className={chipClass(on, tone)}
-            >
-              {earningsLabel(s)}
-            </button>
+            <span key={s} className="inline-flex items-center gap-0.5">
+              <button type="button" onClick={() => toggleEarnings(s)} className={chipClass(on, tone)}>
+                {earningsLabel(s)}
+              </button>
+              <InfoTip
+                id={s === 'avoid' ? 'earningsAvoid' : s === 'alert' ? 'earningsAlert' : 'earningsClear'}
+              />
+            </span>
           )
         })}
       </FilterGroup>
 
       <FilterGroup label="Other">
-        <label {...metricTipAttrs('hasCatalyst')} className={chipClass(filters.hasCatalyst, 'green')}>
-          <input
-            type="checkbox"
-            checked={filters.hasCatalyst}
-            onChange={(e) => onChange({ ...filters, hasCatalyst: e.target.checked })}
-            className="accent-terminal-green"
-          />
-          <span>Has catalyst</span>
-        </label>
+        <span className="inline-flex items-center gap-0.5">
+          <label className={chipClass(filters.hasCatalyst, 'green')}>
+            <input
+              type="checkbox"
+              checked={filters.hasCatalyst}
+              onChange={(e) => onChange({ ...filters, hasCatalyst: e.target.checked })}
+              className="accent-terminal-green"
+            />
+            <span>Has catalyst</span>
+          </label>
+          <InfoTip id="hasCatalyst" />
+        </span>
       </FilterGroup>
 
       {searchQuery(filters) ? (
-        <p className="w-full text-[10px] text-terminal-dim" {...metricTipAttrs('searchOverride')}>
-          {SEARCH_POOL_NOTE}
-        </p>
+        <InfoTip id="searchOverride" extra={SEARCH_POOL_NOTE} label="Search pool" />
       ) : null}
       {lookupStatus?.state === 'loading' ? (
         <p className="w-full text-[10px] text-terminal-dim">Looking up {lookupStatus.symbol}…</p>
@@ -383,15 +392,17 @@ export function FiltersBar({
         <p className="w-full text-[10px] text-terminal-dim">{lookupStatus.symbol} not found</p>
       ) : null}
 
-      {catalystMeta ? (
-        <p className="w-full text-[10px] text-terminal-dim" data-catalyst-coverage>
-          Catalyst: checked {catalystMeta.checked} of {catalystMeta.candidates} candidates
-          {filters.hasCatalyst && uncheckedCount > 0 ? ` · ${uncheckedCount} ideas not yet checked` : ''}
-        </p>
-      ) : filters.hasCatalyst && uncheckedCount > 0 ? (
-        <p className="w-full text-[10px] text-terminal-dim" data-catalyst-coverage>
-          {uncheckedCount} ideas not yet checked
-        </p>
+      {catalystMeta || (filters.hasCatalyst && uncheckedCount > 0) ? (
+        <span
+          className="inline-flex items-center gap-1 font-mono text-[10px] text-terminal-dim"
+          data-catalyst-coverage
+        >
+          {catalystMeta ? `${catalystMeta.checked}/${catalystMeta.candidates}` : uncheckedCount}
+          <InfoTip
+            id="catalystCoverage"
+            extra={formatCatalystCoverage(catalystMeta, uncheckedCount, filters.hasCatalyst)}
+          />
+        </span>
       ) : null}
     </div>
   )
@@ -418,47 +429,44 @@ export function FiltersBar({
             <ChevronDown className="h-4 w-4 shrink-0 text-terminal-dim" />
           )}
         </button>
-        <MetricTip id="filterActiveCount" className="shrink-0 font-mono text-[10px] normal-case tracking-normal text-terminal-dim">
-          {activeCount} active
-        </MetricTip>
+        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-terminal-dim">
+          {activeCount}
+          <InfoTip id="filterActiveCount" />
+        </span>
         {expanded ? (
-          <button
-            type="button"
-            {...metricTipAttrs('filterReset')}
-            className="shrink-0 cursor-help px-2 text-[10px] text-terminal-dim hover:text-terminal-blue"
-            onClick={reset}
-          >
-            Reset
-          </button>
+          <span className="inline-flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              className="px-2 text-[10px] text-terminal-dim hover:text-terminal-blue"
+              onClick={reset}
+            >
+              Reset
+            </button>
+            <InfoTip id="filterReset" />
+          </span>
         ) : null}
       </div>
 
       <div className={`hidden items-center justify-between md:flex ${dense ? 'mb-1' : 'mb-2'}`}>
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-terminal-muted">
+        <h2 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-terminal-muted">
           Filters
-          <MetricTip id="filterActiveCount" className="ml-1.5 font-mono text-[10px] normal-case tracking-normal text-terminal-dim">
-            {activeCount} active
-          </MetricTip>
+          <InfoTip id="filterBarGuide" extra={ABOVE_200_DMA_TOOLTIP} />
+          <span className="inline-flex items-center gap-1 font-mono text-[10px] font-normal normal-case tracking-normal text-terminal-dim">
+            {activeCount}
+            <InfoTip id="filterActiveCount" />
+          </span>
         </h2>
-        <button
-          type="button"
-          {...metricTipAttrs('filterReset')}
-          className="cursor-help text-[10px] text-terminal-dim hover:text-terminal-blue"
-          onClick={reset}
-        >
-          Reset
-        </button>
+        <span className="inline-flex items-center gap-0.5">
+          <button
+            type="button"
+            className="text-[10px] text-terminal-dim hover:text-terminal-blue"
+            onClick={reset}
+          >
+            Reset
+          </button>
+          <InfoTip id="filterReset" />
+        </span>
       </div>
-
-      {!dense ? (
-        <p className="mb-2 hidden text-[10px] text-terminal-dim md:block">
-          <span className="font-mono text-terminal-green">{ABOVE_200_DMA_LABEL}</span> is on by
-          default. {ABOVE_200_DMA_TOOLTIP} &gt; 50 SMA starts on in the normal scan and off in
-          group view. &gt; 10/20 SMA and Tight consolidation start off. Surfer badges, stage,
-          and setup type stay on each row. Liquidity chips (Price &gt; $5, Avg vol &gt; 100K,
-          $Vol &gt; $20M) default on and stay visible.
-        </p>
-      ) : null}
 
       <LiquidityFilterBar className={dense ? 'mb-1' : 'mb-2'} />
 

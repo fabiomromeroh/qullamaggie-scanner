@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 import {
   normalizeTickerList,
@@ -38,4 +40,25 @@ test('stepTickerIndex starts at an edge when the current ticker is not in the li
   assert.deepEqual(tickerNamesMap([{ ticker: 'aaa', name: 'Alpha' }, { ticker: 'BBB' }]), {
     AAA: 'Alpha',
   })
+})
+
+test('the full-width detail list steps in displayed order and leaves the table mounted', () => {
+  const root = process.cwd()
+  const sheet = readFileSync(resolve(root, 'src/components/SplitDetailSheet.tsx'), 'utf8')
+  const scanner = readFileSync(resolve(root, 'src/modules/ScannerModule.tsx'), 'utf8')
+  const table = readFileSync(resolve(root, 'src/components/IdeasTable.tsx'), 'utf8')
+  assert.match(sheet, /stepTickerIndex/)
+  assert.match(sheet, /qm-split-list/)
+  assert.match(sheet, /formatNarrowRow/)
+  assert.match(sheet, /data-idea-ticker/)
+  assert.match(sheet, /Hide ticker list/)
+  assert.doesNotMatch(sheet, /reservedLeft/)
+  assert.doesNotMatch(sheet, /Maximize/)
+  assert.match(table, /onDisplayedChange\?\.\(shown\)/)
+  assert.match(scanner, /ideas=\{orderedIdeas\}/)
+  assert.match(scanner, /onDisplayedChange=\{onDisplayedChange\}/)
+  assert.match(scanner, /<IdeasTable/)
+  const tableAt = scanner.indexOf('<IdeasTable')
+  const sheetAt = scanner.indexOf('<SplitDetailSheet')
+  assert.ok(tableAt > 0 && sheetAt > tableAt)
 })
