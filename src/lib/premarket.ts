@@ -20,11 +20,15 @@ import type { TradingIdea } from '../types'
 import { etParts, isRegularSession } from './rvolTod'
 
 export const PREMARKET_CONFIG = {
-  /** Cache TTL while the scan is inside 04:00–09:30 ET on a trading day. */
+  /**
+   * Cache TTL while the scan is inside 04:00–09:30 ET on a trading day, for a
+   * quote that already has a clock-session print. 90s refreshes those names
+   * without putting them back in front of names that have not printed yet.
+   */
   liveTtlMs: 90_000,
   /** Cache TTL once that session's pre-market numbers are final. */
   finalTtlMs: 6 * 60 * 60 * 1000,
-  /** Worker count for the enrichWithPremarket helper. The background warm uses 2. */
+  /** Worker count for the enrichWithPremarket helper. The background warm uses PREMARKET_WARM. */
   concurrency: 5,
   /** Pause between Yahoo/Nasdaq calls so a scan does not burst the hosts. */
   gapMs: 100,
@@ -111,10 +115,9 @@ export interface PremarketIdeaFields {
 
 export interface PremarketQuote extends PremarketIdeaFields {
   /**
-   * True when Nasdaq volume was kept even though Yahoo showed no pre-market
-   * bars. pmSessionDate is then the clock's latest trading day whose
-   * pre-market has started. The Nasdaq payload does not include a date, so
-   * this attribution is an assumption.
+   * Kept so older rows still parse. assemblePremarket no longer sets this.
+   * Nasdaq volume is attached only when Yahoo has a print for the clock
+   * session. A Nasdaq-only volume is left blank instead of dated from the clock.
    */
   volumeDateAssumed: boolean
 }
@@ -228,6 +231,37 @@ export function clockPmSessionDate(epochMs: number): string {
   return previousTradingDay(parts.date)
 }
 
+/** True on a trading day at or after 04:00 ET, when the clock session is today's date. */
+export function clockSessionIsToday(nowMs: number): boolean {
+  if (typeof nowMs !== 'number' || !Number.isFinite(nowMs) || nowMs <= 0) return false
+  return clockPmSessionDate(nowMs) === etParts(nowMs).date
+}
+
+/**
+ * True when the quote's pre-market session is the session the clock is on.
+ * Before 04:00, on a weekend, or on a holiday, that session is the previous
+ * trading day, so Friday's print still matches.
+ */
+export function quoteMatchesClockSession(
+  quote: { pmSessionDate?: string | null },
+  nowMs: number,
+): boolean {
+  if (!quote.pmSessionDate || typeof nowMs !== 'number' || !Number.isFinite(nowMs) || nowMs <= 0) return false
+  return quote.pmSessionDate === clockPmSessionDate(nowMs)
+}
+
+/**
+ * During today's session a prior-session print must not be shown or counted.
+ * Outside that window the clock session is the previous trading day, so the
+ * last completed print is the one to show.
+ */
+export function hidesPriorSessionPrint(
+  quote: { pmSessionDate?: string | null },
+  nowMs: number,
+): boolean {
+  return clockSessionIsToday(nowMs) && !quoteMatchesClockSession(quote, nowMs)
+}
+
 /** True once 09:30 ET on `sessionDate` is in the past relative to `nowMs`. */
 export function regularOpenHasPassed(sessionDate: string, nowMs: number): boolean {
   const now = etParts(nowMs)
@@ -294,9 +328,10 @@ export function regularSessionOpen(bars: readonly YahooPmBar[], sessionDate: str
 /**
  * Build one symbol's pre-market quote from bars already in hand.
  * `nasdaqVolume` is attached only when the Yahoo PM session date equals the
- * clock session date (the session Nasdaq's undated volume belongs to).
- * When Yahoo has no PM bars and Nasdaq returned a volume, the volume is kept
- * and dated from the clock (`volumeDateAssumed`).
+ * clock session date. Nasdaq's payload has no date, so a volume with no
+ * clock-session Yahoo print is dropped. `volumeDateAssumed` stays false.
+ * A prior-session print is kept on the quote (so the session date is honest)
+ * and blanked for display while the clock session is today.
  */
 export function assemblePremarket(input: {
   nowMs: number
@@ -307,24 +342,14 @@ export function assemblePremarket(input: {
   const now = etParts(input.nowMs)
   const clockDate = clockPmSessionDate(input.nowMs)
   const pmPrint = input.chartBars ? latestPmPrint(input.chartBars) : null
-  const yahooDate = pmPrint?.date ?? null
+  if (!pmPrint) return emptyPremarketQuote()
 
-  let pmSessionDate: string | null = null
-  const pmPrice = pmPrint ? round2(pmPrint.price) : null
-  const pmAsOf = pmPrint?.asOf ?? null
-  let pmVolume: number | null = null
-  let volumeDateAssumed = false
-
-  if (yahooDate) {
-    pmSessionDate = yahooDate
-    if (yahooDate === clockDate && input.nasdaqVolume != null) pmVolume = input.nasdaqVolume
-  } else if (input.nasdaqVolume != null) {
-    pmSessionDate = clockDate
-    pmVolume = input.nasdaqVolume
-    volumeDateAssumed = true
-  }
-
-  if (pmSessionDate == null) return emptyPremarketQuote()
+  const pmSessionDate = pmPrint.date
+  const pmPrice = round2(pmPrint.price)
+  const pmAsOf = pmPrint.asOf
+  const pmVolume =
+    pmSessionDate === clockDate && input.nasdaqVolume != null ? input.nasdaqVolume : null
+  const volumeDateAssumed = false
 
   const prior = priorRegularClose(input.dailyBars, pmSessionDate)
   const pmGapPct =
@@ -512,27 +537,112 @@ export function premarketPollDelayMs(
   return null
 }
 
+export interface VisiblePremarket {
+  pmPrice: number | null
+  pmGapPct: number | null
+  pmVolume: number | null
+  pmSessionDate: string | null
+  pmAsOf: number | null
+  pmLive: boolean | null
+  openGapPct: number | null
+  openGapDate: string | null
+  /** "Live", "Last session", or null when the pre-market row is blank. */
+  sessionLabel: 'Live' | 'Last session' | null
+}
+
+/**
+ * Fields safe to show for this clock. On a trading day at or after 04:00 ET,
+ * a prior-session gap, price, or volume is blank. Before 04:00, on a weekend,
+ * or on a holiday, the last completed session stays visible.
+ */
+export function visiblePremarket(idea: PremarketIdeaFields, nowMs: number): VisiblePremarket {
+  if (hidesPriorSessionPrint(idea, nowMs)) {
+    const today = etParts(nowMs).date
+    const openToday = idea.openGapDate === today ? finiteNumber(idea.openGapPct) : null
+    return {
+      pmPrice: null,
+      pmGapPct: null,
+      pmVolume: null,
+      pmSessionDate: null,
+      pmAsOf: null,
+      pmLive: null,
+      openGapPct: openToday,
+      openGapDate: openToday != null ? today : null,
+      sessionLabel: null,
+    }
+  }
+  return {
+    pmPrice: finiteNumber(idea.pmPrice),
+    pmGapPct: finiteNumber(idea.pmGapPct),
+    pmVolume: finiteNumber(idea.pmVolume),
+    pmSessionDate: idea.pmSessionDate,
+    pmAsOf: typeof idea.pmAsOf === 'number' && Number.isFinite(idea.pmAsOf) ? idea.pmAsOf : null,
+    pmLive: idea.pmLive,
+    openGapPct: finiteNumber(idea.openGapPct),
+    openGapDate: idea.openGapDate,
+    sessionLabel: idea.pmLive === true ? 'Live' : idea.pmLive === false ? 'Last session' : null,
+  }
+}
+
+/** Copy the clock-visible pre-market fields onto an idea. Raw cache quotes stay unchanged. */
+export function applyVisiblePremarket<T extends PremarketIdeaFields>(
+  idea: T,
+  quote: PremarketQuote | null,
+  nowMs: number,
+): T {
+  const visible = quote ? visiblePremarket(quote, nowMs) : null
+  const fields: PremarketIdeaFields = visible
+    ? {
+        pmGapPct: visible.pmGapPct,
+        pmPrice: visible.pmPrice,
+        pmVolume: visible.pmVolume,
+        pmSessionDate: visible.pmSessionDate,
+        pmAsOf: visible.pmAsOf,
+        pmLive: visible.pmLive,
+        openGapPct: visible.openGapPct,
+        openGapDate: visible.openGapDate,
+      }
+    : emptyPremarketFields()
+  return { ...idea, ...fields }
+}
+
+/**
+ * Lower median of finite samples. Empty input is null.
+ * The warm log uses this for per-host call times.
+ */
+export function durationP50(samples: readonly number[]): number | null {
+  const finite: number[] = []
+  for (const sample of samples) {
+    if (typeof sample === 'number' && Number.isFinite(sample)) finite.push(sample)
+  }
+  if (!finite.length) return null
+  finite.sort((a, b) => a - b)
+  return finite[Math.floor((finite.length - 1) / 2)] ?? null
+}
+
 /**
  * Which gap the Gap column shows.
  * `nowMs` is the server clock from premarketMeta.asOf (or the scan asOf), not Date.now().
  * Live "PM" only while that clock is still inside the session's pre-market window.
+ * A prior-session print is blank once today's session has started.
  */
 export function gapCell(idea: PremarketIdeaFields, nowMs: number): GapCellModel {
-  const pm = finiteNumber(idea.pmGapPct)
-  const open = finiteNumber(idea.openGapPct)
+  const visible = visiblePremarket(idea, nowMs)
+  const pm = visible.pmGapPct
+  const open = visible.openGapPct
   const today = etParts(nowMs).date
   const live =
-    idea.pmLive === true &&
+    visible.pmLive === true &&
     isPremarketWindow(nowMs) &&
-    idea.pmSessionDate != null &&
-    idea.pmSessionDate === today
+    visible.pmSessionDate != null &&
+    visible.pmSessionDate === today
 
   if (live && pm != null) return { value: pm, chip: 'PM', muted: false }
-  if (isRegularSession(nowMs) && open != null && idea.openGapDate === today) {
+  if (isRegularSession(nowMs) && open != null && visible.openGapDate === today) {
     return { value: open, chip: 'open', muted: false }
   }
   if (pm != null) {
-    const weekday = idea.pmSessionDate ? weekdayAbbrev(idea.pmSessionDate) : ''
+    const weekday = visible.pmSessionDate ? weekdayAbbrev(visible.pmSessionDate) : ''
     return { value: pm, chip: weekday ? `PM ${weekday}` : 'PM', muted: true }
   }
   return { value: null, chip: null, muted: false }
@@ -546,17 +656,18 @@ export interface PmVolCellModel {
 }
 
 export function pmVolCell(idea: PremarketIdeaFields, nowMs: number): PmVolCellModel {
-  const volume = finiteNumber(idea.pmVolume)
+  const visible = visiblePremarket(idea, nowMs)
+  const volume = visible.pmVolume
   if (volume == null) return { volume: null, weekday: null, muted: false }
   const today = etParts(nowMs).date
   const live =
-    idea.pmLive === true &&
+    visible.pmLive === true &&
     isPremarketWindow(nowMs) &&
-    idea.pmSessionDate != null &&
-    idea.pmSessionDate === today
+    visible.pmSessionDate != null &&
+    visible.pmSessionDate === today
   return {
     volume,
-    weekday: live || !idea.pmSessionDate ? null : weekdayAbbrev(idea.pmSessionDate) || null,
+    weekday: live || !visible.pmSessionDate ? null : weekdayAbbrev(visible.pmSessionDate) || null,
     muted: !live,
   }
 }
@@ -625,8 +736,8 @@ export function sortByPremarket<T extends PremarketIdeaFields>(
 ): T[] {
   const indexed = ideas.map((idea, index) => ({ idea, index }))
   indexed.sort((a, b) => {
-    const av = key === 'gap' ? gapCell(a.idea, nowMs).value : finiteNumber(a.idea.pmVolume)
-    const bv = key === 'gap' ? gapCell(b.idea, nowMs).value : finiteNumber(b.idea.pmVolume)
+    const av = key === 'gap' ? gapCell(a.idea, nowMs).value : pmVolCell(a.idea, nowMs).volume
+    const bv = key === 'gap' ? gapCell(b.idea, nowMs).value : pmVolCell(b.idea, nowMs).volume
     const cmp = compareNullsLast(av, bv, dir)
     if (cmp !== 0) return cmp
     return a.index - b.index

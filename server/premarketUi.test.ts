@@ -12,6 +12,7 @@ import {
   formatShareCount,
   gapCell,
   pmVolCell,
+  visiblePremarket,
   premarketClockMs,
   premarketPollDelayMs,
   rvolDailyReason,
@@ -79,8 +80,19 @@ test('metric registry describes pre-market fields and the daily RVOL label', () 
   assert.match(rvol, /16:00/)
 })
 
-test('Gap chip is PM while live, open during the cash session, and PM Fri otherwise', () => {
+test('Gap chip is PM while live, open during the cash session, and PM Fri only off today\'s session', () => {
   const liveNow = etMs(2026, 12, 7, 8, 0)
+  const fridayDuringMonday = idea({
+    ticker: 'NVDA',
+    pmLive: false,
+    pmGapPct: 4,
+    pmPrice: 104,
+    pmVolume: 1_400_000,
+    pmSessionDate: '2026-12-04',
+    pmAsOf: etMs(2026, 12, 4, 8, 0),
+    openGapPct: 2,
+    openGapDate: '2026-12-04',
+  })
   const live = gapCell(
     idea({
       ticker: 'NVDA',
@@ -107,20 +119,35 @@ test('Gap chip is PM while live, open during the cash session, and PM Fri otherw
   )
   assert.deepEqual(opened, { value: 3.25, chip: 'open', muted: false })
 
-  const staleLiveFlag = gapCell(
+  const staleLiveFlag = gapCell(fridayDuringMonday, regularNow)
+  assert.deepEqual(staleLiveFlag, { value: null, chip: null, muted: false })
+  assert.deepEqual(gapCell(fridayDuringMonday, liveNow), { value: null, chip: null, muted: false })
+  assert.deepEqual(gapCell(fridayDuringMonday, etMs(2026, 12, 7, 4, 0)), { value: null, chip: null, muted: false })
+  assert.deepEqual(pmVolCell(fridayDuringMonday, liveNow), { volume: null, weekday: null, muted: false })
+  const hidden = visiblePremarket(fridayDuringMonday, liveNow)
+  assert.equal(hidden.pmPrice, null)
+  assert.equal(hidden.pmGapPct, null)
+  assert.equal(hidden.pmVolume, null)
+  assert.equal(hidden.pmSessionDate, null)
+  assert.equal(hidden.pmAsOf, null)
+  assert.equal(hidden.sessionLabel, null)
+  assert.equal(hidden.openGapPct, null)
+  const shownLive = visiblePremarket(
     idea({
       ticker: 'NVDA',
       pmLive: true,
       pmGapPct: 5,
-      pmSessionDate: '2026-12-04',
-      openGapPct: 2,
-      openGapDate: '2026-12-04',
+      pmPrice: 105,
+      pmVolume: 952_737,
+      pmSessionDate: '2026-12-07',
+      pmAsOf: liveNow,
     }),
-    regularNow,
+    liveNow,
   )
-  assert.equal(staleLiveFlag.chip, 'PM Fri')
-  assert.equal(staleLiveFlag.muted, true)
-  assert.equal(staleLiveFlag.value, 5)
+  assert.equal(shownLive.pmGapPct, 5)
+  assert.equal(shownLive.pmPrice, 105)
+  assert.equal(shownLive.pmVolume, 952_737)
+  assert.equal(shownLive.sessionLabel, 'Live')
 
   const fridayAfterClose = etMs(2026, 12, 4, 17, 0)
   const afterHours = gapCell(
@@ -205,7 +232,7 @@ test('daily RVOL is labelled prev from the scan timestamp, and sorts keep nulls 
   assert.match(RVOL_DAILY_TOOLTIP, /Last session's RVOL/)
   assert.match(RVOL_DAILY_TOOLTIP, /09:30-16:00 ET/)
 
-  const now = etMs(2026, 12, 6, 12, 0)
+  const weekendNow = etMs(2026, 12, 6, 12, 0)
   const rows = [
     idea({ ticker: 'NULL', pmGapPct: null, pmVolume: null }),
     idea({ ticker: 'LOW', pmGapPct: 1, pmVolume: 10, pmSessionDate: '2026-12-04', pmLive: false }),
@@ -213,20 +240,32 @@ test('daily RVOL is labelled prev from the scan timestamp, and sorts keep nulls 
     idea({ ticker: 'ALSO', pmGapPct: null, pmVolume: null }),
   ]
   assert.deepEqual(
-    sortByPremarket(rows, 'gap', 'desc', now).map((row) => row.ticker),
+    sortByPremarket(rows, 'gap', 'desc', weekendNow).map((row) => row.ticker),
     ['HIGH', 'LOW', 'NULL', 'ALSO'],
   )
   assert.deepEqual(
-    sortByPremarket(rows, 'gap', 'asc', now).map((row) => row.ticker),
+    sortByPremarket(rows, 'gap', 'asc', weekendNow).map((row) => row.ticker),
     ['LOW', 'HIGH', 'NULL', 'ALSO'],
   )
   assert.deepEqual(
-    sortByPremarket(rows, 'pmVol', 'desc', now).map((row) => row.ticker),
+    sortByPremarket(rows, 'pmVol', 'desc', weekendNow).map((row) => row.ticker),
     ['HIGH', 'LOW', 'NULL', 'ALSO'],
   )
   assert.deepEqual(
-    sortByPremarket(rows, 'pmVol', 'asc', now).map((row) => row.ticker),
+    sortByPremarket(rows, 'pmVol', 'asc', weekendNow).map((row) => row.ticker),
     ['LOW', 'HIGH', 'NULL', 'ALSO'],
+  )
+  const mondayRows = [
+    idea({ ticker: 'FRI', pmGapPct: 9, pmVolume: 90, pmSessionDate: '2026-12-04', pmLive: false }),
+    idea({ ticker: 'TODAY', pmGapPct: 2, pmVolume: 20, pmSessionDate: '2026-12-07', pmLive: true }),
+  ]
+  assert.deepEqual(
+    sortByPremarket(mondayRows, 'gap', 'desc', etMs(2026, 12, 7, 8, 0)).map((row) => row.ticker),
+    ['TODAY', 'FRI'],
+  )
+  assert.deepEqual(
+    sortByPremarket(mondayRows, 'pmVol', 'desc', etMs(2026, 12, 7, 8, 0)).map((row) => row.ticker),
+    ['TODAY', 'FRI'],
   )
 
   assert.equal(PREMARKET_POLL_MS.warming, 25_000)

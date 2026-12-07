@@ -13,6 +13,7 @@ import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
 import { useResizablePanels } from '../hooks/useResizablePanels'
+import { premarketClockMs } from '../lib/premarket'
 import { formatCatalystCoverage } from '../lib/scanStatsText'
 import type { TradingIdea } from '../types'
 import { InfoTip } from '../components/InfoTip'
@@ -284,6 +285,7 @@ export function ScannerModule() {
           intradayRvolMeta={groupView ? null : (data?.intradayRvolMeta ?? null)}
           filters={filters}
           liquidity={liquidity}
+          premarketNowMs={premarketClockMs(groupView?.premarketMeta ?? data?.premarketMeta ?? null, data?.asOf)}
         />
       ) : null}
     </div>

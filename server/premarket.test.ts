@@ -6,7 +6,9 @@ import {
   PREMARKET_CONFIG,
   assemblePremarket,
   clockPmSessionDate,
+  durationP50,
   emptyPremarketFields,
+  emptyPremarketQuote,
   isPremarketWindow,
   latestPmPrint,
   nasdaqSymbolSupported,
@@ -27,6 +29,7 @@ import {
   mergePremarketIntoIdeas,
   notePremarketDailyBars,
   premarketScheduledSymbols,
+  runPremarketWarmTick,
   schedulePremarketWarm,
   seedPremarketCache,
   setPremarketWarmControl,
@@ -374,11 +377,10 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
       nasdaqVolume: 5000,
       dailyBars: [daily(2026, 12, 4, 100, 1_000_000), daily(2026, 12, 7, 100, 1_000_000)],
     })
-    assert.equal(assumed.pmSessionDate, '2026-12-07')
-    assert.equal(assumed.pmVolume, 5000)
-    assert.equal(assumed.pmPrice, null)
-    assert.equal(assumed.pmGapPct, null)
-    assert.equal(assumed.volumeDateAssumed, true)
+    assert.deepEqual(assumed, emptyPremarketQuote())
+    assert.equal(assumed.volumeDateAssumed, false)
+    assert.equal(assumed.pmVolume, null)
+    assert.equal(assumed.pmSessionDate, null)
   })
 
   test('04:00 ET is the pre-market boundary across the March and November DST changes', () => {
@@ -434,8 +436,15 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(PREMARKET_CONFIG.phaseTimeoutMs, 20_000)
     assert.equal(PREMARKET_CONFIG.liveTtlMs, 90_000)
     assert.equal(PREMARKET_CONFIG.finalTtlMs, 6 * 60 * 60 * 1000)
-    assert.equal(PREMARKET_WARM.concurrency, 2)
+    assert.equal(PREMARKET_WARM.concurrency, 4)
+    assert.equal(PREMARKET_WARM.nasdaqConcurrency, 2)
+    assert.equal(PREMARKET_WARM.noPrintTtlMs, 180_000)
+    assert.equal(PREMARKET_WARM.failureTtlMs, 60_000)
     assert.equal(PREMARKET_WARM.backoffCapMs, 60_000)
+    assert.equal(durationP50([]), null)
+    assert.equal(durationP50([91]), 91)
+    assert.equal(durationP50([76, 166, 91]), 91)
+    assert.equal(durationP50([10, 20]), 10)
   })
 
   test('live cache is 90s and a finished session caches for 6h once the open gap is known', async () => {
@@ -552,9 +561,10 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     assert.equal(limited.meta.failed, 1)
     assert.ok(limited.meta.http429 > 0)
     assert.equal(limited.quotes.get('MGNI')?.pmPrice, null)
-    assert.equal(limited.quotes.get('MGNI')?.pmVolume, 1)
-    assert.equal(limited.quotes.get('MGNI')?.volumeDateAssumed, true)
-    assert.equal(limited.meta.volumeDateAssumed, 1)
+    assert.equal(limited.quotes.get('MGNI')?.pmVolume, null)
+    assert.equal(limited.quotes.get('MGNI')?.volumeDateAssumed, false)
+    assert.equal(limited.meta.volumeDateAssumed, 0)
+    assert.equal(limited.meta.gapOk, 0)
 
     clearPremarketCache()
     mode = '500'
@@ -837,19 +847,28 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     }
 
     const honored = await pass('3')
+    // Yahoo only: 2 hosts × 3 attempts. Nasdaq is not called when Yahoo has no clock-session print.
     assert.equal(honored.sleeps[0], 3_000)
-    assert.equal(honored.fetches, 9)
+    assert.equal(honored.fetches, 6)
     assert.ok(honored.sleeps.filter((ms) => ms !== 100).every((ms) => ms >= 3_000))
     assert.equal(honored.logs.length, 1)
-    const logged = JSON.parse(honored.logs[0]!) as { premarket: string; http429: number; attempted: number }
+    const logged = JSON.parse(honored.logs[0]!) as {
+      premarket: string
+      http429: number
+      attempted: number
+      nasdaqCalls: number
+      skippedNasdaq: number
+    }
     assert.equal(logged.premarket, 'warm')
-    assert.equal(logged.http429, 9)
+    assert.equal(logged.http429, 6)
     assert.equal(logged.attempted, 1)
+    assert.equal(logged.nasdaqCalls, 0)
+    assert.equal(logged.skippedNasdaq, 1)
     const meta = mergePremarketIntoIdeas(
       [{ ticker: 'ZZ', aboveSma200: true, aboveSma50: true } as TradingIdea],
       nowMs,
     )
-    assert.equal(meta.meta.http429, 9)
+    assert.equal(meta.meta.http429, 6)
     assert.equal(meta.meta.failed, 1)
     assert.equal(meta.meta.pending, 0)
     assert.equal(meta.ideas[0]?.pmGapPct, null)
@@ -857,10 +876,172 @@ describe('pre-market maths and fetch phase', { concurrency: false }, () => {
     const plain = await pass(null)
     assert.equal(plain.sleeps[0], 1_000)
     assert.equal(plain.sleeps[1], 2_000)
-    assert.equal(plain.fetches, 9)
+    assert.equal(plain.fetches, 6)
 
     const capped = await pass('100000')
     assert.equal(capped.sleeps[0], 60_000)
-    assert.equal(capped.fetches, 9)
+    assert.equal(capped.fetches, 6)
+  })
+
+  test('a prior-session print is not today: blank on the idea, pending in meta, and Nasdaq is not called', async () => {
+    const monday = etMs(2026, 12, 7, 8, 0)
+    const urls: string[] = []
+    const logs: string[] = []
+    setPremarketWarmControl({
+      now: () => monday,
+      sleep: async () => {},
+      fetchImpl: async (input) => {
+        const url = String(input)
+        urls.push(url)
+        if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('204'))
+        if (url.includes('SWIM')) return jsonResponse(yahooChart([bar(2026, 12, 7, 10, 0, 12)]))
+        if (url.includes('AMTM')) return jsonResponse(yahooChart([bar(2026, 12, 4, 8, 0, 110)]))
+        return jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 105)]))
+      },
+      log: (line) => {
+        logs.push(line)
+      },
+    })
+    const bars = [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 100, 1_000)]
+    for (const symbol of ['SWIM', 'AMTM', 'TSLA']) notePremarketDailyBars(symbol, bars)
+    const fresh: PremarketQuote = {
+      pmGapPct: 4,
+      pmPrice: 104,
+      pmVolume: 50,
+      pmSessionDate: '2026-12-07',
+      pmAsOf: monday,
+      pmLive: true,
+      openGapPct: null,
+      openGapDate: null,
+      volumeDateAssumed: false,
+    }
+    seedPremarketCache('HMC', fresh, monday)
+    schedulePremarketWarm(
+      ['HMC', 'SWIM', 'AMTM', 'TSLA'].map((ticker) => ({ ticker, aboveSma200: true, aboveSma50: true })),
+    )
+    await flushPremarketWarm()
+
+    assert.equal(urls.some((url) => url.includes('HMC')), false)
+    assert.equal(urls.some((url) => url.includes('SWIM') && url.includes('yahoo')), true)
+    assert.equal(urls.some((url) => url.includes('SWIM') && url.includes('nasdaq')), false)
+    assert.equal(urls.some((url) => url.includes('AMTM') && url.includes('yahoo')), true)
+    assert.equal(urls.some((url) => url.includes('AMTM') && url.includes('nasdaq')), false)
+    assert.equal(urls.some((url) => url.includes('TSLA') && url.includes('yahoo')), true)
+    assert.equal(urls.some((url) => url.includes('TSLA') && url.includes('nasdaq')), true)
+    assert.equal(urls.filter((url) => url.includes('TSLA') && url.includes('yahoo')).length, 1)
+
+    const ideas = ['HMC', 'SWIM', 'AMTM', 'TSLA', 'MISS'].map(
+      (ticker) => ({ ticker, aboveSma200: true, aboveSma50: true }) as TradingIdea,
+    )
+    const merged = mergePremarketIntoIdeas(ideas, monday)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'HMC')?.pmGapPct, 4)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'TSLA')?.pmGapPct, 5)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'TSLA')?.pmVolume, 204)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'SWIM')?.pmGapPct, null)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'SWIM')?.pmPrice, null)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'SWIM')?.pmVolume, null)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'AMTM')?.pmGapPct, null)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'AMTM')?.pmVolume, null)
+    assert.equal(merged.ideas.find((idea) => idea.ticker === 'AMTM')?.pmPrice, null)
+    assert.equal(merged.meta.attempted, 5)
+    assert.equal(merged.meta.gapOk, 2)
+    assert.equal(merged.meta.volumeOk, 2)
+    assert.equal(merged.meta.pending, 3)
+    assert.equal(merged.meta.volumeDateAssumed, 0)
+    assert.equal(logs.length, 1)
+    const logged = JSON.parse(logs[0]!) as {
+      todayGapOk: number
+      todayVolumeOk: number
+      pending: number
+      nasdaqCalls: number
+      skippedNasdaq: number
+      gapOk: number
+    }
+    assert.equal(logged.todayGapOk, 1)
+    assert.equal(logged.gapOk, 1)
+    assert.equal(logged.todayVolumeOk, 1)
+    assert.equal(logged.nasdaqCalls, 1)
+    assert.equal(logged.skippedNasdaq, 2)
+    assert.equal(logged.pending, 2)
+  })
+
+  test('no today print waits out noPrintTtlMs, a fresh today print is not re-fetched, and leftovers are first', async () => {
+    let now = etMs(2026, 12, 7, 8, 0)
+    const urls: string[] = []
+    setPremarketWarmControl({
+      now: () => now,
+      sleep: async () => {},
+      fetchImpl: async (input) => {
+        const url = String(input)
+        urls.push(url)
+        if (url.includes('nasdaq.com')) return jsonResponse(nasdaqOk('10'))
+        if (url.includes('AMTM')) return jsonResponse(yahooChart([bar(2026, 12, 4, 8, 0, 110)]))
+        if (url.includes('FAIL')) return jsonResponse(yahooChart([]))
+        return jsonResponse(yahooChart([bar(2026, 12, 7, 8, 0, 105)]))
+      },
+      log: () => {},
+    })
+    const bars = [daily(2026, 12, 4, 100, 1_000), daily(2026, 12, 7, 110, 1_000)]
+    notePremarketDailyBars('AMTM', bars)
+    notePremarketDailyBars('TSLA', bars)
+    notePremarketDailyBars('FAIL', bars)
+
+    const friday: PremarketQuote = {
+      pmGapPct: 10,
+      pmPrice: 110,
+      pmVolume: null,
+      pmSessionDate: '2026-12-04',
+      pmAsOf: etMs(2026, 12, 4, 8, 0),
+      pmLive: false,
+      openGapPct: null,
+      openGapDate: null,
+      volumeDateAssumed: false,
+    }
+    const today: PremarketQuote = {
+      ...friday,
+      pmGapPct: 5,
+      pmPrice: 105,
+      pmVolume: 10,
+      pmSessionDate: '2026-12-07',
+      pmAsOf: now,
+      pmLive: true,
+    }
+    seedPremarketCache('AMTM', friday, now - 60_000)
+    seedPremarketCache('TSLA', today, now - 30_000)
+    seedPremarketCache('FAIL', emptyPremarketQuote(), now - 30_000, true)
+
+    schedulePremarketWarm(
+      ['TSLA', 'AMTM', 'FAIL'].map((ticker) => ({ ticker, aboveSma200: true, aboveSma50: true })),
+    )
+    await flushPremarketWarm()
+    assert.equal(urls.length, 0)
+
+    now += 20_000
+    runPremarketWarmTick()
+    await flushPremarketWarm()
+    assert.equal(urls.length, 0)
+
+    now += 15_000
+    runPremarketWarmTick()
+    await flushPremarketWarm()
+    assert.equal(urls.some((url) => url.includes('FAIL')), true)
+    assert.equal(urls.some((url) => url.includes('nasdaq')), false)
+    assert.equal(urls.some((url) => url.includes('AMTM')), false)
+    assert.equal(urls.some((url) => url.includes('TSLA')), false)
+
+    urls.length = 0
+    now = etMs(2026, 12, 7, 8, 0)
+    seedPremarketCache('AMTM', friday, now - PREMARKET_WARM.noPrintTtlMs)
+    seedPremarketCache('TSLA', today, now - PREMARKET_CONFIG.liveTtlMs)
+    schedulePremarketWarm(
+      ['TSLA', 'AMTM'].map((ticker) => ({ ticker, aboveSma200: true, aboveSma50: true })),
+    )
+    await flushPremarketWarm()
+    const firstYahoo = urls.find((url) => url.includes('yahoo'))
+    assert.ok(firstYahoo?.includes('AMTM'))
+    assert.equal(urls.some((url) => url.includes('AMTM') && url.includes('nasdaq')), false)
+    assert.equal(urls.some((url) => url.includes('TSLA') && url.includes('nasdaq')), true)
+    assert.equal(urls.filter((url) => url.includes('AMTM') && url.includes('yahoo')).length, 1)
+    assert.equal(urls.filter((url) => url.includes('TSLA') && url.includes('yahoo')).length, 1)
   })
 })
