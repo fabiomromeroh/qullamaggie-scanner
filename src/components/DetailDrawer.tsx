@@ -18,6 +18,7 @@ import {
   formatShareCount,
   rvolDailyReason,
   rvolDailyReasonText,
+  visiblePremarket,
 } from '../lib/premarket'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { InfoTip } from './InfoTip'
@@ -42,6 +43,11 @@ interface Props {
   filters: IdeaFilters
   /** Shared Price > $5 / Avg vol > 100k / $Vol > $20M toggles the table uses. */
   liquidity: LiquidityFilters
+  /**
+   * Server pre-market clock (premarketMeta.asOf, else the scan asOf).
+   * A prior-session gap is blank while this clock is on today's session.
+   */
+  nowMs?: number
 }
 
 function passFail(ok: boolean): string {
@@ -221,12 +227,14 @@ export function DetailDrawer({
   intradayRvolMeta = null,
   filters,
   liquidity,
+  nowMs = 0,
 }: Props) {
   const highlights = metricHighlights(idea, filters, liquidity)
   const rvolReason = rvolDailyReason(idea, intradayRvolMeta)
   const rvolMark = idea.rvolSource === 'tod' ? 'TOD' : 'prev'
   const rvolExtra = rvolReason ? `${RVOL_DAILY_TOOLTIP} ${rvolDailyReasonText(rvolReason)}` : undefined
-  const pmLiveLabel = idea.pmLive === true ? 'Live' : idea.pmLive === false ? 'Last session' : '—'
+  const pmView = visiblePremarket(idea, nowMs)
+  const pmLiveLabel = pmView.sessionLabel ?? '—'
   return (
     <div className="flex flex-col bg-terminal-panel">
       <div className="border-b border-terminal-border px-4 py-3">
@@ -408,20 +416,20 @@ export function DetailDrawer({
             <span className="ml-2 font-normal normal-case tracking-normal text-terminal-muted">{pmLiveLabel}</span>
           </h3>
           <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
-            <MetricCell id="pmPrice" label="PM price" value={idea.pmPrice == null ? '—' : fmtPrice(idea.pmPrice)} />
-            <MetricCell id="pmGapPct" label="PM gap" value={idea.pmGapPct == null ? '—' : fmtPct(idea.pmGapPct)} />
+            <MetricCell id="pmPrice" label="PM price" value={pmView.pmPrice == null ? '—' : fmtPrice(pmView.pmPrice)} />
+            <MetricCell id="pmGapPct" label="PM gap" value={pmView.pmGapPct == null ? '—' : fmtPct(pmView.pmGapPct)} />
             <MetricCell
               id="openGapPct"
               label="Open gap"
-              value={idea.openGapPct == null ? '—' : fmtPct(idea.openGapPct)}
+              value={pmView.openGapPct == null ? '—' : fmtPct(pmView.openGapPct)}
             />
             <MetricCell
               id="pmVolume"
               label="PM volume"
-              value={idea.pmVolume == null ? '—' : formatShareCount(idea.pmVolume)}
+              value={pmView.pmVolume == null ? '—' : formatShareCount(pmView.pmVolume)}
             />
-            <MetricCell id="pmSessionDate" label="Session" value={idea.pmSessionDate ?? '—'} />
-            <MetricCell id="pmAsOf" label="As of" value={idea.pmAsOf == null ? '—' : formatEtClock(idea.pmAsOf)} />
+            <MetricCell id="pmSessionDate" label="Session" value={pmView.pmSessionDate ?? '—'} />
+            <MetricCell id="pmAsOf" label="As of" value={pmView.pmAsOf == null ? '—' : formatEtClock(pmView.pmAsOf)} />
           </div>
         </section>
 

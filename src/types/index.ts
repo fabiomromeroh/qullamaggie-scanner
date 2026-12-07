@@ -474,18 +474,20 @@ export interface IntradayRvolMeta {
 
 /**
  * Counts from the pre-market phase. Only names above both SMAs are attempted.
- * `volumeDateAssumed` counts Nasdaq volumes dated from the clock because the
- * Yahoo chart had no pre-market bars. The Nasdaq payload has no date.
+ * gapOk and volumeOk count quotes whose session date is the clock session.
+ * A prior-session print is pending, not gapOk.
+ * `volumeDateAssumed` stays on the type so older payloads still parse.
+ * Production no longer dates a Nasdaq-only volume from the clock, so new
+ * attaches leave the count at 0.
  */
 export interface PremarketMeta {
   attempted: number
   gapOk: number
   volumeOk: number
   /**
-   * Eligible names with no fresh cache entry.
-   * pending = attempted − filled, where filled is a fresh cache entry
-   * (a hit or a recorded failure). Absent on payloads from before the
-   * background warm.
+   * Eligible names with no clock-session print yet: never fetched, confirmed
+   * empty, or only a prior-session leftover. A recorded fetch failure counts
+   * as failed instead. Absent on payloads from before the background warm.
    */
   pending?: number
   /** True while the background warm is still running. */
@@ -504,6 +506,7 @@ export interface PremarketMeta {
   live: boolean
   /** Attach or merge time. The scan does not block on the pre-market network. */
   durationMs: number
+  /** Older payloads may be non-zero. New attaches leave this at 0. */
   volumeDateAssumed: number
 }
 

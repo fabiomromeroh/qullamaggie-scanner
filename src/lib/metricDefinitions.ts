@@ -327,7 +327,7 @@ export const METRIC_DEFS = {
     'Gap',
     'The pre-market gap before the open, then the opening gap.',
     'Shows the pre-market gap until 09:30 ET, then today\'s open gap while the regular session is on.',
-    'After hours it shows the last pre-market gap, for example PM Fri, and empty cells sort last.',
+    'After hours, on the weekend, and before 04:00 ET it shows the last pre-market gap, for example PM Fri. Once today\'s session has started, a prior-day print is left blank. Empty cells sort last.',
   ),
   pmVolColumn: d(
     'PM vol',

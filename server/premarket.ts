@@ -16,14 +16,17 @@
 import type { PremarketMeta, TradingIdea } from '../src/types/index.ts'
 import {
   PREMARKET_CONFIG,
-  applyPremarketToIdea,
+  applyVisiblePremarket,
   assemblePremarket,
   clockPmSessionDate,
+  durationP50,
   emptyPremarketQuote,
   isPremarketWindow,
+  latestPmPrint,
   nasdaqSymbolSupported,
   parseNasdaqExtended,
   parseYahooPremarketChart,
+  quoteMatchesClockSession,
   type DailyShareBar,
   type PremarketQuote,
   type YahooPmBar,
@@ -40,22 +43,54 @@ import {
 } from './scanCache.ts'
 
 /**
- * Background warm. Concurrency stays at 1–2 so this job does not compete
- * with Stage 2 on a small instance. enrichWithPremarket still uses
- * PREMARKET_CONFIG.concurrency for tests and is not on the scan path.
+ * Background warm. The scan never waits on this.
+ *
+ * Measured 2026-12-07 ~10:23 Dublin, 8 symbols, production URLs, no 429s:
+ *   Yahoo chart (5m, 2d, includePrePost): 76–166ms, median 91ms, mean 99ms
+ *   Nasdaq extended-trading: 1125–3333ms, median 1827ms, mean 1910ms
+ * Nasdaq is about 95% of a sequential per-symbol call (1.2–3.4s, median ~2.0s).
+ * It is requested only after Yahoo has a print for the clock session. A name
+ * with no today print is Yahoo-only, so an early pass of ~150 names stays on
+ * the order of tens of seconds at concurrency 4 (151 * 0.1s / 4, plus gaps).
+ * Do not raise Yahoo concurrency past 6. Nasdaq stays at 2 so a burst of
+ * today-prints does not 429 that host.
+ *
+ * enrichWithPremarket still uses PREMARKET_CONFIG.concurrency for tests and
+ * is not on the scan path.
  */
 export const PREMARKET_WARM = {
-  concurrency: 2,
+  /** Yahoo workers. 4 is the default. 6 is the ceiling. */
+  concurrency: 4,
+  /** Nasdaq workers. Lower than Yahoo. */
+  nasdaqConcurrency: 2,
   gapMs: 200,
-  /** Tick that queues names older than the live TTL. 30–60s is enough. */
+  /** Tick that queues names that are actually due. It does not shorten TTLs. */
   tickMs: 45_000,
   /** One hung socket must not stall the queue. This is not a batch cap. */
   requestTimeoutMs: 12_000,
-  /** A quote with no price and no volume is retried after this, not after 6h. */
+  /** Hard failure (network, 429 exhausted, garbage). Not the no-print case. */
   failureTtlMs: 60_000,
+  /**
+   * Confirmed "no clock-session print" (Yahoo succeeded with no today bar, or
+   * only a prior-session bar). The 45s tick must not re-queue these until this
+   * elapses. 3 minutes, so the first pass is not starved by 60s empty churn.
+   */
+  noPrintTtlMs: 180_000,
   backoffCapMs: 60_000,
   backoffBaseMs: 1_000,
 } as const
+
+interface FetchStats {
+  http429: number
+  nasdaqCalls: number
+  skippedNasdaq: number
+  yahooMs: number[]
+  nasdaqMs: number[]
+}
+
+function emptyFetchStats(): FetchStats {
+  return { http429: 0, nasdaqCalls: 0, skippedNasdaq: 0, yahooMs: [], nasdaqMs: [] }
+}
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
@@ -113,6 +148,7 @@ interface SymbolOutcome {
 }
 
 const cache = new Map<string, CacheEntry>()
+let nasdaqQueue = createJobQueue(PREMARKET_WARM.nasdaqConcurrency)
 
 /** Daily bars for prior close. Not part of the HTTP idea. */
 let dailyBars = new Map<string, DailyShareBar[]>()
@@ -219,7 +255,7 @@ async function fetchJsonRetry(
   url: string,
   headers: Record<string, string>,
   signal: AbortSignal,
-  stats: { http429: number },
+  stats: FetchStats,
   sleep: (ms: number) => Promise<void>,
   fetchImpl: typeof fetch,
 ): Promise<unknown> {
@@ -272,7 +308,7 @@ async function fetchJsonRetry(
 async function fetchChart(
   symbol: string,
   signal: AbortSignal,
-  stats: { http429: number },
+  stats: FetchStats,
   sleep: (ms: number) => Promise<void>,
   fetchImpl: typeof fetch,
 ): Promise<YahooPmBar[]> {
@@ -290,11 +326,18 @@ async function fetchChart(
   throw new Error(errors.join('; ') || `Yahoo chart failed for ${symbol}`)
 }
 
+function hasClockSessionPrint(quote: PremarketQuote, clockDate: string): boolean {
+  if (quote.pmSessionDate !== clockDate) return false
+  return quote.pmPrice != null || quote.pmGapPct != null || quote.pmVolume != null
+}
+
 function cacheIsFresh(entry: CacheEntry, nowMs: number, clockDate: string): boolean {
   if (entry.clockSessionDate !== clockDate) return false
   const age = nowMs - entry.fetchedAt
-  const useful = entry.quote.pmGapPct != null || entry.quote.pmVolume != null || entry.quote.openGapPct != null
-  if (!useful && age >= PREMARKET_WARM.failureTtlMs) return false
+  if (!hasClockSessionPrint(entry.quote, clockDate)) {
+    const ttl = entry.failed ? PREMARKET_WARM.failureTtlMs : PREMARKET_WARM.noPrintTtlMs
+    return age < ttl
+  }
   if (isPremarketWindow(nowMs)) return age < PREMARKET_CONFIG.liveTtlMs
   if (age >= PREMARKET_CONFIG.finalTtlMs) return false
   // During the cash session the open gap still needs a chart call until it is known.
@@ -342,7 +385,7 @@ async function loadSymbol(
   input: PremarketSymbolInput,
   nowMs: number,
   signal: AbortSignal,
-  stats: { http429: number },
+  stats: FetchStats,
   sleep: (ms: number) => Promise<void>,
   fetchImpl: typeof fetch,
 ): Promise<SymbolOutcome> {
@@ -354,19 +397,30 @@ async function loadSymbol(
 
   let chartBars: YahooPmBar[] | null = null
   let chartFailed = false
+  const yahooStarted = Date.now()
   try {
     chartBars = await fetchChart(symbol, signal, stats, sleep, fetchImpl)
   } catch (err) {
     if (isAbort(err) || signal.aborted) throw isAbort(err) ? err : abortError()
     chartFailed = true
     chartBars = null
+  } finally {
+    stats.yahooMs.push(Date.now() - yahooStarted)
   }
 
+  // Nasdaq is ~1.1–3.3s and has no date. Call it only when Yahoo already has
+  // a print for this clock session. Otherwise the volume would be dropped or
+  // mis-dated, and the slow call would starve names that have not been tried.
+  const pmPrint = chartBars ? latestPmPrint(chartBars) : null
+  const hasClockPrint = pmPrint?.date === clockDate
   let nasdaqVolume: number | null = null
   let nasdaqFailed = false
-  if (nasdaqSymbolSupported(symbol)) {
+  if (hasClockPrint && nasdaqSymbolSupported(symbol)) {
     if (PREMARKET_CONFIG.gapMs > 0) await sleep(PREMARKET_CONFIG.gapMs)
     if (signal.aborted) throw abortError()
+    stats.nasdaqCalls += 1
+    await nasdaqQueue.acquire()
+    const nasdaqStarted = Date.now()
     try {
       const raw = await fetchJsonRetry(nasdaqUrl(symbol), NASDAQ_HEADERS, signal, stats, sleep, fetchImpl)
       const parsed = parseNasdaqExtended(raw)
@@ -375,7 +429,12 @@ async function loadSymbol(
     } catch (err) {
       if (isAbort(err) || signal.aborted) throw isAbort(err) ? err : abortError()
       nasdaqFailed = true
+    } finally {
+      stats.nasdaqMs.push(Date.now() - nasdaqStarted)
+      nasdaqQueue.release()
     }
+  } else if (!hasClockPrint) {
+    stats.skippedNasdaq += 1
   }
 
   const quote = assemblePremarket({
@@ -413,7 +472,7 @@ export async function enrichWithPremarket(
   const started = Date.now()
   const requested = normalize(inputs)
   const out = new Map<string, SymbolOutcome>()
-  const stats = { http429: 0 }
+  const stats = emptyFetchStats()
   const fetchImpl = options?.fetchImpl ?? globalThis.fetch
   const nowMs = now.getTime()
   const clockDate = clockPmSessionDate(nowMs)
@@ -461,22 +520,25 @@ export async function enrichWithPremarket(
   const quotes = new Map<string, PremarketQuote>()
   let gapOk = 0
   let volumeOk = 0
+  let pending = 0
   let failed = 0
   let volumeDateAssumed = 0
   for (const row of requested) {
     const outcome = out.get(row.symbol) ?? { quote: emptyPremarketQuote(), failed: true }
     quotes.set(row.symbol, outcome.quote)
-    if (outcome.quote.pmGapPct != null) gapOk += 1
-    if (outcome.quote.pmVolume != null) volumeOk += 1
-    if (outcome.quote.volumeDateAssumed) volumeDateAssumed += 1
+    const matches = quoteMatchesClockSession(outcome.quote, nowMs)
+    if (matches && outcome.quote.pmGapPct != null) gapOk += 1
+    if (matches && outcome.quote.pmVolume != null) volumeOk += 1
+    if (matches && outcome.quote.volumeDateAssumed) volumeDateAssumed += 1
     if (outcome.failed || !out.has(row.symbol)) failed += 1
+    else if (!matches) pending += 1
   }
 
   const meta: PremarketMeta = {
     attempted: requested.length,
     gapOk,
     volumeOk,
-    pending: 0,
+    pending,
     failed,
     http429: stats.http429,
     source: PREMARKET_CONFIG.source,
@@ -493,6 +555,7 @@ export async function enrichWithPremarket(
     attempted: meta.attempted,
     gapOk: meta.gapOk,
     volumeOk: meta.volumeOk,
+    pending: meta.pending,
     failed: meta.failed,
     http429: meta.http429,
     volumeDateAssumed: meta.volumeDateAssumed,
@@ -553,6 +616,7 @@ function resetPremarketWarmState(): void {
   stopDrain?.abort()
   stopDrain = null
   warmQueue = createJobQueue(PREMARKET_WARM.concurrency)
+  nasdaqQueue = createJobQueue(PREMARKET_WARM.nasdaqConcurrency)
   stopPremarketRefreshTick()
 }
 
@@ -601,12 +665,15 @@ function buildPremarketMeta(ideas: readonly TradingIdea[], nowMs: number, durati
     if (!aboveBothSma(idea)) continue
     attempted += 1
     const entry = peekEntry(idea.ticker, nowMs)
-    if (!entry) {
-      pending += 1
+    // Count the cache quote, not the blanked idea fields. A prior-session
+    // leftover is pending (no today print yet), not gapOk.
+    if (!entry || !quoteMatchesClockSession(entry.quote, nowMs)) {
+      if (entry?.failed) failed += 1
+      else pending += 1
       continue
     }
-    if (idea.pmGapPct != null) gapOk += 1
-    if (idea.pmVolume != null) volumeOk += 1
+    if (entry.quote.pmGapPct != null) gapOk += 1
+    if (entry.quote.pmVolume != null) volumeOk += 1
     if (entry.quote.volumeDateAssumed) volumeDateAssumed += 1
     if (entry.failed) failed += 1
   }
@@ -637,7 +704,7 @@ export function attachPremarketFromCache(ideas: TradingIdea[], nowMs: number = c
   const next = ideas.map((idea) => {
     if (!aboveBothSma(idea)) return idea
     const entry = peekEntry(idea.ticker, nowMs)
-    return applyPremarketToIdea(idea, entry?.quote ?? null)
+    return applyVisiblePremarket(idea, entry?.quote ?? null, nowMs)
   })
   return { ideas: next, meta: buildPremarketMeta(next, nowMs, Date.now() - started) }
 }
@@ -720,10 +787,34 @@ async function waitUntilClear(signal: AbortSignal): Promise<'go' | 'stop' | 'sca
 
 type WarmOne = { skipped: boolean; quote: PremarketQuote; failed: boolean }
 
+/** 0 = no clock-session print yet (never fetched, empty, or a prior-session leftover). 1 = stale today print. */
+function warmRank(symbol: string, nowMs: number): number {
+  const entry = cache.get(symbol)
+  if (!entry) return 0
+  if (!quoteMatchesClockSession(entry.quote, nowMs)) return 0
+  if (entry.quote.pmPrice == null && entry.quote.pmGapPct == null && entry.quote.pmVolume == null) return 0
+  return 1
+}
+
+function orderWarmTargets(targets: readonly WarmTarget[], nowMs: number): WarmTarget[] {
+  return targets
+    .map((row, index) => ({ row, index, rank: warmRank(row.symbol, nowMs) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.row)
+}
+
+function dueTargets(targets: readonly WarmTarget[], nowMs: number): WarmTarget[] {
+  const clockDate = clockPmSessionDate(nowMs)
+  return orderWarmTargets(
+    targets.filter((row) => !readCache(row.symbol, nowMs, clockDate)),
+    nowMs,
+  )
+}
+
 async function warmOne(
   row: WarmTarget,
   signal: AbortSignal,
-  stats: { http429: number },
+  stats: FetchStats,
   fetchImpl: typeof fetch,
   sleep: (ms: number) => Promise<void>,
 ): Promise<WarmOne | 'scan'> {
@@ -747,14 +838,16 @@ async function warmOne(
 async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'done' | 'scan'> {
   const fetchImpl = resolveFetch()
   if (!fetchImpl || !batch.length || retired) return 'done'
-  const stats = { http429: 0 }
+  const stats = emptyFetchStats()
   const started = Date.now()
-  let gapOk = 0
-  let volumeOk = 0
+  let todayGapOk = 0
+  let todayVolumeOk = 0
+  let pending = 0
   let failed = 0
   let attempted = 0
   let cursor = 0
   let yielded: 'done' | 'scan' = 'done'
+  const checked = new Set<string>()
   const gapMs = control.gapMs ?? PREMARKET_WARM.gapMs
   const sleep = (ms: number) => warmSleep(signal, ms)
 
@@ -769,6 +862,9 @@ async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'do
       }
       const index = cursor++
       if (index >= batch.length) return
+      const row = batch[index]
+      if (!row || checked.has(row.symbol)) continue
+      checked.add(row.symbol)
       if (gapMs > 0 && index > 0) await sleep(gapMs)
       if (retired || signal.aborted || scanIsRunning()) {
         yielded = 'scan'
@@ -780,8 +876,6 @@ async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'do
           yielded = 'scan'
           return
         }
-        const row = batch[index]
-        if (!row) return
         const result = await warmOne(row, signal, stats, fetchImpl, sleep)
         if (result === 'scan') {
           yielded = 'scan'
@@ -789,8 +883,10 @@ async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'do
         }
         if (result.skipped) continue
         attempted += 1
-        if (result.quote.pmGapPct != null) gapOk += 1
-        if (result.quote.pmVolume != null) volumeOk += 1
+        const matches = quoteMatchesClockSession(result.quote, clockNow())
+        if (matches && result.quote.pmGapPct != null) todayGapOk += 1
+        if (matches && result.quote.pmVolume != null) todayVolumeOk += 1
+        if (!matches && !result.failed) pending += 1
         if (result.failed) failed += 1
       } catch {
         failed += 1
@@ -814,10 +910,17 @@ async function drainBatch(batch: WarmTarget[], signal: AbortSignal): Promise<'do
     const line = JSON.stringify({
       premarket: 'warm',
       attempted,
-      gapOk,
-      volumeOk,
+      gapOk: todayGapOk,
+      volumeOk: todayVolumeOk,
+      todayGapOk,
+      todayVolumeOk,
+      pending,
       failed,
       http429: stats.http429,
+      nasdaqCalls: stats.nasdaqCalls,
+      skippedNasdaq: stats.skippedNasdaq,
+      yahooMsP50: durationP50(stats.yahooMs),
+      nasdaqMsP50: durationP50(stats.nasdaqMs),
       ms,
       live: isPremarketWindow(clockNow()),
     })
@@ -847,11 +950,7 @@ async function runWarmLoop(): Promise<void> {
     }
     if (retired) return
     if (outcome === 'scan') {
-      if (!desired) {
-        const now = clockNow()
-        const clockDate = clockPmSessionDate(now)
-        desired = lastEligible.filter((row) => !readCache(row.symbol, now, clockDate))
-      }
+      if (!desired) desired = dueTargets(lastEligible, clockNow())
       await waitUntilScanIdle(ctrl.signal)
     }
   }
@@ -880,11 +979,10 @@ export function schedulePremarketWarm(
     lastScheduledSymbols = targets.map((row) => row.symbol)
     if (options?.updateEligible !== false) lastEligible = targets
     const now = clockNow()
-    const clockDate = clockPmSessionDate(now)
-    const needs = targets.filter((row) => !readCache(row.symbol, now, clockDate))
+    const needs = dueTargets(targets, now)
     if (!needs.length) return
     retired = false
-    desired = unionTargets(desired, needs)
+    desired = orderWarmTargets(unionTargets(desired, needs), now)
     ensureLoop()
   } catch {
     /* never throw into a scan or a dashboard request */
