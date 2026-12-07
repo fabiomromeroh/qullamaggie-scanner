@@ -638,7 +638,11 @@ test('detail panel wires the live filters and leaves other RVOL and pre-market c
   assert.match(defs, /Default good/)
   assert.match(defs, /Hard fail/)
   assert.doesNotMatch(drawer, /extensionAdr50Tone/)
-  for (const id of ['rvolTod', 'rvolDaily10', 'rvol20', 'pmPrice', 'pmGapPct', 'pmVolume', 'pmSessionDate', 'pmAsOf', 'openGapPct']) {
+  assert.doesNotMatch(drawer, /RVOL TOD/)
+  assert.doesNotMatch(drawer, /RVOL 10D/)
+  assert.doesNotMatch(drawer, /id="rvolTod"/)
+  assert.doesNotMatch(drawer, /id="rvolDaily10"/)
+  for (const id of ['rvol20', 'pmPrice', 'pmGapPct', 'pmVolume', 'pmSessionDate', 'pmAsOf', 'openGapPct']) {
     const cell = drawer.match(new RegExp(`<MetricCell\\s+id="${id}"[\\s\\S]*?\\/>`))
     assert.ok(cell, id)
     assert.doesNotMatch(cell[0], /tone=/, id)

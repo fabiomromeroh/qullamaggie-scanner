@@ -6,14 +6,13 @@
  * Stage 2: deep Kyle/Qullamaggie metrics on every Stage 1 name with at least
  *          200 daily bars. aboveSma200 / aboveSma50 are bar flags. The client
  *          chips hide names below those averages. Names below either average
- *          skip the intraday RVOL pass, the pre-market warm, and the catalyst lookup.
+ *          skip the pre-market warm and the catalyst lookup.
  */
-import type { GroupPeriod, IndustryGroup, IntradayRvolMeta, LeadingGroupsMeta, PremarketMeta, ScanFreshness, TradingIdea } from '../src/types/index.ts'
+import type { GroupPeriod, IndustryGroup, LeadingGroupsMeta, PremarketMeta, ScanFreshness, TradingIdea } from '../src/types/index.ts'
 import { barsAsOfFromEpochs } from '../src/lib/scanFreshness.ts'
 import {
   aboveBothSma,
   applyEarningsToIdea,
-  applyIntradayRvol,
   computeIdeaMetrics,
   computeMarketRegime,
   type SymbolBars,
@@ -48,7 +47,6 @@ import {
   SCAN_CACHE_SCHEMA,
   type ScanCachePayload,
 } from './scanCache.ts'
-import { enrichWithIntradayRvol } from './intradayVolume.ts'
 import {
   attachPremarketFromCache,
   isPremarketWarming,
@@ -99,19 +97,8 @@ export interface ScoreTickersOptions {
   groupOverride?: { groupId: string; groupName: string }
   /** Per-symbol name and industry when the caller already knows them. */
   describe?: (symbol: string) => { name: string; groupId: string; groupName: string }
-  /**
-   * Full scan only. Group drill-down leaves this off and stays on the daily
-   * fallback (`rvolSource: 'daily'`). Only names above both the 200-day and
-   * 50-day SMAs are fetched. The rest keep the daily 10-day RVOL.
-   */
-  intradayRvol?: boolean
   /** Test seam. Production uses fetchSymbolSnapshot. */
   loadSnapshot?: (symbol: string) => Promise<SymbolSnapshot>
-  /** Test seam. Production uses enrichWithIntradayRvol. */
-  loadIntradayRvol?: (
-    symbols: string[],
-    asOf: Date,
-  ) => Promise<Map<string, { rvolTod: number | null; reason?: string }>>
   /** Test seam. Production uses fetchEarningsBatch. */
   loadEarnings?: (
     symbols: string[],
@@ -129,8 +116,6 @@ export interface ScoreTickersResult {
   belowSma200Count: number
   /** Set when the earnings batch throws. Ideas are still returned without that overlay. */
   earningsError?: string
-  /** Set when `intradayRvol` was requested. A thrown phase still fills this with all-daily. */
-  intradayRvol?: IntradayRvolMeta
   /** Pre-market cache attach. Pending names are filled by the background warm. */
   premarket?: PremarketMeta
   /**
@@ -201,50 +186,6 @@ export async function scoreTickers(
     }
   }
 
-  let intradayRvol: IntradayRvolMeta | undefined
-  if (opts?.intradayRvol) {
-    const asOf = new Date()
-    const eligible = ideas.filter((idea) => aboveBothSma(idea))
-    try {
-      const loadIntraday = opts.loadIntradayRvol ?? enrichWithIntradayRvol
-      const bySymbol = await loadIntraday(
-        eligible.map((idea) => idea.ticker),
-        asOf,
-      )
-      let tod = 0
-      let daily = 0
-      let errors = 0
-      for (let i = 0; i < ideas.length; i++) {
-        const idea = ideas[i]!
-        if (!aboveBothSma(idea)) {
-          daily += 1
-          continue
-        }
-        const row = bySymbol.get(idea.ticker.toUpperCase())
-        if (!row || row.reason === 'error' || row.reason === 'timeout') errors += 1
-        const next = applyIntradayRvol(idea, row?.rvolTod ?? null)
-        ideas[i] = next
-        if (next.rvolSource === 'tod') tod += 1
-        else daily += 1
-      }
-      intradayRvol = { asOf: asOf.toISOString(), tod, daily, errors }
-    } catch (err) {
-      // enrichWithIntradayRvol does not throw; this keeps a bug from failing the scan.
-      intradayRvol = {
-        asOf: asOf.toISOString(),
-        tod: 0,
-        daily: ideas.length,
-        errors: ideas.length,
-      }
-      console.log(
-        JSON.stringify({
-          intradayRvol: 'fallback',
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      )
-    }
-  }
-
   // Earnings stays on the scan path. Pre-market does not: the attach below
   // is a cache read, and the warm job fills misses after this returns.
   let earningsError: string | undefined
@@ -292,7 +233,6 @@ export async function scoreTickers(
     failed,
     belowSma200Count,
     earningsError,
-    intradayRvol,
     premarket: attached.premarket,
     lastBarEpochMs,
   }
@@ -502,7 +442,6 @@ export async function runFullScan(
   const scored = await scoreTickers(
     shortlist.map((hit) => hit.symbol),
     {
-      intradayRvol: true,
       describe(symbol) {
         const group = resolveGroup(hitBySym.get(symbol.toUpperCase()), symbol)
         const snap = lookup?.(symbol)
@@ -587,7 +526,6 @@ export async function runFullScan(
       scanDurationMs: Date.now() - t0,
       errors: errors.slice(0, 50),
       emergencyFallback,
-      intradayRvol: scored.intradayRvol,
       premarket: scored.premarket,
       scanFreshness,
     },

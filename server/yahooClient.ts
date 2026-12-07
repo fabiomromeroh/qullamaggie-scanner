@@ -105,12 +105,95 @@ export function getDailySeries(symbol: string, range: '1y' | '2y' = '1y'): Promi
   })
 }
 
-/** Uncached daily series, for bulk jobs (breadth) that must not fill the 5-min memo. */
+/** Uncached daily series through the shared queue. Breadth does not use this. */
 export async function fetchDailySeriesUncached(symbol: string, range: '1y' | '2y' = '2y'): Promise<DailySeries> {
   const raw = await getJson(
     `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=${range}&includePrePost=false`,
   )
   return { symbol, ...parseYahooChart(raw, symbol, range) }
+}
+
+/** HTTP status from a breadth chart fetch. 429 carries Retry-After when Yahoo sent one. */
+export class YahooStatusError extends Error {
+  readonly status: number
+  readonly retryAfterMs: number | null
+  constructor(status: number, retryAfterMs: number | null) {
+    super(`HTTP ${status}`)
+    this.name = 'YahooStatusError'
+    this.status = status
+    this.retryAfterMs = retryAfterMs
+  }
+}
+
+const BREADTH_RETRY_AFTER_CAP_MS = 30_000
+const BREADTH_CHART_HOSTS = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'] as const
+
+function parseRetryAfter(header: string | null): number | null {
+  if (!header) return null
+  const seconds = Number(header)
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(seconds * 1000, BREADTH_RETRY_AFTER_CAP_MS)
+  }
+  const when = Date.parse(header)
+  if (!Number.isFinite(when)) return null
+  return Math.min(Math.max(0, when - Date.now()), BREADTH_RETRY_AFTER_CAP_MS)
+}
+
+async function drain(res: Response): Promise<void> {
+  try {
+    await res.arrayBuffer()
+  } catch {
+    /* the status is what the caller needs */
+  }
+}
+
+/**
+ * Daily chart for the breadth job. Same headers, 15s timeout, and query1→query2
+ * fallback as the other chart callers. Does not take the shared Yahoo queue, so
+ * a breadth run is not capped at YAHOO_CONCURRENCY and does not starve scans.
+ * HTTP 429 throws immediately (query2 is not tried). 5xx and network errors try
+ * the other host. Other 4xx fail the ticker.
+ */
+export async function fetchBreadthDailySeries(
+  symbol: string,
+  range: '1y' | '2y' = '2y',
+  deps?: { fetchImpl?: typeof fetch; timeoutMs?: number },
+): Promise<DailySeries> {
+  const fetchImpl = deps?.fetchImpl ?? fetch
+  const timeoutMs = deps?.timeoutMs ?? 15_000
+  let last5xx: YahooStatusError | null = null
+  let lastNet: Error | null = null
+  for (const host of BREADTH_CHART_HOSTS) {
+    const url =
+      `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}` +
+      `?interval=1d&range=${range}&includePrePost=false`
+    try {
+      const res = await fetchImpl(url, {
+        headers: HEADERS,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'))
+        await drain(res)
+        throw new YahooStatusError(429, retryAfterMs)
+      }
+      if (res.status >= 500) {
+        await drain(res)
+        last5xx = new YahooStatusError(res.status, parseRetryAfter(res.headers.get('retry-after')))
+        continue
+      }
+      if (!res.ok) {
+        await drain(res)
+        throw new YahooStatusError(res.status, null)
+      }
+      const raw = await res.json()
+      return { symbol, ...parseYahooChart(raw, symbol, range) }
+    } catch (err) {
+      if (err instanceof YahooStatusError) throw err
+      lastNet = err instanceof Error ? err : new Error(String(err))
+    }
+  }
+  throw last5xx ?? lastNet ?? new Error(`breadth chart failed for ${symbol}`)
 }
 
 export type IntradayInterval = '1m' | '30m' | '1h'

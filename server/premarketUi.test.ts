@@ -7,7 +7,6 @@ import {
 } from '../src/lib/metricDefinitions.ts'
 import {
   PREMARKET_POLL_MS,
-  RVOL_DAILY_TOOLTIP,
   emptyPremarketFields,
   formatShareCount,
   gapCell,
@@ -15,12 +14,10 @@ import {
   visiblePremarket,
   premarketClockMs,
   premarketPollDelayMs,
-  rvolDailyReason,
-  rvolHeaderMode,
   sortByPremarket,
   type PremarketIdeaFields,
 } from '../src/lib/premarket.ts'
-import { etParts } from '../src/lib/rvolTod.ts'
+import { etParts } from '../src/lib/etTime.ts'
 
 /** UTC millis for an America/New_York wall clock. Market hours are not ambiguous. */
 function etMs(year: number, month: number, day: number, hour: number, minute: number): number {
@@ -74,10 +71,10 @@ test('metric registry describes pre-market fields and the daily RVOL label', () 
   assert.match(column, /09:30/)
   assert.match(column, /sort last/)
   const rvol = metricTooltipText('rvol')
-  assert.match(rvol, /prev/)
-  assert.ok(rvol.includes(RVOL_DAILY_TOOLTIP))
-  assert.match(rvol, /09:30/)
-  assert.match(rvol, /16:00/)
+  assert.match(rvol, /last completed session/i)
+  assert.match(rvol, /10 sessions/)
+  assert.match(rvol, /daily number/)
+  assert.doesNotMatch(rvol, /TOD|time-of-day|09:30/)
 })
 
 test('Gap chip is PM while live, open during the cash session, and PM Fri only off today\'s session', () => {
@@ -209,29 +206,7 @@ test('Gap chip is PM while live, open during the cash session, and PM Fri only o
   })
 })
 
-test('daily RVOL is labelled prev from the scan timestamp, and sorts keep nulls last', () => {
-  const inside = new Date(etMs(2026, 12, 7, 11, 0)).toISOString()
-  const outside = new Date(etMs(2026, 12, 7, 8, 0)).toISOString()
-  assert.equal(rvolHeaderMode({ asOf: inside }), 'live')
-  assert.equal(rvolHeaderMode({ asOf: outside }), 'prev')
-  assert.equal(rvolHeaderMode(null), 'prev')
-  assert.equal(rvolHeaderMode({ asOf: 'not-a-date' }), 'prev')
-
-  assert.equal(rvolDailyReason({ rvolSource: 'tod', aboveSma200: true, aboveSma50: true }, { asOf: outside }), null)
-  assert.equal(rvolDailyReason({ rvolSource: 'daily', aboveSma200: false, aboveSma50: true }, { asOf: inside }), 'below_sma')
-  assert.equal(rvolDailyReason({ rvolSource: 'daily', aboveSma200: true, aboveSma50: false }, { asOf: inside }), 'below_sma')
-  assert.equal(rvolDailyReason({ rvolSource: 'daily', aboveSma200: true, aboveSma50: true }, null), 'not_requested')
-  assert.equal(
-    rvolDailyReason({ rvolSource: 'daily', aboveSma200: true, aboveSma50: true }, { asOf: outside }),
-    'outside_hours',
-  )
-  assert.equal(
-    rvolDailyReason({ rvolSource: 'daily', aboveSma200: true, aboveSma50: true }, { asOf: inside }),
-    'lookup_failed',
-  )
-  assert.match(RVOL_DAILY_TOOLTIP, /Last session's RVOL/)
-  assert.match(RVOL_DAILY_TOOLTIP, /09:30-16:00 ET/)
-
+test('pre-market sorts keep nulls last', () => {
   const weekendNow = etMs(2026, 12, 6, 12, 0)
   const rows = [
     idea({ ticker: 'NULL', pmGapPct: null, pmVolume: null }),

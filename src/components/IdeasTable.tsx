@@ -1,20 +1,16 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react'
-import type { EarningsStatus, IntradayRvolMeta, PremarketMeta, TradingIdea } from '../types'
+import type { EarningsStatus, PremarketMeta, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
 import { extensionAdr50Class, formatExtensionAdr50 } from '../lib/extensionAdr'
 import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
 import {
-  RVOL_DAILY_TOOLTIP,
   formatShareCount,
   gapCell,
   pmVolCell,
   premarketClockMs,
-  rvolDailyReason,
-  rvolDailyReasonText,
-  rvolHeaderMode,
   sortByPremarket,
   type PremarketSortKey,
   type SortDir,
@@ -34,27 +30,10 @@ const openChip =
 const prevChip =
   'rounded border border-terminal-border-bright bg-terminal-elevated px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-terminal-muted'
 
-function RvolReadout({
-  idea,
-  className,
-  rvolMeta,
-}: {
-  idea: TradingIdea
-  className: string
-  rvolMeta: IntradayRvolMeta | null
-}) {
-  const reason = rvolDailyReason(idea, rvolMeta)
-  const extra = reason ? `${RVOL_DAILY_TOOLTIP} ${rvolDailyReasonText(reason)}` : undefined
+function RvolReadout({ idea, className }: { idea: TradingIdea; className: string }) {
   return (
-    <MetricTip id="rvol" extra={extra} className={reason ? 'text-terminal-muted' : className}>
-      <span className="inline-flex items-center justify-end gap-1">
-        {fmtRvol(idea.rvol)}
-        {idea.rvolSource === 'tod' ? (
-          <span className={liveChip}>TOD</span>
-        ) : (
-          <span className={prevChip}>prev</span>
-        )}
-      </span>
+    <MetricTip id="rvol" className={className}>
+      {fmtRvol(idea.rvol)}
     </MetricTip>
   )
 }
@@ -164,11 +143,6 @@ interface Props {
   finvizPerf?: Record<string, number | null> | null
   /** Search box is non-empty: show the scanned-pool override note. */
   searchNote?: boolean
-  /**
-   * Scan intraday RVOL meta. Null in group view and demo, so the header says prev.
-   * The live/prev marker uses this timestamp, not the browser clock.
-   */
-  intradayRvolMeta?: IntradayRvolMeta | null
   /**
    * Server pre-market meta. The Gap chip uses `asOf` from this object.
    * Render does not call Date.now.
@@ -406,7 +380,6 @@ function IdeaCard({
   isOnWatchlist,
   onTogglePin,
   rowTitle,
-  rvolMeta,
   nowMs,
 }: {
   idea: TradingIdea
@@ -416,7 +389,6 @@ function IdeaCard({
   isOnWatchlist?: (ticker: string) => boolean
   onTogglePin?: (ticker: string) => void
   rowTitle?: string
-  rvolMeta: IntradayRvolMeta | null
   nowMs: number
 }) {
   const avoid = idea.earningsStatus === 'avoid'
@@ -475,7 +447,6 @@ function IdeaCard({
         <TightBadge idea={idea} />
         <RvolReadout
           idea={idea}
-          rvolMeta={rvolMeta}
           className={`font-mono ${idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-muted'}`}
         />
         <GapReadout idea={idea} nowMs={nowMs} />
@@ -625,7 +596,6 @@ export function IdeasTable({
   groupBanner = null,
   finvizPerf = null,
   searchNote = false,
-  intradayRvolMeta = null,
   premarketMeta = null,
   scanAsOf = null,
   onDisplayedChange,
@@ -649,7 +619,6 @@ export function IdeasTable({
     if (columnSort?.key !== key) return 'none'
     return columnSort.dir === 'asc' ? 'ascending' : 'descending'
   }
-  const rvolMode = rvolHeaderMode(intradayRvolMeta)
   const { widthOf, resizeColumn } = useResizableColumns(IDEAS_COL_KEY, DEFAULT_IDEAS_COLS, {
     min: 36,
     max: 360,
@@ -724,7 +693,6 @@ export function IdeasTable({
             isOnWatchlist={isOnWatchlist}
             onTogglePin={onTogglePin}
             rowTitle={finvizPerfTitle(idea, finvizPerf, groupBanner?.periodLabel, groupBanner?.source)}
-            rvolMeta={intradayRvolMeta}
             nowMs={nowMs}
           />
         ))}
@@ -791,12 +759,7 @@ export function IdeasTable({
                 onResize={resizeColumn}
                 className="text-right"
               >
-                <MetricTip id="rvol">
-                  <span className="inline-flex items-center justify-end gap-1">
-                    RVOL
-                    <span className={rvolMode === 'live' ? liveChip : prevChip}>{rvolMode}</span>
-                  </span>
-                </MetricTip>
+                <MetricTip id="rvol">RVOL</MetricTip>
               </ResizableTh>
               <ResizableTh
                 colKey="gap"
@@ -999,7 +962,6 @@ export function IdeasTable({
                   >
                     <RvolReadout
                       idea={idea}
-                      rvolMeta={intradayRvolMeta}
                       className={
                         idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-fg'
                       }

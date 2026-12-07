@@ -139,7 +139,7 @@ type DemoIdeaSeed = Omit<
   | 'baseLengthDays' | 'dollarVolume' | 'kyleScore' | 'characteristics'
   | 'perf6M' | 'earningsDate' | 'daysToEarnings' | 'earningsStatus'
   | 'tightConsolidation' | 'tightDetail' | 'extensionAdr50'
-  | 'rvol20' | 'rvolDaily10' | 'rvolTod' | 'rvolSource'
+  | 'rvol20' | 'rvolDaily10'
   | 'pmGapPct' | 'pmPrice' | 'pmVolume' | 'pmSessionDate'
   | 'pmAsOf' | 'pmLive' | 'openGapPct' | 'openGapDate'
 >
@@ -193,8 +193,6 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     ...idea,
     rvol20: idea.rvol,
     rvolDaily10: idea.rvol,
-    rvolTod: null,
-    rvolSource: 'daily',
     extensionAdr50,
     sma10: Math.round(idea.price * 0.98 * 100) / 100,
     sma20: Math.round(idea.price * 0.96 * 100) / 100,

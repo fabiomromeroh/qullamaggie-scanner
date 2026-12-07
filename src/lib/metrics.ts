@@ -7,9 +7,9 @@ import type {
   TradingIdea,
 } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from './extensionAdr'
-import { emptyPremarketFields } from './premarket'
+import { etParts } from './etTime'
+import { emptyPremarketFields, isTradingDay } from './premarket'
 import { resolvePrevClose } from './prevClose'
-import { INTRADAY_RVOL_CONFIG } from './rvolTod'
 import { compactTightDetail, evaluateTightConsolidation } from './tightConsolidation'
 
 export interface DailyBar {
@@ -55,16 +55,56 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100
 }
 
+/** Sessions in the one RVOL ratio (last completed session vs the prior 10). */
+export const RVOL_DAILY_SESSIONS = 10
+
+/** Regular-session close. A bar dated today is still partial until this minute. */
+const REGULAR_CLOSE_MINUTES = 16 * 60
+
+function barEpochMs(t: number): number {
+  return t > 1e12 ? t : t * 1000
+}
+
 /**
- * Raw 20-day ratio and the 10-day daily fallback.
- * `volumes` includes the latest session as the last element.
+ * True while today's cash session can still be a partial Yahoo daily bar:
+ * a trading day (weekends and NYSE full closures are not) before 16:00 ET.
+ * Pre-market is included. At 16:00 the session is complete.
+ */
+export function cashSessionStillForming(nowMs: number): boolean {
+  const parts = etParts(nowMs)
+  if (!isTradingDay(parts.date)) return false
+  return parts.minutes < REGULAR_CLOSE_MINUTES
+}
+
+/**
+ * Volumes for RVOL and RVOL 20D. Drops the last bar when its ET date is today
+ * and the regular session has not closed, so a partial today bar is not the
+ * "last completed session". Other metrics keep the full bar list.
+ */
+export function volumesForDailyRvol(
+  bars: readonly { t: number; v: number }[],
+  nowMs: number,
+): number[] {
+  if (!bars.length) return []
+  const ordered = [...bars].sort((a, b) => a.t - b.t)
+  const last = ordered[ordered.length - 1]!
+  const lastDate = etParts(barEpochMs(last.t)).date
+  const today = etParts(nowMs).date
+  const usable =
+    lastDate === today && cashSessionStillForming(nowMs) ? ordered.slice(0, -1) : ordered
+  return usable.map((bar) => bar.v)
+}
+
+/**
+ * Last completed session vs the prior 20 and prior 10.
+ * `volumes` includes that session as the last element.
  */
 export function dailyRvolFromVolumes(volumes: readonly number[]): { rvol20: number; rvolDaily10: number } {
   if (volumes.length < 2) return { rvol20: 0, rvolDaily10: 0 }
   const last = volumes[volumes.length - 1]!
   const prior = volumes.slice(0, -1)
   const avg20 = avg(prior.slice(-BAR_WINDOWS.rvolSessions))
-  const avg10 = avg(prior.slice(-INTRADAY_RVOL_CONFIG.dailyFallbackSessions))
+  const avg10 = avg(prior.slice(-RVOL_DAILY_SESSIONS))
   return {
     rvol20: avg20 > 0 ? round2(last / avg20) : 0,
     rvolDaily10: avg10 > 0 ? round2(last / avg10) : 0,
@@ -434,7 +474,7 @@ export function applyScoreFlags(idea: TradingIdea): TradingIdea {
 
 /**
  * True when bar flags say price is above both the 200-day and 50-day SMAs.
- * Only these names get the intraday RVOL pass, the pre-market pass, and a catalyst lookup.
+ * Only these names get the pre-market pass and a catalyst lookup.
  */
 export function aboveBothSma(idea: { aboveSma200?: boolean; aboveSma50?: boolean }): boolean {
   return idea.aboveSma200 === true && idea.aboveSma50 === true
@@ -450,6 +490,7 @@ export function computeIdeaMetrics(
   entry: { ticker: string; name: string; groupId: string; groupName: string },
   snap: SymbolBars,
   earnings?: { earningsDate: string | null } | null,
+  nowMs: number = Date.now(),
 ): TradingIdea | null {
   const bars = [...snap.bars].sort((a, b) => a.t - b.t)
   // Need 200 sessions for SMA200.
@@ -472,9 +513,8 @@ export function computeIdeaMetrics(
     }) ?? prev.c
   const dayPct = pctChange(prevClose, price)
 
-  const { rvol20, rvolDaily10 } = dailyRvolFromVolumes(bars.map((b) => b.v))
-  // Effective RVOL starts as the 10-day daily fallback. The scan applies time-of-day later
-  // only for names above both the 200-day and 50-day SMAs.
+  const { rvol20, rvolDaily10 } = dailyRvolFromVolumes(volumesForDailyRvol(bars, nowMs))
+  // One RVOL: last completed session vs the prior 10. Same number as rvolDaily10.
   const rvol = rvolDaily10
 
   const adrPct = adrPctFromBars(bars)
@@ -542,8 +582,6 @@ export function computeIdeaMetrics(
     rvol: round2(rvol),
     rvol20,
     rvolDaily10,
-    rvolTod: null,
-    rvolSource: 'daily',
     adrPct: round2(adrPct),
     pctFrom52wHigh: round2(pctFrom52wHigh),
     perf1M: round2(perf1M),
@@ -579,28 +617,6 @@ export function computeIdeaMetrics(
     tightDetail,
     // Pre-market fields stay null until the scan overlay. Names below either SMA never leave null.
     ...emptyPremarketFields(),
-  })
-}
-
-/**
- * Set effective RVOL from a time-of-day print, or keep the 10-day daily fallback.
- * Recomputes kyleScore because the score reads effective RVOL.
- * Names below the 200-day or 50-day SMA are not passed here by the full scan.
- *
- * Filters, kyleScore, catalyst candidate selection (`idea.rvol`), and the table
- * sort all read the effective value.
- */
-export function applyIntradayRvol(idea: TradingIdea, rvolTod: number | null): TradingIdea {
-  const daily = Number.isFinite(idea.rvolDaily10) ? idea.rvolDaily10 : Number.isFinite(idea.rvol) ? idea.rvol : 0
-  const useTod = typeof rvolTod === 'number' && Number.isFinite(rvolTod) && rvolTod >= 0
-  const rvol = round2(useTod ? rvolTod : daily)
-  return applyScoreFlags({
-    ...idea,
-    rvol,
-    rvolTod: useTod ? rvol : null,
-    rvolDaily10: daily,
-    rvol20: idea.rvol20,
-    rvolSource: useTod ? 'tod' : 'daily',
   })
 }
 

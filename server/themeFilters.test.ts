@@ -111,8 +111,6 @@ function idea(over: Partial<TradingIdea> & { ticker: string }): TradingIdea {
     rvol: 2,
     rvol20: 2,
     rvolDaily10: 2,
-    rvolTod: null,
-    rvolSource: 'daily',
     adrPct: 5,
     pctFrom52wHigh: -2,
     perf1M: 1,
