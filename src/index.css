@@ -650,3 +650,14 @@ th.qm-th-resizable {
   font-weight: 650;
   cursor: pointer;
 }
+
+/* Coarse pointers only. A mouse desktop does not match, so its chart pixels stay put.
+   manipulation keeps pan and pinch and turns off the browser double-tap zoom. */
+@media (pointer: coarse) {
+  .qm-chart-plot,
+  .qm-chart-host,
+  .qm-chart-host canvas,
+  .qm-chart-plot canvas {
+    touch-action: manipulation;
+  }
+}

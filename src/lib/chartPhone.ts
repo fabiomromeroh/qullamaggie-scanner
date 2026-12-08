@@ -1,6 +1,6 @@
 /**
  * Phone chart rules ported from the trading journal (maximize.ts / chart-touch.ts).
- * Pure helpers only. Desktop layout does not call the touch classifier.
+ * Pure helpers only. Desktop layout does not call these touch helpers.
  */
 
 /** Phones, including a short landscape phone. A 1024px-wide desktop matches neither clause. */
@@ -81,4 +81,149 @@ export function classifyTouchGesture(
     return sample.elapsedMs >= holdMs ? 'press' : 'undecided'
   }
   return dy > dx ? 'vertical' : 'horizontal'
+}
+
+/**
+ * Chart host and canvases on a coarse pointer.
+ * `manipulation` keeps one-finger pan and pinch, and disables the browser double-tap zoom.
+ * It is not applied on a fine pointer.
+ */
+export const CHART_TOUCH_ACTION = 'manipulation'
+
+export interface CoarseChartHandleOptions {
+  handleScroll: {
+    mouseWheel: boolean
+    pressedMouseMove: boolean
+    horzTouchDrag: boolean
+    vertTouchDrag: boolean
+  }
+  handleScale: {
+    pinch: boolean
+  }
+}
+
+/**
+ * Touch pan and pinch for a coarse pointer.
+ * The desktop `createChart` options stay as written; this object is applied only when
+ * `(pointer: coarse)` matches.
+ */
+export function coarseChartHandleOptions(): CoarseChartHandleOptions {
+  return {
+    handleScroll: {
+      mouseWheel: true,
+      pressedMouseMove: true,
+      horzTouchDrag: true,
+      vertTouchDrag: true,
+    },
+    handleScale: {
+      pinch: true,
+    },
+  }
+}
+
+/** Journal maximize.ts. A second tap inside this window and distance is a double tap. */
+export const DBLTAP_MS = 320
+export const DBLTAP_PX = 32
+
+/** A down+up that moves farther than this is a drag, not a tap. */
+export const DBLTAP_MOVE = 16
+
+/** Buttons and fields keep their own double-tap. Drawing layers do not. */
+export const DBLTAP_IGNORE = 'button, a, input, textarea, select, [data-no-dbltap]'
+
+export interface TapPoint {
+  t: number
+  x: number
+  y: number
+}
+
+export function isDoubleTap(
+  prev: TapPoint | null,
+  next: TapPoint,
+  ms = DBLTAP_MS,
+  px = DBLTAP_PX,
+): boolean {
+  if (!prev) return false
+  const dt = next.t - prev.t
+  if (!(dt > 0) || dt > ms) return false
+  return Math.hypot(next.x - prev.x, next.y - prev.y) <= px
+}
+
+export function createTapTracker(ms = DBLTAP_MS, px = DBLTAP_PX) {
+  let last: TapPoint | null = null
+  return {
+    peek(now: TapPoint): boolean {
+      return isDoubleTap(last, now, ms, px)
+    },
+    recognize(now: TapPoint): boolean {
+      const hit = isDoubleTap(last, now, ms, px)
+      last = hit ? null : now
+      return hit
+    },
+    reset() {
+      last = null
+    },
+  }
+}
+
+export type TapTracker = ReturnType<typeof createTapTracker>
+
+/**
+ * True when the event target is a control. A missing DOM still returns false so
+ * the tracker can be tested in node.
+ */
+export function ignoreDoubleTapTarget(target: unknown): boolean {
+  if (!target || typeof target !== 'object') return false
+  const el = target as { closest?: (selector: string) => unknown }
+  if (typeof el.closest !== 'function') return false
+  return Boolean(el.closest(DBLTAP_IGNORE))
+}
+
+export interface TapNoteOptions {
+  enabled?: boolean
+  ignored?: boolean
+  moveLimit?: number
+}
+
+/**
+ * Record a completed tap (pointer up).
+ * Movement past `DBLTAP_MOVE`, a disabled surface, or a control clears the tracker
+ * and is not a double tap. Two quick taps inside the window return true on the second.
+ */
+export function noteTap(
+  tracker: TapTracker,
+  point: TapPoint,
+  movementPx: number,
+  opts: TapNoteOptions = {},
+): boolean {
+  const limit = opts.moveLimit ?? DBLTAP_MOVE
+  if (movementPx > limit || opts.enabled === false || opts.ignored === true) {
+    tracker.reset()
+    return false
+  }
+  return tracker.recognize(point)
+}
+
+/** Prevent the browser double-tap zoom on the second tap's start, when the event can be cancelled. */
+export function shouldCancelSecondTapStart(
+  tracker: TapTracker,
+  point: TapPoint,
+  opts: { enabled: boolean; ignored: boolean; cancelable: boolean },
+): boolean {
+  if (!opts.enabled || opts.ignored || !opts.cancelable) return false
+  return tracker.peek(point)
+}
+
+/** `?chartDebug=1` publishes the visible logical range for the phone touch script. */
+export function readChartDebugFlag(search: string): boolean {
+  const q = search.startsWith('?') ? search.slice(1) : search
+  return new URLSearchParams(q).get('chartDebug') === '1'
+}
+
+/** Attribute text for `data-visible-logical-range`. Empty when the chart has no range yet. */
+export function formatVisibleLogicalRange(
+  range: { from: number; to: number } | null | undefined,
+): string {
+  if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return ''
+  return `${range.from},${range.to}`
 }

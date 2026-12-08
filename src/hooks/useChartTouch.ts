@@ -1,15 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import {
+  CHART_TOUCH_ACTION,
   COARSE_POINTER_MQ,
-  TOUCH_HOLD_MS,
-  classifyTouchGesture,
-  type TouchGesture,
+  createTapTracker,
+  ignoreDoubleTapTarget,
+  noteTap,
+  shouldCancelSecondTapStart,
 } from '../lib/chartPhone.ts'
-
-export interface ChartTouchPoint {
-  clientX: number
-  clientY: number
-}
 
 const SELECT_PROPS: [string, string][] = [
   ['user-select', 'none'],
@@ -19,47 +16,194 @@ const SELECT_PROPS: [string, string][] = [
   ['-webkit-user-drag', 'none'],
 ]
 
-function styleSurface(el: HTMLElement): void {
+function paintSurface(el: HTMLElement, styled: Set<HTMLElement>): void {
   for (const [name, value] of SELECT_PROPS) el.style.setProperty(name, value)
-  el.style.setProperty('touch-action', 'pan-y')
+  el.style.setProperty('touch-action', CHART_TOUCH_ACTION)
+  if (!el.hasAttribute('data-chart-surface')) el.setAttribute('data-chart-surface', '')
+  styled.add(el)
 }
 
 function unstyleSurface(el: HTMLElement): void {
   for (const [name] of SELECT_PROPS) el.style.removeProperty(name)
   el.style.removeProperty('touch-action')
+  if (el.getAttribute('data-chart-surface') === '') el.removeAttribute('data-chart-surface')
 }
 
-type Mode = 'undecided' | TouchGesture
+/**
+ * Selection and callout guard. Does not decide pan versus scroll.
+ * Touch action is `manipulation` so the chart can pan and pinch, and the browser
+ * does not zoom on a double tap. A vertical drag outside this node still scrolls the page.
+ */
+function styleTree(node: HTMLElement, styled: Set<HTMLElement>): void {
+  paintSurface(node, styled)
+  node.querySelectorAll('.qm-chart-host, canvas, svg').forEach((el) => {
+    paintSurface(el as HTMLElement, styled)
+  })
+}
+
+interface DoubleTapOpts {
+  /** Always true here. Measure mode and drawing overlays must not swallow the gesture. */
+  enabled: () => boolean
+  toggle: () => void
+}
 
 /**
- * Touch chart gestures. Attaches only while `(pointer: coarse)` matches, so a
- * mouse desktop never gets the listeners or the inline touch-action.
- * Horizontal drag and a 350ms hold scrub. A vertical drag is left to the page.
+ * Double tap (touch) or double click (mouse) toggles maximize.
+ * A tap is a down+up that stays inside DBLTAP_MOVE. The second tap has to land
+ * inside the time and distance window. Buttons, links, and fields are left alone.
+ * Listeners use capture so a drawing layer or overlay cannot stop the gesture.
+ */
+function attachChartDoubleTap(node: HTMLElement, opts: DoubleTapOpts): () => void {
+  const taps = createTapTracker()
+  let down: { id: number; x: number; y: number } | null = null
+  let suppressClickUntil = 0
+
+  const onDown = (e: PointerEvent) => {
+    if (e.isPrimary === false) return
+    if (e.pointerType === 'mouse') return
+    const enabled = opts.enabled()
+    const ignored = ignoreDoubleTapTarget(e.target)
+    if (!enabled || ignored) {
+      taps.reset()
+      down = null
+      return
+    }
+    down = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    const now = { t: performance.now(), x: e.clientX, y: e.clientY }
+    if (shouldCancelSecondTapStart(taps, now, { enabled, ignored, cancelable: e.cancelable })) {
+      e.preventDefault()
+    }
+  }
+
+  const onUp = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') return
+    if (!down || down.id !== e.pointerId) return
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
+    down = null
+    const hit = noteTap(
+      taps,
+      { t: performance.now(), x: e.clientX, y: e.clientY },
+      moved,
+      { enabled: opts.enabled(), ignored: ignoreDoubleTapTarget(e.target) },
+    )
+    if (!hit) return
+    if (e.cancelable) e.preventDefault()
+    suppressClickUntil = performance.now() + 500
+    opts.toggle()
+  }
+
+  const onCancel = () => {
+    down = null
+    taps.reset()
+  }
+
+  const onDblClick = (e: MouseEvent) => {
+    if (performance.now() < suppressClickUntil) {
+      e.preventDefault()
+      return
+    }
+    if (!opts.enabled() || ignoreDoubleTapTarget(e.target)) return
+    e.preventDefault()
+    opts.toggle()
+  }
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1) {
+      taps.reset()
+      return
+    }
+    const t = e.touches[0]
+    if (!t) return
+    const now = { t: performance.now(), x: t.clientX, y: t.clientY }
+    if (
+      shouldCancelSecondTapStart(taps, now, {
+        enabled: opts.enabled(),
+        ignored: ignoreDoubleTapTarget(e.target),
+        cancelable: e.cancelable,
+      })
+    ) {
+      e.preventDefault()
+    }
+  }
+
+  node.addEventListener('pointerdown', onDown, true)
+  node.addEventListener('pointerup', onUp, true)
+  node.addEventListener('pointercancel', onCancel, true)
+  node.addEventListener('dblclick', onDblClick)
+  node.addEventListener('touchstart', onTouchStart, { passive: false, capture: true })
+  return () => {
+    node.removeEventListener('pointerdown', onDown, true)
+    node.removeEventListener('pointerup', onUp, true)
+    node.removeEventListener('pointercancel', onCancel, true)
+    node.removeEventListener('dblclick', onDblClick)
+    node.removeEventListener('touchstart', onTouchStart, true)
+  }
+}
+
+function attachCoarseChartTouch(node: HTMLElement, toggle: () => void): () => void {
+  const styled = new Set<HTMLElement>()
+  styleTree(node, styled)
+  const observer =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver(() => styleTree(node, styled))
+      : null
+  observer?.observe(node, { childList: true, subtree: true })
+
+  let fromTouch = false
+  const onPointerDown = (e: PointerEvent) => {
+    fromTouch = e.pointerType === 'touch'
+  }
+  const onContext = (e: Event) => {
+    if (fromTouch) e.preventDefault()
+  }
+  const onSelectStart = (e: Event) => {
+    e.preventDefault()
+  }
+  node.addEventListener('pointerdown', onPointerDown)
+  node.addEventListener('contextmenu', onContext)
+  node.addEventListener('selectstart', onSelectStart)
+
+  const detachDoubleTap = attachChartDoubleTap(node, {
+    enabled: () => true,
+    toggle,
+  })
+
+  return () => {
+    detachDoubleTap()
+    observer?.disconnect()
+    node.removeEventListener('pointerdown', onPointerDown)
+    node.removeEventListener('contextmenu', onContext)
+    node.removeEventListener('selectstart', onSelectStart)
+    for (const el of styled) unstyleSurface(el)
+  }
+}
+
+/**
+ * Phone chart touch. Attaches only while `(pointer: coarse)` matches, so a mouse
+ * desktop never gets the listeners or the inline touch-action.
+ * One-finger drags are left to lightweight-charts (pan and pinch). A double tap
+ * toggles maximize. The page scroll lock is not touched here.
  */
 export function useChartTouch<T extends HTMLElement>(
-  hostRef: RefObject<T | null>,
-  onScrub: (point: ChartTouchPoint) => void,
-  onClear: () => void,
+  surfaceRef: RefObject<T | null>,
+  onDoubleTap: () => void,
 ): void {
-  const scrubRef = useRef(onScrub)
-  const clearRef = useRef(onClear)
+  const toggleRef = useRef(onDoubleTap)
 
   useEffect(() => {
-    scrubRef.current = onScrub
-    clearRef.current = onClear
-  }, [onScrub, onClear])
+    toggleRef.current = onDoubleTap
+  }, [onDoubleTap])
 
   useEffect(() => {
-    const node = hostRef.current
+    const node = surfaceRef.current
     if (!node || typeof matchMedia !== 'function') return
     const mq = matchMedia(COARSE_POINTER_MQ)
     let detach = () => {}
-
     const sync = () => {
       detach()
       detach = () => {}
       if (!mq.matches) return
-      detach = attachChartTouch(node, scrubRef, clearRef)
+      detach = attachCoarseChartTouch(node, () => toggleRef.current())
     }
     sync()
     mq.addEventListener('change', sync)
@@ -67,156 +211,5 @@ export function useChartTouch<T extends HTMLElement>(
       mq.removeEventListener('change', sync)
       detach()
     }
-  }, [hostRef])
-}
-
-function attachChartTouch(
-  node: HTMLElement,
-  scrubRef: { current: (point: ChartTouchPoint) => void },
-  clearRef: { current: () => void },
-): () => void {
-  const styled = new Set<HTMLElement>()
-  const paint = (el: HTMLElement) => {
-    styleSurface(el)
-    styled.add(el)
-  }
-  paint(node)
-  node.querySelectorAll('canvas, svg').forEach((el) => paint(el as HTMLElement))
-  const observer = typeof MutationObserver === 'function'
-    ? new MutationObserver(() => {
-        node.querySelectorAll('canvas, svg').forEach((el) => paint(el as HTMLElement))
-      })
-    : null
-  observer?.observe(node, { childList: true, subtree: true })
-
-  let tracking = false
-  let pointerId = -1
-  let startX = 0
-  let startY = 0
-  let startT = 0
-  let mode: Mode = 'undecided'
-  let fromTouch = false
-  let shown = false
-  let openedHere = false
-  let timer = 0
-  let last: PointerEvent | null = null
-
-  const show = (e: PointerEvent) => {
-    shown = true
-    openedHere = true
-    scrubRef.current({ clientX: e.clientX, clientY: e.clientY })
-  }
-
-  const clearHold = () => {
-    window.clearTimeout(timer)
-    timer = 0
-  }
-
-  const onDown = (e: PointerEvent) => {
-    fromTouch = e.pointerType === 'touch'
-    if (!fromTouch || e.isPrimary === false) return
-    tracking = true
-    pointerId = e.pointerId
-    startX = e.clientX
-    startY = e.clientY
-    startT = performance.now()
-    mode = 'undecided'
-    openedHere = false
-    last = e
-    clearHold()
-    timer = window.setTimeout(() => {
-      if (!tracking || mode !== 'undecided' || !last) return
-      const kind = classifyTouchGesture({
-        dx: last.clientX - startX,
-        dy: last.clientY - startY,
-        elapsedMs: TOUCH_HOLD_MS,
-      })
-      if (kind === 'press') show(last)
-    }, TOUCH_HOLD_MS)
-  }
-
-  const onMove = (e: PointerEvent) => {
-    if (!tracking || e.pointerId !== pointerId || e.pointerType !== 'touch') return
-    last = e
-    const dx = e.clientX - startX
-    const dy = e.clientY - startY
-    if (mode === 'undecided' || mode === 'press') {
-      const kind = classifyTouchGesture({ dx, dy, elapsedMs: performance.now() - startT })
-      if (kind === 'undecided' || kind === 'press') return
-      clearHold()
-      if (kind === 'vertical') {
-        mode = 'vertical'
-        tracking = false
-        if (openedHere) {
-          openedHere = false
-          shown = false
-          clearRef.current()
-        }
-        return
-      }
-      mode = 'horizontal'
-      try {
-        node.setPointerCapture(e.pointerId)
-      } catch {
-        /* the pointer may already be gone */
-      }
-    }
-    if (mode !== 'horizontal') return
-    if (e.cancelable) e.preventDefault()
-    show(e)
-  }
-
-  const onUp = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch' || e.pointerId !== pointerId) return
-    clearHold()
-    if (mode !== 'vertical') show(e)
-    tracking = false
-    mode = 'undecided'
-    openedHere = false
-  }
-
-  const onCancel = (e: PointerEvent) => {
-    if (e.pointerType !== 'touch') return
-    clearHold()
-    tracking = false
-    mode = 'undecided'
-    openedHere = false
-  }
-
-  const onContext = (e: Event) => {
-    if (fromTouch) e.preventDefault()
-  }
-
-  const onSelectStart = (e: Event) => {
-    e.preventDefault()
-  }
-
-  const onDocDown = (e: PointerEvent) => {
-    if (!shown) return
-    const target = e.target
-    if (target instanceof Node && node.contains(target)) return
-    shown = false
-    clearRef.current()
-  }
-
-  node.addEventListener('pointerdown', onDown)
-  node.addEventListener('pointermove', onMove, { passive: false })
-  node.addEventListener('pointerup', onUp)
-  node.addEventListener('pointercancel', onCancel)
-  node.addEventListener('contextmenu', onContext)
-  node.addEventListener('selectstart', onSelectStart)
-  document.addEventListener('pointerdown', onDocDown, true)
-
-  return () => {
-    clearHold()
-    observer?.disconnect()
-    node.removeEventListener('pointerdown', onDown)
-    node.removeEventListener('pointermove', onMove)
-    node.removeEventListener('pointerup', onUp)
-    node.removeEventListener('pointercancel', onCancel)
-    node.removeEventListener('contextmenu', onContext)
-    node.removeEventListener('selectstart', onSelectStart)
-    document.removeEventListener('pointerdown', onDocDown, true)
-    for (const el of styled) unstyleSurface(el)
-  }
+  }, [surfaceRef])
 }
