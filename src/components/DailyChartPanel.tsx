@@ -40,7 +40,13 @@ import {
 } from '../lib/chartSmaColors'
 import { SMA_PERIODS } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
-import { COARSE_POINTER_MQ, PHONE_MQ } from '../lib/chartPhone'
+import {
+  COARSE_POINTER_MQ,
+  PHONE_MQ,
+  coarseChartHandleOptions,
+  formatVisibleLogicalRange,
+  readChartDebugFlag,
+} from '../lib/chartPhone'
 import { applyOverlayBox, clearOverlayBox, lockPageScroll, readOverlayBox } from '../lib/chartOverlay'
 import { useChartTouch } from '../hooks/useChartTouch'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
@@ -308,6 +314,7 @@ export default function DailyChartPanel({
   const barsToken = `${symbol}:${bars.length}:${bars[bars.length - 1]?.t ?? 0}`
   const tokenRef = useRef(barsToken)
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const plotRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const [maximized, setMaximized] = useState(false)
@@ -399,28 +406,9 @@ export default function DailyChartPanel({
     }
   }, [maximized])
 
-  useChartTouch(
-    hostRef,
-    (point) => {
-      const chart = chartRef.current
-      const candle = candleRef.current
-      const host = hostRef.current
-      if (!chart || !candle || !host) return
-      const rect = host.getBoundingClientRect()
-      const x = point.clientX - rect.left
-      const y = point.clientY - rect.top
-      const time = chart.timeScale().coordinateToTime(x)
-      if (time == null) return
-      const price = candle.coordinateToPrice(y)
-      const fallback = candle.coordinateToPrice(rect.height * 0.4)
-      const at = price ?? fallback
-      if (at == null || !Number.isFinite(at)) return
-      chart.setCrosshairPosition(at, time, candle)
-    },
-    () => {
-      chartRef.current?.clearCrosshairPosition()
-    },
-  )
+  useChartTouch(plotRef, () => {
+    setMaximized((open) => !open)
+  })
 
   useEffect(() => {
     const id = ++requestRef.current
@@ -499,14 +487,22 @@ export default function DailyChartPanel({
 
     if (typeof matchMedia === 'function' && matchMedia(COARSE_POINTER_MQ).matches) {
       // Touch only. A mouse desktop keeps the createChart handleScroll block above.
-      chart.applyOptions({
-        handleScroll: {
-          mouseWheel: true,
-          pressedMouseMove: true,
-          horzTouchDrag: false,
-          vertTouchDrag: false,
-        },
-      })
+      // One-finger drag pans the time scale and pinch zooms. The page still scrolls
+      // when the finger starts outside this chart.
+      chart.applyOptions(coarseChartHandleOptions())
+    }
+
+    const debug = readChartDebugFlag(window.location.search)
+    const publishRange = () => {
+      const range = chart.timeScale().getVisibleLogicalRange()
+      const text = formatVisibleLogicalRange(range)
+      hostRef.current?.setAttribute('data-visible-logical-range', text)
+      const w = window as Window & { __qmChartRange?: { from: number; to: number } | null }
+      w.__qmChartRange = text && range ? { from: range.from, to: range.to } : null
+    }
+    if (debug) {
+      chart.timeScale().subscribeVisibleLogicalRangeChange(publishRange)
+      publishRange()
     }
 
     const applySize = () => {
@@ -606,6 +602,7 @@ export default function DailyChartPanel({
     return () => {
       if (frame) cancelAnimationFrame(frame)
       ro.disconnect()
+      if (debug) chart.timeScale().unsubscribeVisibleLogicalRangeChange(publishRange)
       chart.unsubscribeClick(onChartClick)
       chart.unsubscribeCrosshairMove(onCrosshair)
       chart.remove()
@@ -970,7 +967,7 @@ export default function DailyChartPanel({
         </div>
       ) : null}
 
-      <div className="qm-chart-plot relative min-h-0 flex-1">
+      <div ref={plotRef} className="qm-chart-plot relative min-h-0 flex-1">
         <div
           ref={hostRef}
           className={`qm-chart-host h-full w-full ${hideCanvas || showStale ? 'pointer-events-none' : ''} ${
