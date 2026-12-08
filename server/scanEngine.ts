@@ -6,7 +6,7 @@
  * Stage 2: deep Kyle/Qullamaggie metrics on every Stage 1 name with at least
  *          200 daily bars. aboveSma200 / aboveSma50 are bar flags. The client
  *          chips hide names below those averages. Names below either average
- *          skip the pre-market warm and the catalyst lookup.
+ *          skip the catalyst lookup.
  */
 import type { ScanSource } from '../src/lib/scanSource.ts'
 import type {
@@ -14,7 +14,6 @@ import type {
   IndustryGroup,
   LeadingGroupsMeta,
   LeadingThemesMeta,
-  PremarketMeta,
   ScanFreshness,
   TradingIdea,
 } from '../src/types/index.ts'
@@ -65,13 +64,6 @@ import {
   SCAN_CACHE_SCHEMA,
   type ScanCachePayload,
 } from './scanCache.ts'
-import {
-  attachPremarketFromCache,
-  isPremarketWarming,
-  notePremarketDailyBars,
-  retainPremarketDailyBars,
-  schedulePremarketWarm,
-} from './premarket.ts'
 
 const STAGE2_CONCURRENCY = Number(process.env.SCAN_STAGE2_CONCURRENCY || 3)
 const STAGE2_GAP_MS = Number(process.env.SCAN_STAGE2_GAP_MS || 150)
@@ -121,11 +113,6 @@ export interface ScoreTickersOptions {
   loadEarnings?: (
     symbols: string[],
   ) => Promise<Array<{ symbol: string; earningsDate: string | null }>>
-  /**
-   * Clock for the synchronous pre-market cache attach. The scan does not
-   * fetch pre-market quotes; it only reads the in-memory cache.
-   */
-  now?: Date
 }
 
 export interface ScoreTickersResult {
@@ -134,8 +121,6 @@ export interface ScoreTickersResult {
   belowSma200Count: number
   /** Set when the earnings batch throws. Ideas are still returned without that overlay. */
   earningsError?: string
-  /** Pre-market cache attach. Pending names are filled by the background warm. */
-  premarket?: PremarketMeta
   /**
    * Unix milliseconds of the last daily bar on each symbol `computeIdeaMetrics`
    * scored. `DailyBar.t` is unix seconds; this value is that max `t` × 1000.
@@ -173,11 +158,9 @@ export async function scoreTickers(
       )
       if (!idea) throw new Error(`Insufficient history for ${symbol}`)
       // Same bar computeIdeaMetrics uses: max timestamp after it sorts by t.
-      // Share bars stay off the idea. The warm keeps a compact copy for prior close.
       return {
         idea,
         lastBarEpochMs: lastDailyBarEpochMs(snap.bars),
-        dailyBars: snap.bars.map((bar) => ({ t: bar.t, c: bar.c, v: bar.v })),
       }
     },
     STAGE2_GAP_MS,
@@ -194,18 +177,12 @@ export async function scoreTickers(
       if (result.value.lastBarEpochMs != null) lastBarEpochMs.push(result.value.lastBarEpochMs)
       if (!result.value.idea.aboveSma200) belowSma200Count += 1
       ideas.push(result.value.idea)
-      // Share bars stay off the idea. The warm reads this map for prior close.
-      if (aboveBothSma(result.value.idea)) {
-        notePremarketDailyBars(result.value.idea.ticker, result.value.dailyBars)
-      }
     } else {
       const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
       failed.push({ ticker: symbol, reason })
     }
   }
 
-  // Earnings stays on the scan path. Pre-market does not: the attach below
-  // is a cache read, and the warm job fills misses after this returns.
   let earningsError: string | undefined
   if (ideas.length) {
     try {
@@ -225,57 +202,12 @@ export async function scoreTickers(
     }
   }
 
-  const pmNow = opts?.now ?? new Date()
-  let attached: { ideas: TradingIdea[]; premarket: PremarketMeta }
-  try {
-    const read = attachPremarketFromCache(ideas, pmNow.getTime())
-    try {
-      schedulePremarketWarm(read.ideas)
-    } catch {
-      /* the warm must not fail the scan */
-    }
-    read.meta.warming = isPremarketWarming()
-    attached = { ideas: read.ideas, premarket: read.meta }
-  } catch (err) {
-    console.log(
-      JSON.stringify({
-        premarket: 'attach-failed',
-        error: err instanceof Error ? err.message : String(err),
-      }),
-    )
-    attached = { ideas, premarket: emptyAttachMeta(ideas, pmNow) }
-  }
-
   return {
-    ideas: attached.ideas,
+    ideas,
     failed,
     belowSma200Count,
     earningsError,
-    premarket: attached.premarket,
     lastBarEpochMs,
-  }
-}
-
-function emptyAttachMeta(ideas: readonly TradingIdea[], now: Date): PremarketMeta {
-  let attempted = 0
-  for (const idea of ideas) {
-    if (aboveBothSma(idea)) attempted += 1
-  }
-  return {
-    attempted,
-    gapOk: 0,
-    volumeOk: 0,
-    pending: attempted,
-    failed: 0,
-    http429: 0,
-    source: 'yahoo-chart+nasdaq',
-    sessionDate: null,
-    live: false,
-    durationMs: 0,
-    volumeDateAssumed: 0,
-    warming: false,
-    lastWarmAt: null,
-    asOf: now.toISOString(),
   }
 }
 
@@ -571,7 +503,6 @@ export async function runFullScan(
       idea.universeThemeName = theme.themeName
     }
   }
-  retainPremarketDailyBars(ideas.map((idea) => idea.ticker))
   let aboveBoth = 0
   let below200 = 0
   let below50 = 0
@@ -647,7 +578,6 @@ export async function runFullScan(
       scanDurationMs: Date.now() - t0,
       errors: errors.slice(0, 50),
       emergencyFallback,
-      premarket: scored.premarket,
       scanFreshness,
     },
   }

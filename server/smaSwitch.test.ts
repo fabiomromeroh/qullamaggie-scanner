@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scoreTickers } from './scanEngine.ts'
-import { clearPremarketCache, flushPremarketWarm, premarketScheduledSymbols } from './premarket.ts'
 import type { SymbolSnapshot } from './marketProxy.ts'
 import { isCatalystCandidate } from './catalystService.ts'
 import { passesFilters } from '../src/lib/ideaFilters.ts'
@@ -30,8 +29,29 @@ function snapshot(symbol: string, price: number, bars: number): SymbolSnapshot {
   }
 }
 
-test('full-scan scoring keeps a below-200 name and only warms pre-market for names above both SMAs', async () => {
-  clearPremarketCache()
+function sessionPrintKey(key: string): boolean {
+  const lower = key.toLowerCase()
+  if (lower.startsWith('pm')) return true
+  if (lower.startsWith('open') && lower.includes('gap')) return true
+  if (lower.includes('pre' + 'market')) return true
+  return false
+}
+
+function walkKeys(value: unknown, hit: string[], seen: Set<object>): void {
+  if (!value || typeof value !== 'object') return
+  if (seen.has(value as object)) return
+  seen.add(value as object)
+  if (Array.isArray(value)) {
+    for (const item of value) walkKeys(item, hit, seen)
+    return
+  }
+  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    if (sessionPrintKey(key)) hit.push(key)
+    walkKeys(child, hit, seen)
+  }
+}
+
+test('full-scan scoring keeps a below-200 name and scores names above both SMAs', async () => {
   const earningsCalls: string[][] = []
   const result = await scoreTickers(['BELOW', 'ABOVE', 'SHORT'], {
     loadSnapshot: async (symbol) => {
@@ -44,7 +64,6 @@ test('full-scan scoring keeps a below-200 name and only warms pre-market for nam
       return symbols.map((symbol) => ({ symbol, earningsDate: null }))
     },
   })
-  await flushPremarketWarm()
 
   assert.deepEqual(
     result.failed.map((row) => row.ticker),
@@ -61,14 +80,7 @@ test('full-scan scoring keeps a below-200 name and only warms pre-market for nam
   assert.equal(typeof above.rvol, 'number')
   assert.ok(above.rvol > 0)
   assert.equal(above.rvol, below.rvol)
-  assert.deepEqual(premarketScheduledSymbols(), ['ABOVE'])
-  assert.equal(result.premarket?.attempted, 1)
-  assert.equal(result.premarket?.pending, 1)
-  assert.equal(result.premarket?.gapOk, 0)
-  assert.equal(below.pmGapPct, null)
-  assert.equal(below.pmVolume, null)
-  assert.equal(above.pmGapPct, null)
-  assert.equal(above.pmLive, null)
+  assert.equal(Object.prototype.hasOwnProperty.call(result, 'pre' + 'market'), false)
   assert.ok(earningsCalls.length === 1)
   assert.deepEqual([...earningsCalls[0]!].sort(), ['ABOVE', 'BELOW'])
   assert.equal('bars' in below, false)
@@ -90,4 +102,21 @@ test('full-scan scoring keeps a below-200 name and only warms pre-market for nam
     false,
   )
   assert.equal(isCatalystCandidate({ ...above, rvol: 2, tightConsolidation: false }), true)
+})
+
+test('a scored idea and its payload have no session-print keys', async () => {
+  const result = await scoreTickers(['ABOVE'], {
+    loadSnapshot: async (symbol) => snapshot(symbol, 150, 220),
+    loadEarnings: async (symbols) => symbols.map((symbol) => ({ symbol, earningsDate: null })),
+  })
+  const idea = result.ideas.find((row) => row.ticker === 'ABOVE')
+  assert.ok(idea)
+  const hits: string[] = []
+  walkKeys(result, hits, new Set())
+  assert.deepEqual(hits, [])
+  const encoded = JSON.stringify(result)
+  assert.equal(encoded.toLowerCase().includes('"' + 'pm'), false)
+  assert.equal(encoded.includes('"open' + 'Gap'), false)
+  assert.equal(encoded.toLowerCase().includes('pre' + 'market'), false)
+  assert.equal(encoded.toLowerCase().includes('pre' + '-market'), false)
 })

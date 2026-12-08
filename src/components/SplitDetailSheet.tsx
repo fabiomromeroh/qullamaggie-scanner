@@ -33,8 +33,6 @@ interface Props {
   filters: IdeaFilters
   /** Shared liquidity toggles the table uses. */
   liquidity: LiquidityFilters
-  /** Server pre-market clock. Same value the Gap column uses. */
-  premarketNowMs?: number
 }
 
 function cssEscape(value: string): string {
@@ -62,7 +60,6 @@ export function SplitDetailSheet({
   groupRank,
   filters,
   liquidity,
-  premarketNowMs = 0,
 }: Props) {
   const [listOpen, setListOpen] = useState(true)
   const { list, panel, resizeList, resizeDivider } = useSplitLayout(listOpen)
@@ -309,7 +306,6 @@ export function SplitDetailSheet({
                 groupRank={groupRank}
                 filters={filters}
                 liquidity={liquidity}
-                nowMs={premarketNowMs}
               />
             </div>
           </div>

@@ -22,7 +22,6 @@ import { parseScanSourceParam } from '../src/lib/scanSource.ts'
 import { kickScanOnBoot, triggerScan } from './scanEngine.ts'
 import { fetchTickerNews } from './tickerNews.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
-import { mergePremarketIntoIdeas, schedulePremarketWarm, startPremarketRefreshTick } from './premarket.ts'
 import { fetchTickerProfile } from './tickerProfile.ts'
 
 export interface DailyBar {
@@ -825,14 +824,12 @@ if (url.pathname === '/api/market/dashboard') {
         }
         const { meta, ...dashboard } = cache
         const merged = mergeCatalystIntoIdeas(dashboard.ideas ?? [])
-        const premarket = mergePremarketIntoIdeas(merged.ideas)
         scheduleCatalystEnrichment(dashboard.ideas ?? [])
-        schedulePremarketWarm(dashboard.ideas ?? [])
         res.statusCode = 200
         res.end(
           JSON.stringify({
             ...dashboard,
-            ideas: attachThemes(premarket.ideas),
+            ideas: attachThemes(merged.ideas),
             catalystMeta: merged.meta,
             stage1Source: meta?.stage1Source,
             leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,
@@ -849,7 +846,6 @@ if (url.pathname === '/api/market/dashboard') {
             stage15BelowSma200Count: meta?.stage15BelowSma200Count,
             stage15BelowSma50Count: meta?.stage15BelowSma50Count,
             stage15MissingSmaCount: meta?.stage15MissingSmaCount,
-            premarketMeta: premarket.meta,
             scanFreshness: meta?.scanFreshness ?? null,
           }),
         )
@@ -957,12 +953,10 @@ if (url.pathname === '/api/market/dashboard') {
           res.end(JSON.stringify({ error: payload.error }))
           return
         }
-        const premarket = mergePremarketIntoIdeas([payload.idea])
-        schedulePremarketWarm([payload.idea])
         res.statusCode = 200
         res.end(
           JSON.stringify({
-            idea: premarket.ideas[0] ?? payload.idea,
+            idea: payload.idea,
             outsideScan: true,
             asOf: payload.asOf,
           }),
@@ -1014,5 +1008,4 @@ if (url.pathname === '/api/market/dashboard') {
 /** Call from prod server listen / Vite configureServer — not at import time. */
 export function startBackgroundScanIfNeeded(): void {
   kickScanOnBoot()
-  startPremarketRefreshTick()
 }

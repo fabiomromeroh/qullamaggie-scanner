@@ -26,7 +26,6 @@ import type {
   GroupStocksResponse,
   IdeaFilters,
 } from '../types'
-import { premarketPollDelayMs } from '../lib/premarket'
 import { DEFAULT_FILTERS, GROUP_VIEW_DEFAULT_FILTERS } from '../types'
 import { useGroups } from './useGroups'
 import { useTickerLookup } from './useTickerLookup'
@@ -112,7 +111,6 @@ export function useDashboard() {
   const groupReq = useRef(0)
   const [catalystAttempt, setCatalystAttempt] = useState(0)
   const [groupCatalystPoll, setGroupCatalystPoll] = useState(0)
-  const [groupPmPoll, setGroupPmPoll] = useState(0)
 
   const userWatchlist = useUserWatchlist()
   const { filters: liquidity } = useLiquidityFilters()
@@ -411,7 +409,7 @@ export function useDashboard() {
       groupReq.current += 1
       ac.abort()
     }
-  }, [groupViewActive, groupSlug, period, groupRetry, groupCatalystPoll, groupPmPoll])
+  }, [groupViewActive, groupSlug, period, groupRetry, groupCatalystPoll])
 
   const groupView = useMemo(() => {
     if (!groupViewActive || !groupSlug) return null
@@ -432,7 +430,6 @@ export function useDashboard() {
       finvizPerf: match?.data?.finvizPerf ?? null,
       ideas: match?.data?.ideas ?? null,
       catalystMeta: match?.data?.catalystMeta ?? null,
-      premarketMeta: match?.data?.premarketMeta ?? null,
       source: match?.data?.source ?? null,
       membershipGeneratedAt: match?.data?.membership?.generatedAt ?? null,
       membershipStale: Boolean(match?.data?.membership?.stale),
@@ -519,21 +516,6 @@ export function useDashboard() {
     }, delay)
     return () => clearTimeout(timer)
   }, [catalystPending, catalystAttempt, groupViewActive])
-
-  const premarketMeta = groupViewActive
-    ? (groupView?.premarketMeta ?? data?.premarketMeta ?? null)
-    : (data?.premarketMeta ?? null)
-
-  useEffect(() => {
-    if (mode !== 'live') return
-    const delay = premarketPollDelayMs(premarketMeta)
-    if (delay == null) return
-    const timer = setTimeout(() => {
-      if (groupViewActive) setGroupPmPoll((n) => n + 1)
-      void reloadRef.current({ soft: true })
-    }, delay)
-    return () => clearTimeout(timer)
-  }, [premarketMeta, mode, groupViewActive])
 
   const setPeriod = useCallback((next: GroupPeriod) => {
     if (next === periodRef.current) return

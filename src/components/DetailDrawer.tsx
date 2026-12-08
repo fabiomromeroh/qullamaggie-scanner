@@ -12,7 +12,6 @@ import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
 import type { IdeaFilters, TradingIdea } from '../types'
 import { formatIdeaGroupRank, type IdeaGroupRank } from '../lib/groupPeriod'
 import { TIGHT_CONFIG } from '../lib/tightConsolidation'
-import { formatEtClock, formatShareCount, visiblePremarket } from '../lib/premarket'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
@@ -34,11 +33,6 @@ interface Props {
   filters: IdeaFilters
   /** Shared Price > $5 / Avg vol > 100k / $Vol > $20M toggles the table uses. */
   liquidity: LiquidityFilters
-  /**
-   * Server pre-market clock (premarketMeta.asOf, else the scan asOf).
-   * A prior-session gap is blank while this clock is on today's session.
-   */
-  nowMs?: number
 }
 
 function passFail(ok: boolean): string {
@@ -62,7 +56,7 @@ function MetricCell({
   label: string
   value: string
   extra?: string
-  /** Pass colour. Omitted cells, including every pre-market field, stay neutral. */
+  /** Pass colour. Omitted cells stay neutral. */
   tone?: HighlightTone
 }) {
   return (
@@ -217,11 +211,8 @@ export function DetailDrawer({
   groupRank,
   filters,
   liquidity,
-  nowMs = 0,
 }: Props) {
   const highlights = metricHighlights(idea, filters, liquidity)
-  const pmView = visiblePremarket(idea, nowMs)
-  const pmLiveLabel = pmView.sessionLabel ?? '—'
   return (
     <div className="flex flex-col bg-terminal-panel">
       <div className="border-b border-terminal-border px-4 py-3">
@@ -394,29 +385,6 @@ export function DetailDrawer({
           <MetricCell id="dolVol" label="DolVol" value={fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)} tone={highlights.dolVol} />
           <MetricCell id="kyleScore" label="kyleScore" value={String(idea.kyleScore)} />
         </div>
-
-        <section>
-          <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
-            <MetricTip id="pmLive">Pre-market</MetricTip>
-            <span className="ml-2 font-normal normal-case tracking-normal text-terminal-muted">{pmLiveLabel}</span>
-          </h3>
-          <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-3">
-            <MetricCell id="pmPrice" label="PM price" value={pmView.pmPrice == null ? '—' : fmtPrice(pmView.pmPrice)} />
-            <MetricCell id="pmGapPct" label="PM gap" value={pmView.pmGapPct == null ? '—' : fmtPct(pmView.pmGapPct)} />
-            <MetricCell
-              id="openGapPct"
-              label="Open gap"
-              value={pmView.openGapPct == null ? '—' : fmtPct(pmView.openGapPct)}
-            />
-            <MetricCell
-              id="pmVolume"
-              label="PM volume"
-              value={pmView.pmVolume == null ? '—' : formatShareCount(pmView.pmVolume)}
-            />
-            <MetricCell id="pmSessionDate" label="Session" value={pmView.pmSessionDate ?? '—'} />
-            <MetricCell id="pmAsOf" label="As of" value={pmView.pmAsOf == null ? '—' : formatEtClock(pmView.pmAsOf)} />
-          </div>
-        </section>
 
         <TightDetailSection idea={idea} tone={highlights.tight} />
 

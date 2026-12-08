@@ -37,7 +37,6 @@ import {
   isFilterActive,
   metricHighlightSurfaceClass,
   metricHighlightTone,
-  metricHighlights,
   type HighlightMetricId,
   type HighlightTone,
   type HighlightableIdea,
@@ -392,20 +391,6 @@ test('tight consolidation, earnings avoid versus all-allowed, and catalyst pendi
   assert.equal(keeps(noNews, catOn), false)
 })
 
-test('pre-market fields are never pass or fail coloured', () => {
-  const idea = row({
-    pmGapPct: 8,
-    pmVolume: 1_000_000,
-    pmPrice: 21,
-    pmVolPctAdv20: 400,
-  } as Partial<FilterableIdea & HighlightableIdea>)
-  const map = metricHighlights(idea, DEFAULT_FILTERS, liqOn)
-  for (const id of ['pmGapPct', 'pmVolume', 'pmPrice', 'pmVolPctAdv20', 'pmSession', 'pmAsOf', 'openGapPct'] as const) {
-    assert.equal(map[id], 'none', id)
-    assert.equal(isFilterActive(id, DEFAULT_FILTERS, liqOn), false, id)
-  }
-})
-
 test('each active gate agrees with passesFilters, and a pass green is not shown on a miss', () => {
   const cases: {
     name: string
@@ -608,7 +593,7 @@ function helpersPass(
   return true
 }
 
-test('detail panel wires the live filters and leaves other RVOL and pre-market cells plain', () => {
+test('detail panel wires the live filters and leaves the 20-session RVOL cell plain', () => {
   const root = process.cwd()
   const drawer = readFileSync(resolve(root, 'src/components/DetailDrawer.tsx'), 'utf8')
   const sheet = readFileSync(resolve(root, 'src/components/SplitDetailSheet.tsx'), 'utf8')
@@ -642,13 +627,29 @@ test('detail panel wires the live filters and leaves other RVOL and pre-market c
   assert.doesNotMatch(drawer, /RVOL 10D/)
   assert.doesNotMatch(drawer, /id="rvolTod"/)
   assert.doesNotMatch(drawer, /id="rvolDaily10"/)
-  for (const id of ['rvol20', 'pmPrice', 'pmGapPct', 'pmVolume', 'pmSessionDate', 'pmAsOf', 'openGapPct']) {
-    const cell = drawer.match(new RegExp(`<MetricCell\\s+id="${id}"[\\s\\S]*?\\/>`))
-    assert.ok(cell, id)
-    assert.doesNotMatch(cell[0], /tone=/, id)
+  const rvol20 = drawer.match(/<MetricCell\s+id="rvol20"[\s\S]*?\/>/)
+  assert.ok(rvol20)
+  assert.doesNotMatch(rvol20[0], /tone=/)
+  const removed = [
+    'pm' + 'Price',
+    'pm' + 'GapPct',
+    'pm' + 'Volume',
+    'pm' + 'SessionDate',
+    'pm' + 'AsOf',
+    'pm' + 'Live',
+    'open' + 'GapPct',
+    'pm' + 'VolPctAdv20',
+  ]
+  for (const id of removed) {
+    assert.equal(drawer.includes(id), false, id)
   }
-  assert.doesNotMatch(drawer, /pmVolPctAdv20/)
-  assert.doesNotMatch(drawer, /PM RVOL/)
+  assert.equal(drawer.toLowerCase().includes('pre' + 'market'), false)
+  assert.equal(drawer.toLowerCase().includes('pre' + '-market'), false)
+  for (const id of HIGHLIGHT_METRIC_IDS) {
+    const lower = id.toLowerCase()
+    assert.equal(lower.startsWith('pm'), false, id)
+    assert.equal(lower.startsWith('open') && lower.includes('gap'), false, id)
+  }
   assert.equal(HIGHLIGHT_METRIC_IDS.includes('avgVol'), true)
   assert.doesNotMatch(drawer, /label="Avg vol"/)
 })

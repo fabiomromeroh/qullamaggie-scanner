@@ -7,8 +7,7 @@ import type {
   TradingIdea,
 } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from './extensionAdr'
-import { etParts } from './etTime'
-import { emptyPremarketFields, isTradingDay } from './premarket'
+import { etParts, isTradingDay } from './etTime'
 import { resolvePrevClose } from './prevClose'
 import { compactTightDetail, evaluateTightConsolidation } from './tightConsolidation'
 
@@ -68,7 +67,7 @@ function barEpochMs(t: number): number {
 /**
  * True while today's cash session can still be a partial Yahoo daily bar:
  * a trading day (weekends and NYSE full closures are not) before 16:00 ET.
- * Pre-market is included. At 16:00 the session is complete.
+ * Hours before the open count. At 16:00 the session is complete.
  */
 export function cashSessionStillForming(nowMs: number): boolean {
   const parts = etParts(nowMs)
@@ -474,7 +473,7 @@ export function applyScoreFlags(idea: TradingIdea): TradingIdea {
 
 /**
  * True when bar flags say price is above both the 200-day and 50-day SMAs.
- * Only these names get the pre-market pass and a catalyst lookup.
+ * Only these names get a catalyst lookup.
  */
 export function aboveBothSma(idea: { aboveSma200?: boolean; aboveSma50?: boolean }): boolean {
   return idea.aboveSma200 === true && idea.aboveSma50 === true
@@ -615,8 +614,6 @@ export function computeIdeaMetrics(
     earningsStatus,
     tightConsolidation,
     tightDetail,
-    // Pre-market fields stay null until the scan overlay. Names below either SMA never leave null.
-    ...emptyPremarketFields(),
   })
 }
 

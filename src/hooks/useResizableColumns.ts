@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { loadColumnLayout } from '../lib/columnLayout'
 import { readJson, writeJson } from '../lib/persist'
 
 function clamp(n: number, min: number, max: number) {
@@ -14,16 +15,8 @@ export function useResizableColumns(
   const max = opts?.max ?? 480
 
   const [widths, setWidths] = useState<Record<string, number>>(() => {
-    const saved = readJson<Record<string, number>>(storageKey)
-    const next = { ...defaults }
-    if (saved && typeof saved === 'object') {
-      for (const key of Object.keys(defaults)) {
-        if (typeof saved[key] === 'number' && Number.isFinite(saved[key])) {
-          next[key] = clamp(saved[key], min, max)
-        }
-      }
-    }
-    return next
+    const saved = readJson<unknown>(storageKey)
+    return loadColumnLayout(saved, defaults, { min, max }).widths
   })
 
   useEffect(() => {

@@ -133,7 +133,7 @@ export interface ScanFreshness {
   /**
    * America/New_York trading date (`YYYY-MM-DD`) of the newest daily bar used.
    * Max last-bar timestamp across scored ideas. Null when no scored bar exists.
-   * A pre-market scan is the prior session, because that session is the latest bar.
+   * A scan before the cash open is the prior session, because that session is the latest bar.
    */
   barsAsOf: string | null
   /**
@@ -226,8 +226,6 @@ export interface GroupStocksResponse {
   failed: GroupStockFailure[]
   /** News-catalyst coverage for this response. Not stored in the group-stocks cache. */
   catalystMeta?: CatalystMeta
-  /** Pre-market coverage for this response. Merged from the quote cache, not the group-stocks file. */
-  premarketMeta?: PremarketMeta
   /**
    * Selected-period performance percent, keyed by ticker.
    * Snapshot mode fills this from computed returns (same object as `perfByTicker`).
@@ -397,27 +395,6 @@ export interface TradingIdea {
     aboveSma200: boolean
     failedReasons?: string[]
   }
-
-  /**
-   * Pre-market gap versus the prior regular close: (pmPrice / priorClose − 1) × 100.
-   * Null for names that are not above both SMAs, and when the lookup has no print.
-   * PM RVOL is not stored. Yahoo pre-market bars have no volume.
-   */
-  pmGapPct: number | null
-  /** Last pre-market price (Yahoo 5-minute close, 04:00–09:30 ET). */
-  pmPrice: number | null
-  /** Cumulative pre-market shares from Nasdaq. Null when unknown. Never a fabricated 0. */
-  pmVolume: number | null
-  /** ET date YYYY-MM-DD of the pre-market session these numbers belong to. */
-  pmSessionDate: string | null
-  /** Epoch milliseconds of the last pre-market bar used for pmPrice. */
-  pmAsOf: number | null
-  /** True only when the scan ran inside this same session's 04:00–09:30 ET window. */
-  pmLive: boolean | null
-  /** (regular-session open / prior close − 1) × 100 once 09:30 ET has passed. */
-  openGapPct: number | null
-  /** ET date of the session whose open produced openGapPct. */
-  openGapDate: string | null
 }
 
 /** Coverage of the 48h catalyst lookup. Attached at response time, not in the scan file. */
@@ -487,50 +464,9 @@ export interface DashboardData {
   stage15MissingSmaCount?: number
   /** Catalyst lookup coverage for the ideas in this payload. */
   catalystMeta?: CatalystMeta
-  /** Pre-market gap and volume phase from the scan that produced this payload. */
-  premarketMeta?: PremarketMeta | null
   /** Scan clock, bar session, universe size, and membership stamp. Same object as cache meta. */
   scanFreshness?: ScanFreshness | null
 }
-
-/**
- * Counts from the pre-market phase. Only names above both SMAs are attempted.
- * gapOk and volumeOk count quotes whose session date is the clock session.
- * A prior-session print is pending, not gapOk.
- * `volumeDateAssumed` stays on the type so older payloads still parse.
- * Production no longer dates a Nasdaq-only volume from the clock, so new
- * attaches leave the count at 0.
- */
-export interface PremarketMeta {
-  attempted: number
-  gapOk: number
-  volumeOk: number
-  /**
-   * Eligible names with no clock-session print yet: never fetched, confirmed
-   * empty, or only a prior-session leftover. A recorded fetch failure counts
-   * as failed instead. Absent on payloads from before the background warm.
-   */
-  pending?: number
-  /** True while the background warm is still running. */
-  warming?: boolean
-  /** ISO time of the last finished warm pass. Null before the first pass. */
-  lastWarmAt?: string | null
-  /**
-   * Server time this meta was built. The Gap chip uses this instead of
-   * the browser clock. ISO 8601.
-   */
-  asOf?: string
-  failed: number
-  http429: number
-  source: 'yahoo-chart+nasdaq'
-  sessionDate: string | null
-  live: boolean
-  /** Attach or merge time. The scan does not block on the pre-market network. */
-  durationMs: number
-  /** Older payloads may be non-zero. New attaches leave this at 0. */
-  volumeDateAssumed: number
-}
-
 
 /** Near-highs presets (percent under the 52-week high). `null` on the filter is Any. */
 export const NEAR_HIGHS_PRESETS = [5, 8, 10, 15, 20] as const

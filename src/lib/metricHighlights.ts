@@ -11,7 +11,7 @@
  * past the active max (or `DEFAULT_FILTERS.maxExtensionAdr50`, which is 5,
  * when that filter is off). `alert` is earnings about two days out and stays
  * amber instead of green. `none` is unknown, a miss that is not a hard fail,
- * or a field with no filter — including every pre-market field.
+ * or a field with no filter.
  *
  * `extensionAdr50Tone` (2 / 4 ADR) is not used. A 4.5 ADR extension with the
  * filter at 5 is a pass.
@@ -72,13 +72,6 @@ export const HIGHLIGHT_METRIC_IDS = [
   'tight',
   'earnings',
   'catalyst',
-  'pmGapPct',
-  'pmVolume',
-  'pmPrice',
-  'pmVolPctAdv20',
-  'pmSession',
-  'pmAsOf',
-  'openGapPct',
 ] as const
 
 export type HighlightMetricId = (typeof HIGHLIGHT_METRIC_IDS)[number]
@@ -87,16 +80,6 @@ export type HighlightMetricId = (typeof HIGHLIGHT_METRIC_IDS)[number]
 export type HighlightTone = 'active' | 'default' | 'fail' | 'alert' | 'none'
 
 export type MetricHighlightMap = Record<HighlightMetricId, HighlightTone>
-
-const PREMARKET_IDS: readonly HighlightMetricId[] = [
-  'pmGapPct',
-  'pmVolume',
-  'pmPrice',
-  'pmVolPctAdv20',
-  'pmSession',
-  'pmAsOf',
-  'openGapPct',
-]
 
 export interface HighlightableIdea {
   price?: number | null
@@ -137,7 +120,7 @@ export function activeDollarVolFloor(
   return { active: true, floor: Math.max(...floors) }
 }
 
-/** True when that metric's filter is on. Pre-market ids are never active. */
+/** True when that metric's filter is on. */
 export function isFilterActive(
   id: HighlightMetricId,
   filters: IdeaFilters,
@@ -320,7 +303,7 @@ export function metricHighlights(
 ): MetricHighlightMap {
   const map = {} as MetricHighlightMap
   for (const id of HIGHLIGHT_METRIC_IDS) {
-    map[id] = PREMARKET_IDS.includes(id) ? 'none' : metricHighlightTone(id, idea, filters, liquidity)
+    map[id] = metricHighlightTone(id, idea, filters, liquidity)
   }
   return map
 }

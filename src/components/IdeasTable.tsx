@@ -1,20 +1,10 @@
-import { useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react'
-import type { EarningsStatus, PremarketMeta, TradingIdea } from '../types'
+import { useLayoutEffect, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { Pin, PinOff } from 'lucide-react'
+import type { EarningsStatus, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
 import { extensionAdr50Class, formatExtensionAdr50 } from '../lib/extensionAdr'
 import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
-import { metricTipAttrs } from '../lib/metricDefinitions'
-import {
-  formatShareCount,
-  gapCell,
-  pmVolCell,
-  premarketClockMs,
-  sortByPremarket,
-  type PremarketSortKey,
-  type SortDir,
-} from '../lib/premarket'
 import { tightBadgeTitle } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { useResizableColumns } from '../hooks/useResizableColumns'
@@ -22,59 +12,12 @@ import { ResizeHandle } from './ResizeHandle'
 import { CopyForTradingView } from './CopyForTradingView'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
-
-const liveChip =
-  'rounded bg-terminal-amber/15 px-1 text-[9px] font-semibold uppercase leading-none tracking-wide text-terminal-amber'
-const openChip =
-  'rounded bg-terminal-blue/15 px-1 text-[9px] font-semibold leading-none tracking-wide text-terminal-blue'
-const prevChip =
-  'rounded border border-terminal-border-bright bg-terminal-elevated px-1 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-terminal-muted'
+import { metricTipAttrs } from '../lib/metricDefinitions'
 
 function RvolReadout({ idea, className }: { idea: TradingIdea; className: string }) {
   return (
     <MetricTip id="rvol" className={className}>
       {fmtRvol(idea.rvol)}
-    </MetricTip>
-  )
-}
-
-function GapReadout({ idea, nowMs }: { idea: TradingIdea; nowMs: number }) {
-  const cell = gapCell(idea, nowMs)
-  if (cell.value == null) {
-    return (
-      <MetricTip id="gapColumn" className="text-terminal-dim">
-        -
-      </MetricTip>
-    )
-  }
-  const chipClass = cell.muted ? prevChip : cell.chip === 'open' ? openChip : liveChip
-  return (
-    <MetricTip id="gapColumn" className={cell.muted ? 'text-terminal-dim' : pctClass(cell.value)}>
-      <span className="inline-flex items-center justify-end gap-1">
-        <span className="font-mono">{fmtPct(cell.value)}</span>
-        {cell.chip ? <span className={chipClass}>{cell.chip}</span> : null}
-      </span>
-    </MetricTip>
-  )
-}
-
-function PmVolReadout({ idea, nowMs }: { idea: TradingIdea; nowMs: number }) {
-  const cell = pmVolCell(idea, nowMs)
-  if (cell.volume == null) {
-    return (
-      <MetricTip id="pmVolColumn" className="text-terminal-dim">
-        -
-      </MetricTip>
-    )
-  }
-  return (
-    <MetricTip id="pmVolColumn" className={cell.muted ? 'text-terminal-dim' : 'text-terminal-fg'}>
-      <span className="inline-flex flex-col items-end leading-tight">
-        <span className="inline-flex items-center gap-1 font-mono">
-          {formatShareCount(cell.volume)}
-          {cell.weekday ? <span className={prevChip}>{cell.weekday}</span> : null}
-        </span>
-      </span>
     </MetricTip>
   )
 }
@@ -89,8 +32,6 @@ const DEFAULT_IDEAS_COLS: Record<string, number> = {
   price: 64,
   dayPct: 56,
   rvol: 88,
-  gap: 92,
-  pmVol: 76,
   adr: 52,
   ext50: 52,
   hi52: 64,
@@ -143,14 +84,7 @@ interface Props {
   finvizPerf?: Record<string, number | null> | null
   /** Search box is non-empty: show the scanned-pool override note. */
   searchNote?: boolean
-  /**
-   * Server pre-market meta. The Gap chip uses `asOf` from this object.
-   * Render does not call Date.now.
-   */
-  premarketMeta?: PremarketMeta | null
-  /** Scan clock, used when premarketMeta.asOf is absent. */
-  scanAsOf?: string | null
-  /** Rows in the order currently painted (after a local column sort). */
+  /** Rows in the order currently painted. */
   onDisplayedChange?: (ideas: TradingIdea[]) => void
   /** Inline source/time chip. Reserved in the header so idle layout does not jump. */
   resultsChip?: string | null
@@ -386,7 +320,6 @@ function IdeaCard({
   isOnWatchlist,
   onTogglePin,
   rowTitle,
-  nowMs,
 }: {
   idea: TradingIdea
   selected: boolean
@@ -395,7 +328,6 @@ function IdeaCard({
   isOnWatchlist?: (ticker: string) => boolean
   onTogglePin?: (ticker: string) => void
   rowTitle?: string
-  nowMs: number
 }) {
   const avoid = idea.earningsStatus === 'avoid'
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -461,8 +393,6 @@ function IdeaCard({
           idea={idea}
           className={`font-mono ${idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-muted'}`}
         />
-        <GapReadout idea={idea} nowMs={nowMs} />
-        <PmVolReadout idea={idea} nowMs={nowMs} />
         <MetricTip id="adrPct" className="font-mono text-terminal-muted">
           ADR {idea.adrPct.toFixed(1)}%
         </MetricTip>
@@ -495,7 +425,6 @@ function ResizableTh({
   className = '',
   children,
   style,
-  ariaSort,
 }: {
   colKey: string
   width: number
@@ -503,13 +432,11 @@ function ResizableTh({
   className?: string
   children: ReactNode
   style?: CSSProperties
-  ariaSort?: 'ascending' | 'descending' | 'none'
 }) {
   return (
     <th
       className={`qm-th-resizable px-2 py-2 font-medium ${className}`}
       style={{ width, minWidth: width, ...style }}
-      aria-sort={ariaSort}
     >
       {children}
       <ResizeHandle
@@ -608,32 +535,14 @@ export function IdeasTable({
   groupBanner = null,
   finvizPerf = null,
   searchNote = false,
-  premarketMeta = null,
-  scanAsOf = null,
   onDisplayedChange,
   resultsChip = null,
   resultsNotice = null,
   resultsDimmed = false,
 }: Props) {
-  const [columnSort, setColumnSort] = useState<{ key: PremarketSortKey; dir: SortDir } | null>(null)
-  const nowMs = premarketClockMs(premarketMeta, scanAsOf)
-  const shown = useMemo(
-    () => (columnSort ? sortByPremarket(ideas, columnSort.key, columnSort.dir, nowMs) : ideas),
-    [ideas, columnSort, nowMs],
-  )
   useLayoutEffect(() => {
-    onDisplayedChange?.(shown)
-  }, [shown, onDisplayedChange])
-  const onColumnSort = (key: PremarketSortKey) => {
-    setColumnSort((prev) => {
-      if (!prev || prev.key !== key) return { key, dir: 'desc' }
-      return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
-    })
-  }
-  const ariaFor = (key: PremarketSortKey): 'ascending' | 'descending' | 'none' => {
-    if (columnSort?.key !== key) return 'none'
-    return columnSort.dir === 'asc' ? 'ascending' : 'descending'
-  }
+    onDisplayedChange?.(ideas)
+  }, [ideas, onDisplayedChange])
   const { widthOf, resizeColumn } = useResizableColumns(IDEAS_COL_KEY, DEFAULT_IDEAS_COLS, {
     min: 36,
     max: 360,
@@ -642,7 +551,7 @@ export function IdeasTable({
   const tickerW = widthOf('ticker')
   const earnW = widthOf('earn')
 
-  const tickers = shown.map((i) => i.ticker)
+  const tickers = ideas.map((i) => i.ticker)
 
   return (
     <section className="flex flex-col rounded-lg border border-terminal-border bg-terminal-panel lg:h-full lg:min-h-0 lg:overflow-hidden">
@@ -705,7 +614,7 @@ export function IdeasTable({
         <>
       {/* Mobile: card list in document flow (no nested scroll trapping results) */}
       <div className={resultsDimmed ? 'min-w-0 max-w-full space-y-2 p-2 opacity-50 md:hidden' : 'min-w-0 max-w-full space-y-2 p-2 md:hidden'}>
-        {shown.map((idea) => (
+        {ideas.map((idea) => (
           <IdeaCard
             key={idea.ticker}
             idea={idea}
@@ -715,7 +624,6 @@ export function IdeasTable({
             isOnWatchlist={isOnWatchlist}
             onTogglePin={onTogglePin}
             rowTitle={finvizPerfTitle(idea, finvizPerf, groupBanner?.periodLabel, groupBanner?.source)}
-            nowMs={nowMs}
           />
         ))}
       </div>
@@ -782,52 +690,6 @@ export function IdeasTable({
                 className="text-right"
               >
                 <MetricTip id="rvol">RVOL</MetricTip>
-              </ResizableTh>
-              <ResizableTh
-                colKey="gap"
-                width={widthOf('gap')}
-                onResize={resizeColumn}
-                className="text-right"
-                ariaSort={ariaFor('gap')}
-              >
-                <button
-                  type="button"
-                  {...metricTipAttrs('gapColumn')}
-                  className="inline-flex w-full cursor-help items-center justify-end gap-0.5"
-                  onClick={() => onColumnSort('gap')}
-                >
-                  Gap
-                  {columnSort?.key === 'gap' ? (
-                    columnSort.dir === 'asc' ? (
-                      <ChevronUp className="h-3 w-3 shrink-0" aria-hidden />
-                    ) : (
-                      <ChevronDown className="h-3 w-3 shrink-0" aria-hidden />
-                    )
-                  ) : null}
-                </button>
-              </ResizableTh>
-              <ResizableTh
-                colKey="pmVol"
-                width={widthOf('pmVol')}
-                onResize={resizeColumn}
-                className="text-right"
-                ariaSort={ariaFor('pmVol')}
-              >
-                <button
-                  type="button"
-                  {...metricTipAttrs('pmVolColumn')}
-                  className="inline-flex w-full cursor-help items-center justify-end gap-0.5"
-                  onClick={() => onColumnSort('pmVol')}
-                >
-                  PM vol
-                  {columnSort?.key === 'pmVol' ? (
-                    columnSort.dir === 'asc' ? (
-                      <ChevronUp className="h-3 w-3 shrink-0" aria-hidden />
-                    ) : (
-                      <ChevronDown className="h-3 w-3 shrink-0" aria-hidden />
-                    )
-                  ) : null}
-                </button>
               </ResizableTh>
               <ResizableTh
                 colKey="adr"
@@ -929,7 +791,7 @@ export function IdeasTable({
             </tr>
           </thead>
           <tbody>
-            {shown.map((idea) => {
+            {ideas.map((idea) => {
               const selected = selectedTicker === idea.ticker
               const avoid = idea.earningsStatus === 'avoid'
               const highlight = rowHighlight(idea)
@@ -994,12 +856,6 @@ export function IdeasTable({
                         idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-fg'
                       }
                     />
-                  </td>
-                  <td className="overflow-hidden px-2 py-1.5 text-right">
-                    <GapReadout idea={idea} nowMs={nowMs} />
-                  </td>
-                  <td className="overflow-hidden px-2 py-1.5 text-right">
-                    <PmVolReadout idea={idea} nowMs={nowMs} />
                   </td>
                   <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-fg lg:table-cell">
                     <MetricTip id="adrPct">{idea.adrPct.toFixed(1)}%</MetricTip>

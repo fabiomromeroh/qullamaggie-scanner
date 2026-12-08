@@ -264,55 +264,6 @@ export const METRIC_DEFS = {
     'Last completed session versus the prior 20 sessions.',
     `Last completed session's volume divided by the average of the ${BAR_WINDOWS.rvolSessions} sessions before it. Filters and the score do not use this.`,
   ),
-  pmGapPct: d(
-    'PM gap',
-    "Pre-market price versus yesterday's close.",
-    '(pre-market price / prior regular close − 1) × 100, from the last print between 04:00 and 09:30 ET.',
-    'Only names above both the 200-day and 50-day SMAs are filled, and Yahoo pre-market bars have no volume, so PM RVOL was not built.',
-  ),
-  pmPrice: d(
-    'PM price',
-    'The last pre-market price.',
-    'The last print from 04:00 to 09:30 ET. Blank when there is no pre-market trade or the name is not above both the 200-day and 50-day averages.',
-  ),
-  pmVolume: d(
-    'PM volume',
-    'Shares traded before the open.',
-    'Cumulative pre-market share volume from Nasdaq.',
-    'Yahoo pre-market bar volume is 0, so it is not used, and PM RVOL was not built.',
-  ),
-  openGapPct: d(
-    'Open gap',
-    "The regular-session open versus yesterday's close.",
-    '(first regular open at or after 09:30 ET / prior regular close − 1) × 100. Blank before the open.',
-  ),
-  pmSessionDate: d(
-    'PM session',
-    'The date these pre-market numbers belong to.',
-    'The New York date of the latest pre-market session. On a weekend that is the previous trading day.',
-  ),
-  pmAsOf: d(
-    'PM as of',
-    'When the last pre-market bar printed.',
-    "That bar's time in New York, not a live quote clock.",
-  ),
-  pmLive: d(
-    'PM live',
-    'Whether these numbers are from the current pre-market session.',
-    'True on a weekday from 04:00 until 09:30 ET when the numbers belong to that same session.',
-  ),
-  gapColumn: d(
-    'Gap',
-    'The pre-market gap before the open, then the opening gap.',
-    'Shows the pre-market gap until 09:30 ET, then today\'s open gap while the regular session is on.',
-    'After hours, on the weekend, and before 04:00 ET it shows the last pre-market gap, for example PM Fri. Once today\'s session has started, a prior-day print is left blank. Empty cells sort last.',
-  ),
-  pmVolColumn: d(
-    'PM vol',
-    'Cumulative pre-market share volume.',
-    'Nasdaq shares, shown blank when missing. Empty cells sort last.',
-    'Yahoo pre-market bar volume is 0, so PM RVOL was not built.',
-  ),
   adrPct: d('ADR%', 'How much the price typically swings in a day.', adrHow()),
   pctFrom52wHigh: d(
     '% from 52w high',
