@@ -12,7 +12,6 @@ import { FINVIZ_CACHE_TTL_MS, finvizFetchText, looksLikeFinvizChallenge } from '
 import { getGroupLeaders } from './groupLeaders.ts'
 import { getGroupStocks } from './groupStocks.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
-import { mergePremarketIntoIdeas, schedulePremarketWarm } from './premarket.ts'
 import { isMembershipStale, loadMembershipSnapshot } from './groupMembers.ts'
 
 export { finvizRowsToGroups, parseFinvizGroupsPerformance }
@@ -215,14 +214,11 @@ export function createGroupsMiddleware() {
         const label = match?.name ?? slug
         const body = await getGroupStocks(slug, periodParsed.period, label)
         const merged = mergeCatalystIntoIdeas(body.ideas ?? [])
-        const premarket = mergePremarketIntoIdeas(merged.ideas)
         scheduleCatalystEnrichment(body.ideas ?? [], { includeAll: true })
-        schedulePremarketWarm(body.ideas ?? [])
         sendJson(res, 200, {
           ...body,
-          ideas: premarket.ideas,
+          ideas: merged.ideas,
           catalystMeta: merged.meta,
-          premarketMeta: premarket.meta,
         })
         return
       }

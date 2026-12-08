@@ -20,7 +20,6 @@ import type {
   DashboardData,
   LeadingGroupsMeta,
   LeadingThemesMeta,
-  PremarketMeta,
   ScanFreshness,
 } from '../src/types/index.ts'
 
@@ -54,15 +53,14 @@ import type {
  * scored. stage15Count is the count of scored names above both the 200 and
  * 50 SMAs (bar flags). Ideas no longer store grades, setup stage, setup type,
  * surfer flags, or range-base detail.
- * v13: ideas store pre-market gap and volume (pmGapPct, pmPrice, pmVolume,
- * pmSessionDate, pmAsOf, pmLive, openGapPct, openGapDate).
- * meta.premarket counts that pass. PM RVOL is not stored.
+ * v13: ideas stored session prints that schema 16 drops.
  * v14: time-of-day RVOL is gone (rvolTod, rvolSource, intradayRvol). rvol is the
  * last completed session versus the prior 10. Older files are discarded.
  * v15: meta.leadingThemesMeta when Stage 1 used the top 12 themes. Ideas may
  * store universeTheme / universeThemeName. Older files are discarded.
+ * v16: drops pre-market gap and volume. Older files are discarded.
  */
-export const SCAN_CACHE_SCHEMA = 15
+export const SCAN_CACHE_SCHEMA = 16
 
 export interface ScanCacheMeta {
   schemaVersion?: number
@@ -89,8 +87,6 @@ export interface ScanCacheMeta {
   scanDurationMs: number
   errors: string[]
   emergencyFallback: boolean
-  /** Present on schema 13 scans. Absent when the pass did not run. */
-  premarket?: PremarketMeta
   /** Present on schema 11 scans. */
   scanFreshness: ScanFreshness
 }
@@ -126,8 +122,7 @@ let memoryCache: ScanCachePayload | null = null
 
 /**
  * Applied to a payload after it is read, before it is returned.
- * The pre-market module uses this to merge its quote cache onto ideas.
- * It must not write the file and must not call loadScanCache.
+ * An overlay must not write the file and must not call loadScanCache.
  */
 let afterLoad: ((payload: ScanCachePayload) => void) | null = null
 

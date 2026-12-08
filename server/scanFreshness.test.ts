@@ -54,14 +54,14 @@ test('etDateOfEpoch is the America/New_York calendar date across DST boundaries'
   assert.equal(etDateOfEpoch(Number.POSITIVE_INFINITY), null)
 })
 
-test('pre-market bar date is the prior session', () => {
-  // Monday 2026-10-19 08:00 ET is pre-market (12:00 UTC). The newest daily bar
-  // is Friday's 09:30 ET print, not Monday morning.
+test('a Monday morning clock is Monday and the newest daily bar is Friday', () => {
+  // Monday 2026-10-19 08:00 ET is 12:00 UTC, before the cash open. The newest
+  // daily bar among Thursday and Friday opens is Friday's 09:30 ET print.
   const thursdayOpen = Date.parse('2026-10-15T13:30:00.000Z')
   const fridayOpen = Date.parse('2026-10-16T13:30:00.000Z')
-  const mondayPremarket = Date.parse('2026-10-19T12:00:00.000Z')
+  const mondayMorning = Date.parse('2026-10-19T12:00:00.000Z')
   assert.equal(etDateOfEpoch(fridayOpen), '2026-10-16')
-  assert.equal(etDateOfEpoch(mondayPremarket), '2026-10-19')
+  assert.equal(etDateOfEpoch(mondayMorning), '2026-10-19')
   assert.equal(barsAsOfFromEpochs([thursdayOpen, fridayOpen]), '2026-10-16')
   assert.equal(barsAsOfFromEpochs([]), null)
   assert.equal(barsAsOfFromEpochs([Number.NaN]), null)

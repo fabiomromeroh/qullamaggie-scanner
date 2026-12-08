@@ -9,7 +9,7 @@ import {
   type DailyBar,
   type SymbolBars,
 } from '../src/lib/metrics.ts'
-import { isTradingDay } from '../src/lib/premarket.ts'
+import { isTradingDay } from '../src/lib/etTime.ts'
 
 /** UTC millis for an America/New_York wall clock. Market hours are not ambiguous. */
 function etMs(year: number, month: number, day: number, hour: number, minute: number): number {
@@ -55,7 +55,7 @@ test('dailyRvolFromVolumes is last over the prior 10 and prior 20', () => {
 test('completed-session RVOL drops a partial today bar and keeps Friday on the weekend', () => {
   const friday = throughFriday()
   const during = etMs(2026, 12, 7, 11, 0)
-  const premarket = etMs(2026, 12, 7, 8, 0)
+  const beforeOpen = etMs(2026, 12, 7, 8, 0)
   const atClose = etMs(2026, 12, 7, 16, 0)
   const afterClose = etMs(2026, 12, 7, 16, 5)
   const weekend = etMs(2026, 12, 5, 12, 0)
@@ -63,13 +63,13 @@ test('completed-session RVOL drops a partial today bar and keeps Friday on the w
   const closedToday = [...friday, session(2026, 12, 7, 400)]
 
   assert.equal(cashSessionStillForming(during), true)
-  assert.equal(cashSessionStillForming(premarket), true)
+  assert.equal(cashSessionStillForming(beforeOpen), true)
   assert.equal(cashSessionStillForming(atClose), false)
   assert.equal(cashSessionStillForming(weekend), false)
 
-  // (a) regular session and pre-market: yesterday / prior 10, not the partial bar.
+  // (a) regular session and before the open: yesterday / prior 10, not the partial bar.
   assert.deepEqual(ratios(partialToday, during), { rvolDaily10: 2.63, rvol20: 2.62 })
-  assert.deepEqual(ratios(partialToday, premarket), { rvolDaily10: 2.63, rvol20: 2.62 })
+  assert.deepEqual(ratios(partialToday, beforeOpen), { rvolDaily10: 2.63, rvol20: 2.62 })
   assert.notEqual(ratios(partialToday, during).rvolDaily10, 81.82)
 
   // (b) at and after the close, today is the completed session.

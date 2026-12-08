@@ -54,7 +54,7 @@ test('the full-width detail list steps in displayed order and leaves the table m
   assert.match(sheet, /Hide ticker list/)
   assert.doesNotMatch(sheet, /reservedLeft/)
   assert.doesNotMatch(sheet, /Maximize/)
-  assert.match(table, /onDisplayedChange\?\.\(shown\)/)
+  assert.match(table, /onDisplayedChange\?\.\(ideas\)/)
   assert.match(scanner, /ideas=\{orderedIdeas\}/)
   assert.match(scanner, /onDisplayedChange=\{onDisplayedChange\}/)
   assert.match(scanner, /<IdeasTable/)

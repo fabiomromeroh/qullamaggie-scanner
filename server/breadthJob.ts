@@ -39,7 +39,6 @@ import { sendJson, membershipUniverse } from './pulseShared.ts'
 import { fetchBreadthDailySeries, YahooStatusError } from './yahooClient.ts'
 import { getBreadthSummary } from './breadthSummary.ts'
 import { loadBreadthUniverse, type UniverseSource } from './breadthUniverse.ts'
-import { setBreadthJobRunning } from './jobActivity.ts'
 
 /** Own-queue default. The shared Yahoo gate stays at YAHOO_CONCURRENCY (4). */
 const BREADTH_DEFAULT_CONCURRENCY = 8
@@ -348,7 +347,6 @@ export function isBreadthRunning(): boolean {
 export function startBreadthJob(): BreadthJobState {
   if (running) return job
   job = { status: 'running', startedAt: new Date().toISOString(), done: 0, total: 0, failed: 0, rate: 0, http429: 0 }
-  setBreadthJobRunning(true)
   let universe: Awaited<ReturnType<typeof loadBreadthUniverse>> | null = null
   running = loadBreadthUniverse(() => membershipUniverse().tickers)
     .then((u) => {
@@ -385,7 +383,6 @@ export function startBreadthJob(): BreadthJobState {
     })
     .finally(() => {
       running = null
-      setBreadthJobRunning(false)
     })
   return job
 }

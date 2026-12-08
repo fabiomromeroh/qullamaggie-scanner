@@ -17,7 +17,6 @@ import { formatScanClock, scanResultSourceName, scanResultsLabel } from '../lib/
 import { formatScanProgressShort } from '../lib/scanProgress'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
 import { useResizablePanels } from '../hooks/useResizablePanels'
-import { premarketClockMs } from '../lib/premarket'
 import { formatCatalystCoverage } from '../lib/scanStatsText'
 import type { TradingIdea } from '../types'
 import { InfoTip } from '../components/InfoTip'
@@ -255,8 +254,6 @@ export function ScannerModule() {
                 }
                 finvizPerf={groupView?.finvizPerf ?? null}
                 searchNote={Boolean(searchQuery(filters))}
-                premarketMeta={groupView?.premarketMeta ?? data.premarketMeta ?? null}
-                scanAsOf={data.asOf}
                 onDisplayedChange={onDisplayedChange}
                 resultsChip={resultsLabel.chip}
                 resultsNotice={resultsLabel.notice}
@@ -321,7 +318,6 @@ export function ScannerModule() {
           groupRank={selectedGroupRank}
           filters={filters}
           liquidity={liquidity}
-          premarketNowMs={premarketClockMs(groupView?.premarketMeta ?? data?.premarketMeta ?? null, data?.asOf)}
         />
       ) : null}
     </div>
