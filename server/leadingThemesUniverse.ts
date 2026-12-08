@@ -6,6 +6,7 @@
  */
 import type { GroupPeriod, LeadingThemeRef, LeadingThemesMeta } from '../src/types/index.ts'
 import { DEFAULT_GROUP_PERIOD } from '../src/lib/groupPeriod.ts'
+import { formatThemeRankingLine } from '../src/lib/scanProgress.ts'
 import {
   LEADING_THEMES_COUNT,
   rankThemeRows,
@@ -51,6 +52,10 @@ export interface ThemeUniverseOptions {
   period?: GroupPeriod
   /** When set, keep only the first `cap` symbols (theme rank order). */
   cap?: number
+  /** Unique members whose return has been resolved. Included in the pending error. */
+  membersLoaded?: number
+  /** Unique members across every theme. Included in the pending error. */
+  membersTotal?: number
 }
 
 interface MembershipHit {
@@ -92,13 +97,24 @@ export function universeFromThemes(
   const count = options.count ?? LEADING_THEMES_COUNT
   const ranked = rankThemeRows(themes, period)
   if (ranked.some((row) => row.settled === false)) {
-    const ready = ranked.filter(
-      (row) => row.settled !== false && themePeriodValue(row.perf, period) != null,
-    ).length
+    const total = ranked.length
+    const ready = Math.min(
+      total,
+      ranked.filter((row) => row.settled !== false).length,
+    )
+    const error =
+      options.membersTotal == null
+        ? `Ranking themes: ${ready}/${total} loaded`
+        : formatThemeRankingLine({
+            themesReady: ready,
+            themesTotal: total,
+            membersLoaded: options.membersLoaded ?? 0,
+            membersTotal: options.membersTotal,
+          })
     return {
       ok: false,
       incomplete: true,
-      error: `theme performance still computing (${ready}/${count} themes ranked)`,
+      error,
     }
   }
   const eligible = ranked.filter((row) => themePeriodValue(row.perf, period) != null)
@@ -178,12 +194,18 @@ export async function buildLeadingThemesUniverse(
   options: ThemeUniverseOptions = {},
 ): Promise<LeadingThemesResult> {
   const period = options.period ?? LEADING_THEMES_PERIOD
-  const { getThemesPerformance } = await import('./themePerformance.ts')
+  const { getThemeFillStats, getThemesPerformance } = await import('./themePerformance.ts')
   const payload = getThemesPerformance(period)
   if (payload.error && payload.themes.length === 0) {
     return { ok: false, error: payload.error }
   }
   const loaded = loadThemeSnapshot()
   if (!loaded.ok) return { ok: false, error: loaded.error }
-  return universeFromThemes(payload.themes, loaded.snapshot, { ...options, period })
+  const stats = getThemeFillStats()
+  return universeFromThemes(payload.themes, loaded.snapshot, {
+    ...options,
+    period,
+    membersLoaded: stats.membersLoaded,
+    membersTotal: stats.membersTotal,
+  })
 }

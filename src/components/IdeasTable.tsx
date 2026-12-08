@@ -152,6 +152,12 @@ interface Props {
   scanAsOf?: string | null
   /** Rows in the order currently painted (after a local column sort). */
   onDisplayedChange?: (ideas: TradingIdea[]) => void
+  /** Inline source/time chip. Reserved in the header so idle layout does not jump. */
+  resultsChip?: string | null
+  /** One line above the rows while a scan is running or the last scan failed. */
+  resultsNotice?: string | null
+  /** Dim the current rows while a newer scan is still running. */
+  resultsDimmed?: boolean
 }
 
 function OriginTags({ idea }: { idea: TradingIdea }) {
@@ -605,6 +611,9 @@ export function IdeasTable({
   premarketMeta = null,
   scanAsOf = null,
   onDisplayedChange,
+  resultsChip = null,
+  resultsNotice = null,
+  resultsDimmed = false,
 }: Props) {
   const [columnSort, setColumnSort] = useState<{ key: PremarketSortKey; dir: SortDir } | null>(null)
   const nowMs = premarketClockMs(premarketMeta, scanAsOf)
@@ -653,6 +662,7 @@ export function IdeasTable({
             </MetricTip>
             {' · '}
             {source === 'demo' ? 'DEMO' : 'LIVE'}
+            {resultsChip ? ` · ${resultsChip}` : ''}
           </span>
         </div>
         <CopyForTradingView tickers={tickers} />
@@ -665,6 +675,12 @@ export function IdeasTable({
       ) : null}
 
       {groupBanner ? <GroupBannerBar banner={groupBanner} /> : null}
+
+      {resultsNotice ? (
+        <p className="border-b border-terminal-border px-2 py-1 text-[11px] leading-snug text-terminal-muted sm:px-3">
+          {resultsNotice}
+        </p>
+      ) : null}
 
       {groupBanner?.loading ? (
         <div className="flex min-h-[12rem] flex-1 items-center justify-center p-4 text-sm text-terminal-muted">
@@ -688,7 +704,7 @@ export function IdeasTable({
       ) : (
         <>
       {/* Mobile: card list in document flow (no nested scroll trapping results) */}
-      <div className="min-w-0 max-w-full space-y-2 p-2 md:hidden">
+      <div className={resultsDimmed ? 'min-w-0 max-w-full space-y-2 p-2 opacity-50 md:hidden' : 'min-w-0 max-w-full space-y-2 p-2 md:hidden'}>
         {shown.map((idea) => (
           <IdeaCard
             key={idea.ticker}
@@ -705,7 +721,7 @@ export function IdeasTable({
       </div>
 
       {/* Desktop / tablet: full table with sticky ticker and earnings */}
-      <div className="qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto md:block">
+      <div className={resultsDimmed ? 'qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto opacity-50 md:block' : 'qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto md:block'}>
         <table className="qm-ideas-table w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
           <thead className="sticky top-0 z-10 bg-terminal-elevated text-[10px] uppercase tracking-wide text-terminal-dim shadow-[0_1px_0_0_var(--color-terminal-border)]">
             <tr>

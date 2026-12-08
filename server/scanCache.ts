@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import type { ScanProgress } from '../src/lib/scanProgress.ts'
 import type {
   DashboardData,
   LeadingGroupsMeta,
@@ -113,6 +114,8 @@ export type ScanStatus = {
   emergencyFallback: boolean
   /** Null when the cache is empty or predates schema 11. */
   scanFreshness: ScanFreshness | null
+  /** Set while a scan is in a phase that reports progress. Null when idle. */
+  progress: ScanProgress | null
 }
 
 const DEFAULT_CACHE_PATH = resolve(process.cwd(), 'data', 'scan-cache.json')
@@ -239,6 +242,7 @@ let scanning = false
 let startedAt: string | null = null
 let finishedAt: string | null = null
 let lastError: string | null = null
+let progress: ScanProgress | null = null
 
 /** True while a scan holds the lock. Cheap: no cache read. */
 export function isScanRunning(): boolean {
@@ -261,7 +265,16 @@ export function getScanRuntimeStatus(): ScanStatus {
     shortlistCount: cache?.meta?.shortlistCount ?? null,
     emergencyFallback: Boolean(cache?.meta?.emergencyFallback),
     scanFreshness: cache?.meta?.scanFreshness ?? null,
+    progress,
   }
+}
+
+export function currentScanStartedAt(): string | null {
+  return startedAt
+}
+
+export function setScanProgress(next: ScanProgress | null): void {
+  progress = next
 }
 
 export function beginScanLock(): boolean {
@@ -269,11 +282,13 @@ export function beginScanLock(): boolean {
   scanning = true
   startedAt = new Date().toISOString()
   lastError = null
+  progress = null
   return true
 }
 
 export function endScanLock(error: string | null = null): void {
   scanning = false
   finishedAt = new Date().toISOString()
+  progress = null
   if (error) lastError = error
 }

@@ -109,6 +109,17 @@ function readCached(symbol: string, now: number): MemberQuote | null | undefined
   return hit.quote
 }
 
+/**
+ * Quote currently stored for `symbol`, including one past its TTL.
+ * Does not delete the entry. Theme fills reuse this instead of fetching again.
+ */
+export function peekMemberQuote(symbol: string): MemberQuote | null | undefined {
+  const key = symbol.trim().toUpperCase()
+  const hit = quoteCache.get(key)
+  if (!hit) return undefined
+  return hit.quote
+}
+
 export async function loadMemberQuote(
   symbol: string,
   fetchQuote: QuoteLoader = defaultFetchQuote,

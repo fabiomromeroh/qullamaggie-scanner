@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { afterEach, describe, test } from 'node:test'
 import type { ChartQuote } from '../src/lib/breadth.ts'
 import { chartQuote } from '../src/lib/breadth.ts'
 import { countGroupLeaders, rankGroups } from '../src/lib/groupPeriod.ts'
@@ -17,7 +17,17 @@ import {
   type ThemePerf,
 } from '../src/lib/themePerformance.ts'
 import type { GroupPeriod } from '../src/types/index.ts'
-import { assembleThemes } from './themePerformance.ts'
+import { MEMBER_QUOTE_TTL_MS } from './groupPerformance.ts'
+import {
+  assembleThemes,
+  clearThemePerformanceCache,
+  flushThemeFetches,
+  getThemeFillStats,
+  MEMBER_NULL_RETRY_MS,
+  orderPendingThemeTickers,
+  seedThemeMember,
+  setThemeMemberFetcher,
+} from './themePerformance.ts'
 import type { ThemeSnapshot } from './themeMembers.ts'
 
 const PERIODS: GroupPeriod[] = ['1d', '1w', '1m', '3m', '6m']
@@ -234,4 +244,130 @@ test('assembleThemes prefers breadth closes, keeps the endpoint shape, and does 
   assert.equal(cold.themes[0]?.covered, 0)
   assert.equal(cold.themes[0]?.perf.w1, null)
   assert.equal(cold.themes[0]?.leaders, null)
+})
+
+const NOW = 1_700_000_000_000
+const MEMBER_PERF = { '1d': 1, '1w': 2, '1m': 4, '3m': 5, '6m': 6 }
+
+describe('theme member stale-while-revalidate', { concurrency: false }, () => {
+  afterEach(async () => {
+    await flushThemeFetches()
+    setThemeMemberFetcher(null)
+    clearThemePerformanceCache()
+  })
+
+  test('a settled theme stays settled after the member TTL passes', () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    for (const ticker of ['AAA', 'BBB', 'CCC']) {
+      seedThemeMember(ticker, MEMBER_PERF, NOW - MEMBER_QUOTE_TTL_MS - 5_000)
+    }
+    const body = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW,
+      breadth: null,
+      schedule: false,
+    })
+    assert.equal(body.computing, false)
+    assert.equal(body.themes[0]?.settled, true)
+    assert.equal(body.themes[0]?.perf.m1, 4)
+    assert.equal(getThemeFillStats().membersLoaded, 3)
+    assert.equal(getThemeFillStats().membersTotal, 3)
+    assert.equal(getThemeFillStats().themesReady, 1)
+    const again = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW + 1,
+      breadth: null,
+      schedule: false,
+    })
+    assert.equal(again, body)
+  })
+
+  test('a null ticker stays resolved past the short failure TTL', async () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    let calls = 0
+    setThemeMemberFetcher(async () => {
+      calls += 1
+      return null
+    })
+    for (const ticker of ['AAA', 'BBB', 'CCC']) {
+      seedThemeMember(ticker, null, NOW - 90_000)
+    }
+    const body = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW,
+      breadth: null,
+      schedule: true,
+    })
+    await flushThemeFetches()
+    assert.equal(calls, 0)
+    assert.equal(body.themes[0]?.settled, true)
+    assert.equal(body.computing, false)
+  })
+
+  test('a null ticker is retried in the background without flipping the theme pending', async () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    let calls = 0
+    setThemeMemberFetcher(async () => {
+      calls += 1
+      return MEMBER_PERF
+    })
+    for (const ticker of ['AAA', 'BBB', 'CCC']) {
+      seedThemeMember(ticker, null, NOW - MEMBER_NULL_RETRY_MS - 1_000)
+    }
+    const body = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW,
+      breadth: null,
+      schedule: true,
+    })
+    assert.equal(body.themes[0]?.settled, true)
+    assert.equal(body.computing, false)
+    await flushThemeFetches()
+    assert.equal(calls, 3)
+    const after = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW + 10,
+      breadth: null,
+      schedule: false,
+    })
+    assert.equal(after.themes[0]?.settled, true)
+    assert.equal(after.computing, false)
+  })
+
+  test('a ticker that has never resolved is pending', () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    const body = assembleThemes({
+      period: '1m',
+      snapshot,
+      now: NOW,
+      breadth: null,
+      schedule: false,
+    })
+    assert.equal(body.computing, true)
+    assert.equal(body.themes[0]?.settled, false)
+    assert.equal(getThemeFillStats().membersLoaded, 0)
+    assert.equal(getThemeFillStats().membersTotal, 3)
+    assert.equal(getThemeFillStats().themesReady, 0)
+  })
+
+  test('pending tickers of the best-ranked partial theme are fetched first', () => {
+    const snapshot = miniSnapshot({
+      hot: { name: 'Hot', tickers: ['BBB', 'AAA'] },
+      cold: { name: 'Cold', tickers: ['CCC', 'AAA'] },
+    })
+    const ordered = orderPendingThemeTickers(
+      [
+        { slug: 'hot', rank: 1, settled: false },
+        { slug: 'cold', rank: 2, settled: false },
+      ],
+      snapshot,
+      new Set(['CCC', 'BBB', 'AAA']),
+    )
+    assert.deepEqual(ordered, ['AAA', 'BBB', 'CCC'])
+  })
 })

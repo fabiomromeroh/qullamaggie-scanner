@@ -13,6 +13,8 @@ import { useDashboard } from '../hooks/useDashboard'
 import { useThemePerformance } from '../hooks/useThemePerformance'
 import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
+import { formatScanClock, scanResultSourceName, scanResultsLabel } from '../lib/scanResultsLabel'
+import { formatScanProgressShort } from '../lib/scanProgress'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
 import { useResizablePanels } from '../hooks/useResizablePanels'
 import { premarketClockMs } from '../lib/premarket'
@@ -28,6 +30,7 @@ export function ScannerModule() {
     error,
     scanning,
     scanMessage,
+    scanProgress,
     mode,
     filters,
     filtersBaseline,
@@ -96,6 +99,19 @@ export function ScannerModule() {
     }
     return map
   }, [data?.ideas])
+
+  const resultsLabel = useMemo(
+    () =>
+      scanResultsLabel({
+        scanning,
+        failed: Boolean(error) && !scanning,
+        displayedSource: scanResultSourceName(data),
+        displayedClock: formatScanClock(data?.asOf),
+        activeSource: scanSource,
+        progressText: formatScanProgressShort(scanProgress),
+      }),
+    [scanning, error, data, scanSource, scanProgress],
+  )
 
   const panelStyle = {
     ['--panel-groups' as string]: `${panelWidths.groups}px`,
@@ -242,6 +258,9 @@ export function ScannerModule() {
                 premarketMeta={groupView?.premarketMeta ?? data.premarketMeta ?? null}
                 scanAsOf={data.asOf}
                 onDisplayedChange={onDisplayedChange}
+                resultsChip={resultsLabel.chip}
+                resultsNotice={resultsLabel.notice}
+                resultsDimmed={resultsLabel.dim}
               />
             </section>
 
