@@ -19,6 +19,7 @@ import type {
   TradingIdea,
 } from '../src/types/index.ts'
 import { barsAsOfFromEpochs } from '../src/lib/scanFreshness.ts'
+import { waitForThemeRanking, type ThemeRankCounts } from '../src/lib/scanProgress.ts'
 import {
   aboveBothSma,
   applyEarningsToIdea,
@@ -55,10 +56,12 @@ import {
 import { loadMembershipSnapshot, membershipSnapshotGeneratedAt } from './groupMembers.ts'
 import {
   beginScanLock,
+  currentScanStartedAt,
   endScanLock,
   isCacheStale,
   loadScanCache,
   saveScanCache,
+  setScanProgress,
   SCAN_CACHE_SCHEMA,
   type ScanCachePayload,
 } from './scanCache.ts'
@@ -376,12 +379,29 @@ export function buildDynamicGroups(ideas: TradingIdea[]): IndustryGroup[] {
   return groups
 }
 
-/** Still-loading theme medians must not be replaced with the Yahoo screen. */
-class ThemeUniversePending extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'ThemeUniversePending'
-  }
+const EMPTY_THEME_RANK: ThemeRankCounts = {
+  themesReady: 0,
+  themesTotal: 0,
+  membersLoaded: 0,
+  membersTotal: 0,
+}
+
+function publishProgress(
+  phase: 'themes-ranking' | 'stage1' | 'scoring',
+  source: ScanSource,
+  period: GroupPeriod,
+  counts: ThemeRankCounts,
+): void {
+  setScanProgress({
+    phase,
+    themesReady: counts.themesReady,
+    themesTotal: counts.themesTotal,
+    membersLoaded: counts.membersLoaded,
+    membersTotal: counts.membersTotal,
+    startedAt: currentScanStartedAt() ?? new Date().toISOString(),
+    source,
+    period,
+  })
 }
 
 async function loadIndustryLookup(
@@ -425,13 +445,22 @@ export async function runFullScan(
   let universeSizeBeforeFilter: number | null = null
   let groupsPeriodForFreshness: GroupPeriod | null = null
   let groupsFetchedAt: string | null = null
+  let themeRank: ThemeRankCounts = EMPTY_THEME_RANK
   try {
     if (source === 'themes') {
+      const { readThemeRank } = await import('./themePerformance.ts')
+      const waited = await waitForThemeRanking({
+        read: () => readThemeRank(period),
+        onTick: (snapshot) => {
+          themeRank = snapshot
+          publishProgress('themes-ranking', source, period, snapshot)
+        },
+      })
+      themeRank = waited.snapshot
+      if (!waited.ok) throw new Error(waited.error)
+      publishProgress('stage1', source, period, themeRank)
       const built = await buildLeadingThemesUniverse({ cap: STAGE1_CAP, period })
-      if (!built.ok) {
-        if (built.incomplete) throw new ThemeUniversePending(built.error)
-        throw new Error(built.error)
-      }
+      if (!built.ok) throw new Error(built.error)
       if (built.hits.length < 20) {
         throw new Error(`leading-themes universe too thin (${built.hits.length})`)
       }
@@ -451,6 +480,7 @@ export async function runFullScan(
       }
       industryLookup = await loadIndustryLookup(period)
     } else {
+      publishProgress('stage1', source, period, themeRank)
       const built = await buildLeadingGroupsUniverse({ cap: STAGE1_CAP, period })
       if (!built.ok) throw new Error(built.error)
       if (built.hits.length < 20) {
@@ -473,7 +503,7 @@ export async function runFullScan(
       }
     }
   } catch (err) {
-    if (err instanceof ThemeUniversePending) throw err
+    publishProgress('stage1', source, period, themeRank)
     const message = err instanceof Error ? err.message : String(err)
     errors.push(`stage1 ${source === 'themes' ? 'leading-themes' : 'leading-groups'}: ${message}`)
     lookup = null
@@ -512,6 +542,7 @@ export async function runFullScan(
   const hitBySym = new Map(stage1Hits.map((h) => [h.symbol.toUpperCase(), h]))
   const shortlist = stage1Hits
 
+  publishProgress('scoring', source, period, themeRank)
   const scored = await scoreTickers(
     shortlist.map((hit) => hit.symbol),
     {

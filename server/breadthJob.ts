@@ -69,11 +69,13 @@ type SleepFn = (ms: number) => Promise<void>
 type NowFn = () => number
 
 /**
- * Concurrency gate for breadth only. HTTP 429 halves the limit (min 2) and
- * arms one shared backoff (exponential, Retry-After honored, cap 30s). A run
+ * Concurrency gate for breadth chart fetches. HTTP 429 halves the limit (min 2)
+ * and arms one shared backoff (exponential, Retry-After honored, cap 30s). A run
  * of 5xx does the same. Successes ramp the limit back toward the start value.
+ * Theme member fills use their own gate from this factory so a 429 there does
+ * not cut the breadth job's limit, and the other way around.
  */
-function createBreadthGate(maxConcurrency: number, sleep: SleepFn, now: NowFn) {
+export function createBreadthGate(maxConcurrency: number, sleep: SleepFn, now: NowFn) {
   let limit = maxConcurrency
   let inFlight = 0
   let backoffUntil = 0
@@ -401,11 +403,30 @@ export function maybeRefreshBreadth(now = Date.now()): void {
   if (breadthNeedsRefresh(result?.generatedAt, now)) startBreadthJob()
 }
 
+const quoteIndexMemo = new WeakMap<BreadthResult, { generatedAt: string; quotes: Map<string, ChartQuote> }>()
+
+/**
+ * Quote map for one breadth result. The same result object returns the same Map,
+ * so callers that poll (themes, pulse) do not rebuild ~5,600 entries every time.
+ */
+export function breadthQuotesFrom(
+  breadth: BreadthResult | null | undefined,
+): { generatedAt: string; quotes: Map<string, ChartQuote> } | null {
+  if (!breadth?.quotes?.length) return null
+  const cached = quoteIndexMemo.get(breadth)
+  if (cached) return cached
+  const value = {
+    generatedAt: breadth.generatedAt,
+    quotes: new Map(breadth.quotes.map((q) => [q.ticker, q])),
+  }
+  quoteIndexMemo.set(breadth, value)
+  return value
+}
+
 /** Chart-derived quotes from the latest breadth run, or null when none exist. */
 export function getBreadthQuotes(): { generatedAt: string; quotes: Map<string, ChartQuote> } | null {
   if (!result) result = loadBestCached()
-  if (!result?.quotes?.length) return null
-  return { generatedAt: result.generatedAt, quotes: new Map(result.quotes.map((q) => [q.ticker, q])) }
+  return breadthQuotesFrom(result)
 }
 
 type MiniReq = { url?: string; method?: string }

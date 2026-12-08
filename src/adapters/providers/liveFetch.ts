@@ -1,4 +1,5 @@
 import type { SymbolBars } from '../../lib/metrics'
+import type { ScanProgress } from '../../lib/scanProgress'
 import { scanRefreshPath, type ScanSource } from '../../lib/scanSource'
 import type { ScanFreshness, TradingIdea } from '../../types'
 
@@ -130,6 +131,7 @@ export interface ScanStatusPayload {
   shortlistCount: number | null
   emergencyFallback: boolean
   scanFreshness?: ScanFreshness | null
+  progress?: ScanProgress | null
 }
 
 export type DashboardCacheResult =

@@ -134,7 +134,7 @@ test('an unsettled theme blocks the universe, and an empty ranking is an error',
   assert.equal(pending.ok, false)
   if (pending.ok) return
   assert.equal(pending.incomplete, true)
-  assert.match(pending.error, /still computing/)
+  assert.equal(pending.error, 'Ranking themes: 1/2 loaded')
 
   const empty = universeFromThemes([row('hot', 'Hot', null), row('wait', 'Wait', null)], members)
   assert.equal(empty.ok, false)
@@ -146,6 +146,30 @@ test('an unsettled theme blocks the universe, and an empty ranking is an error',
   assert.equal(missing.ok, false)
   if (missing.ok) return
   assert.match(missing.error, /build:themes/)
+})
+
+test('an unsettled theme is counted against every theme, not the top-12 cut', () => {
+  const themes: ThemePerfRow[] = []
+  const members: Record<string, { name: string; tickers: string[] }> = {}
+  for (let i = 0; i < 40; i++) {
+    const slug = `t${String(i).padStart(2, '0')}`
+    themes.push(row(slug, `Theme ${i}`, i < 19 ? 1 : null, i < 19))
+    members[slug] = { name: `Theme ${i}`, tickers: [`S${i}`] }
+  }
+  const built = universeFromThemes(themes, snapshot(members), { count: 12 })
+  assert.equal(built.ok, false)
+  if (built.ok) return
+  assert.equal(built.incomplete, true)
+  assert.equal(built.error, 'Ranking themes: 19/40 loaded')
+
+  const withMembers = universeFromThemes(themes, snapshot(members), {
+    count: 12,
+    membersLoaded: 900,
+    membersTotal: 881,
+  })
+  assert.equal(withMembers.ok, false)
+  if (withMembers.ok) return
+  assert.equal(withMembers.error, 'Ranking themes: 19/40 loaded (881/881 member returns)')
 })
 
 test('a row that omits settled is treated as ready', () => {
