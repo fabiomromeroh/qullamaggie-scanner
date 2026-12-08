@@ -16,6 +16,7 @@ import { DEFAULT_GROUP_PERIOD, GROUP_PERIODS, isGroupPeriod, isGroupSlug } from 
 import { selectGroupViewRows } from '../lib/groupView'
 import { resetLiquidityFilters, useLiquidityFilters } from '../lib/liquidityFilters'
 import { formatScanProgressBanner } from '../lib/scanProgress'
+import { afterDashboardRead, decidePoll, type FollowPhase } from '../lib/scanFollowState'
 import type { ScanProgress } from '../lib/scanProgress'
 import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
@@ -121,6 +122,8 @@ export function useDashboard() {
   const sourceRef = useRef<ScanSource>(scanSource)
   const modeRef = useRef<'live' | 'demo'>(mode)
   const periodRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** 'following' from a refresh POST (or a load while the server scans) until the server finishes. */
+  const followPhase = useRef<FollowPhase>('idle')
   const reloadRef = useRef<
     (opts?: {
       refreshScan?: boolean
@@ -130,6 +133,16 @@ export function useDashboard() {
     }) => Promise<void>
   >(async () => undefined)
 
+  /** Server scanning flag, or null when the status read failed. */
+  const readServerScanning = async (): Promise<boolean | null> => {
+    try {
+      const status = await fetchScanStatus()
+      return Boolean(status.scanning)
+    } catch {
+      return null
+    }
+  }
+
   const reload = useCallback(
     async (opts?: {
       refreshScan?: boolean
@@ -137,6 +150,7 @@ export function useDashboard() {
       period?: GroupPeriod
       source?: ScanSource
     }) => {
+      let refreshRequested = false
       if (opts?.refreshScan && periodRefreshTimer.current) {
         clearTimeout(periodRefreshTimer.current)
         periodRefreshTimer.current = null
@@ -156,10 +170,13 @@ export function useDashboard() {
             : `Scanning ${periodLabel} leading groups…`,
         )
         if (pollStartedAt.current == null) pollStartedAt.current = Date.now()
+        followPhase.current = 'following'
+        refreshRequested = true
         try {
           const body = await requestScanRefresh(scanPeriod, activeSource)
           if (body?.status === 'error') {
             const message = body.error?.trim() || 'Scan failed'
+            followPhase.current = 'idle'
             setScanning(false)
             setScanProgress(null)
             setScanMessage(null)
@@ -169,8 +186,8 @@ export function useDashboard() {
             return
           }
           if (body?.status === 'already-scanning') {
+            // Another scan holds the lock. Follow it until it finishes.
             if (!opts?.soft) setLoading(false)
-            return
           }
           await new Promise((r) => setTimeout(r, 300))
         } catch {
@@ -183,15 +200,33 @@ export function useDashboard() {
       if (result.ok) {
         setData(result.data)
         setError(null)
-        setScanning(false)
-        setScanProgress(null)
-        setScanMessage(null)
-        pollStartedAt.current = null
+        // The dashboard read returns the previous cache while a refresh runs, so it
+        // does not prove the scan finished. Ask the status endpoint.
+        // Also on first load: a boot scan can be running while the previous cache is served.
+        const needsStatus = true
+        const statusScanning = needsStatus ? await readServerScanning() : null
+        const next = afterDashboardRead({
+          phase: followPhase.current,
+          refreshRequested,
+          outcome: { ok: true, scanning: false },
+          statusScanning,
+        })
+        followPhase.current = next.phase
+        if (next.scanning) {
+          setScanning(true)
+          if (pollStartedAt.current == null) pollStartedAt.current = Date.now()
+        } else {
+          setScanning(false)
+          setScanProgress(null)
+          setScanMessage(null)
+          pollStartedAt.current = null
+        }
       } else if (result.scanning) {
         // Cold start: do not treat as fatal LIVE ERROR — poll until cache is ready.
         setData(null)
         setError(null)
         setScanning(true)
+        followPhase.current = 'following'
         setScanMessage(result.error || 'Scanning US market…')
         setSelectedTicker(null)
         if (pollStartedAt.current == null) {
@@ -200,6 +235,7 @@ export function useDashboard() {
       } else {
         setData(null)
         setError(result.error)
+        followPhase.current = 'idle'
         setScanning(false)
         setScanProgress(null)
         setScanMessage(null)
@@ -236,6 +272,7 @@ export function useDashboard() {
           clearTimeout(periodRefreshTimer.current)
           periodRefreshTimer.current = null
         }
+        followPhase.current = 'idle'
         setScanning(false)
         setScanProgress(null)
         setScanMessage(null)
@@ -251,33 +288,31 @@ export function useDashboard() {
       try {
         const status = await fetchScanStatus()
         if (cancelled) return
-        const hasCache = Boolean(
-          status.hasCache ||
-            (status.cacheAsOf && status.cacheAgeMs != null),
-        )
-        if (!status.scanning && hasCache && !status.lastError) {
+        const decision = decidePoll({ status, elapsedMs: 0, capMs: Number.POSITIVE_INFINITY })
+        if (decision.kind === 'load-results') {
+          followPhase.current = 'idle'
           await reloadRef.current()
           return
         }
-        if (!status.scanning && status.lastError) {
+        if (decision.kind === 'failed') {
           if (periodRefreshTimer.current) {
             clearTimeout(periodRefreshTimer.current)
             periodRefreshTimer.current = null
           }
+          followPhase.current = 'idle'
           setScanning(false)
           setScanProgress(null)
           setScanMessage(null)
-          setError(status.lastError)
+          setError(decision.message ?? 'Scan failed')
           pollStartedAt.current = null
           return
-        } else if (!status.scanning && !hasCache) {
+        }
+        if (decision.kind === 'empty') {
+          followPhase.current = 'idle'
           setScanning(false)
           setScanProgress(null)
           setScanMessage(null)
-          setError(
-            status.lastError ||
-              'Scan finished but cache is still empty. Click Retry to try again.',
-          )
+          setError('Scan finished but cache is still empty. Click Retry to try again.')
           pollStartedAt.current = null
           return
         }
