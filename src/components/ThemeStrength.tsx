@@ -272,27 +272,33 @@ export function ThemeStrength({
   return (
     <section className="flex h-full min-h-0 flex-col rounded-lg border border-terminal-border bg-terminal-panel">
       <div className="qm-group-phone min-w-0 md:hidden">
-        <div className="flex flex-wrap items-center gap-1 border-b border-terminal-border px-2 py-1">
-          <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
-          <span className="min-w-0 flex-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
-            Leading themes
-          </span>
-          <PeriodControl period={period} onChange={onPeriodChange} />
-          <button
-            type="button"
-            onClick={onReset}
-            {...metricTipAttrs('groupReset')}
-            className="min-h-8 shrink-0 px-1.5 text-[10px] font-medium text-terminal-fg hover:text-terminal-blue"
-          >
-            Reset
-          </button>
+        <div className="border-b border-terminal-border px-2 py-1">
+          <div className="flex items-center gap-1">
+            <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
+            <button
+              type="button"
+              onClick={onReset}
+              {...metricTipAttrs('groupReset')}
+              className="ml-auto min-h-8 shrink-0 px-1.5 text-[10px] font-medium text-terminal-fg hover:text-terminal-blue"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="mt-0.5 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
+                Leading themes
+              </span>
+              {metaLine ? (
+                <span className="inline-flex min-w-0 items-center text-[10px] text-terminal-dim">
+                  <InfoTip id="themePerf" extra={metaLine} label="Leading themes" />
+                  {computing ? <span className="ml-1">computing…</span> : null}
+                </span>
+              ) : null}
+            </div>
+            <PeriodControl period={period} onChange={onPeriodChange} />
+          </div>
         </div>
-        {metaLine ? (
-          <p className="px-2.5 pb-1 text-[10px] text-terminal-dim">
-            <InfoTip id="themePerf" extra={metaLine} label="Leading themes" />
-            {computing ? <span className="ml-1">computing…</span> : null}
-          </p>
-        ) : null}
         <div className="qm-group-strip min-w-0 max-w-full overflow-x-auto overscroll-x-contain p-1.5">
           {sorted.length === 0 ? (
             <p className="px-1 py-2 text-[10px] text-terminal-dim">

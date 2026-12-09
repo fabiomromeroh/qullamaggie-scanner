@@ -233,10 +233,18 @@ function groupMetaExtra(meta: GroupsMeta): string {
   return parts.join(' ')
 }
 
-function GroupsMetaLine({ meta }: { meta: GroupsMeta }) {
+function GroupsMetaLine({
+  meta,
+  className = 'mt-0.5',
+}: {
+  meta: GroupsMeta
+  className?: string
+}) {
   const membershipDay = meta.membership?.generatedAt ? snapshotDay(meta.membership.generatedAt) : null
   return (
-    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-normal normal-case tracking-normal text-terminal-dim">
+    <p
+      className={`${className} flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] font-normal normal-case tracking-normal text-terminal-dim`}
+    >
       {meta.source === 'fallback' ? (
         <MetricTip id="groupSourceFallback" className="font-medium text-terminal-amber">
           Fallback
@@ -453,24 +461,25 @@ export function GroupStrength({
   return (
     <section className="flex h-full min-h-0 flex-col rounded-lg border border-terminal-border bg-terminal-panel">
       <div className="qm-group-phone min-w-0 md:hidden">
-        <div className="flex flex-wrap items-center gap-1 border-b border-terminal-border px-2 py-1">
-          <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
-          <span className="min-w-0 flex-1 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
-            Leading groups
-          </span>
-          <PeriodControl period={period} onChange={onPeriodChange} />
-          <ResetButton onReset={onReset} className="px-1.5" />
-        </div>
-
-        {loading || meta ? (
-          <div className="px-2.5 pb-1">
-            {loading && !meta ? (
-              <p className="text-[10px] text-terminal-dim">Loading…</p>
-            ) : meta ? (
-              <GroupsMetaLine meta={meta} />
-            ) : null}
+        <div className="border-b border-terminal-border px-2 py-1">
+          <div className="flex items-center gap-1">
+            <ScanSourceControl value={scanSource} onChange={onScanSourceChange} />
+            <ResetButton onReset={onReset} className="ml-auto px-1.5" />
           </div>
-        ) : null}
+          <div className="mt-0.5 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-terminal-muted">
+                Leading groups
+              </span>
+              {loading && !meta ? (
+                <span className="text-[10px] text-terminal-dim">Loading…</span>
+              ) : meta ? (
+                <GroupsMetaLine meta={meta} className="mt-0 min-w-0 flex-1" />
+              ) : null}
+            </div>
+            <PeriodControl period={period} onChange={onPeriodChange} />
+          </div>
+        </div>
 
         <div className="qm-group-strip min-w-0 max-w-full overflow-x-auto overscroll-x-contain p-1.5">
           {sorted.length === 0 ? (
