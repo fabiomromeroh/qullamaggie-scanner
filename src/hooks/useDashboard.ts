@@ -130,6 +130,8 @@ export function useDashboard() {
       soft?: boolean
       period?: GroupPeriod
       source?: ScanSource
+      /** Source switches only. Refresh and period changes always scan. */
+      reuse?: boolean
     }) => Promise<void>
   >(async () => undefined)
 
@@ -149,6 +151,7 @@ export function useDashboard() {
       soft?: boolean
       period?: GroupPeriod
       source?: ScanSource
+      reuse?: boolean
     }) => {
       let refreshRequested = false
       if (opts?.refreshScan && periodRefreshTimer.current) {
@@ -173,7 +176,10 @@ export function useDashboard() {
         followPhase.current = 'following'
         refreshRequested = true
         try {
-          const body = await requestScanRefresh(scanPeriod, activeSource)
+          // Source switches may activate a warm slot. Refresh and period changes always scan.
+          const body = opts?.reuse
+            ? await requestScanRefresh(scanPeriod, activeSource, { reuse: true })
+            : await requestScanRefresh(scanPeriod, activeSource)
           if (body?.status === 'error') {
             const message = body.error?.trim() || 'Scan failed'
             followPhase.current = 'idle'
@@ -185,11 +191,14 @@ export function useDashboard() {
             pollStartedAt.current = null
             return
           }
+          // served-cached already activated the slot. Load that dashboard below.
           if (body?.status === 'already-scanning') {
             // Another scan holds the lock. Follow it until it finishes.
             if (!opts?.soft) setLoading(false)
+            await new Promise((r) => setTimeout(r, 300))
+          } else if (body?.status !== 'served-cached') {
+            await new Promise((r) => setTimeout(r, 300))
           }
-          await new Promise((r) => setTimeout(r, 300))
         } catch {
           // Ignore trigger errors — cache read below reports the real problem.
         }
@@ -601,7 +610,7 @@ export function useDashboard() {
     pollStartedAt.current = Date.now()
     periodRefreshTimer.current = setTimeout(() => {
       periodRefreshTimer.current = null
-      void reloadRef.current({ refreshScan: true, source: next })
+      void reloadRef.current({ refreshScan: true, source: next, reuse: true })
     }, PERIOD_SCAN_DEBOUNCE_MS)
   }, [])
 

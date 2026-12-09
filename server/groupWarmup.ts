@@ -7,7 +7,7 @@ import { isGroupSlug, rankGroups } from '../src/lib/groupPeriod.ts'
 import { getIndustryGroups } from './finvizGroups.ts'
 import { loadMembershipSnapshot, lookupMembershipGroup } from './groupMembers.ts'
 import { ensureMemberQuotes, WARM_CONCURRENCY, WARM_GAP_MS } from './groupPerformance.ts'
-import { getScanRuntimeStatus, loadScanCache } from './scanCache.ts'
+import { isScanRunning, loadScanCache } from './scanCache.ts'
 
 export const WARM_GROUP_LIMIT = 25
 
@@ -35,8 +35,9 @@ async function runGroupWarmup(): Promise<void> {
   try {
     while (!warmupDisabled()) {
       const cache = loadScanCache()
-      const status = getScanRuntimeStatus()
-      if (cache && cache.ideas.length > 0 && !status.scanning) break
+      // Wait for the scan mutex, including a background precompute, so quote warm-up
+      // does not run beside a Yahoo scan.
+      if (cache && cache.ideas.length > 0 && !isScanRunning()) break
       await sleep(5_000)
     }
     if (warmupDisabled()) return

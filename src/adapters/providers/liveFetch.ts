@@ -176,12 +176,19 @@ export async function fetchDashboardCache(): Promise<DashboardCacheResult> {
   return { kind: 'ready', body }
 }
 
-/** Ask server to refresh the scan for a period and a groups/themes source. */
+/**
+ * Ask the server to refresh the scan for a period and a groups/themes source.
+ * `opts.reuse` asks it to activate a fresh per-source slot instead of scanning.
+ */
 export async function requestScanRefresh(
   period?: string,
   source?: ScanSource,
+  opts?: { reuse?: boolean },
 ): Promise<{ started?: boolean; status?: string; error?: string }> {
-  const res = await fetch(scanRefreshPath(period, source), { method: 'POST' })
+  const path = opts?.reuse
+    ? scanRefreshPath(period, source, { reuse: true })
+    : scanRefreshPath(period, source)
+  const res = await fetch(path, { method: 'POST' })
   return (await res.json()) as { started?: boolean; status?: string; error?: string }
 }
 

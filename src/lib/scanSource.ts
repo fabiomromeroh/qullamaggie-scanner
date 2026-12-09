@@ -44,11 +44,19 @@ export function saveScanSource(store: KeyValueStore | null, source: ScanSource):
   }
 }
 
-/** `POST /api/market/scan/refresh` path. Includes `source` whenever the caller set one. */
-export function scanRefreshPath(period?: string | null, source?: ScanSource | null): string {
+/**
+ * `POST /api/market/scan/refresh` path. Includes `source` whenever the caller set one.
+ * `opts.reuse` appends `reuse=fresh` so the server can activate a warm slot.
+ */
+export function scanRefreshPath(
+  period?: string | null,
+  source?: ScanSource | null,
+  opts?: { reuse?: boolean },
+): string {
   const params = new URLSearchParams()
   if (period) params.set('period', period)
   if (source) params.set('source', source)
+  if (opts?.reuse) params.set('reuse', 'fresh')
   const query = params.toString()
   return `/api/market/scan/refresh${query ? `?${query}` : ''}`
 }

@@ -55,16 +55,33 @@ test('refresh URL includes the scan source when the caller set one', () => {
   assert.equal(scanRefreshPath('1m', 'groups'), '/api/market/scan/refresh?period=1m&source=groups')
   assert.equal(scanRefreshPath('1m'), '/api/market/scan/refresh?period=1m')
   assert.equal(scanRefreshPath(undefined, 'themes'), '/api/market/scan/refresh?source=themes')
+  assert.equal(
+    scanRefreshPath('1m', 'themes', { reuse: true }),
+    '/api/market/scan/refresh?period=1m&source=themes&reuse=fresh',
+  )
+  assert.equal(
+    scanRefreshPath('1m', 'groups', { reuse: false }),
+    '/api/market/scan/refresh?period=1m&source=groups',
+  )
+  assert.equal(scanRefreshPath(undefined, 'themes', { reuse: true }), '/api/market/scan/refresh?source=themes&reuse=fresh')
+  assert.equal(scanRefreshPath(undefined, undefined, { reuse: true }), '/api/market/scan/refresh?reuse=fresh')
   assert.match(source('src/adapters/providers/liveFetch.ts'), /scanRefreshPath\(period, source\)/)
+  assert.match(source('src/adapters/providers/liveFetch.ts'), /scanRefreshPath\(period, source, \{ reuse: true \}\)/)
   const proxy = source('server/marketProxy.ts')
   assert.match(proxy, /source must be groups or themes/)
   assert.match(proxy, /\/api\/market\/themes/)
+  assert.match(proxy, /reuseFresh/)
+  assert.match(proxy, /getPrecomputeStatus/)
   const dash = source('src/hooks/useDashboard.ts')
   assert.match(dash, /loadScanSource/)
   assert.match(dash, /saveScanSource/)
   assert.match(dash, /requestScanRefresh\(scanPeriod, activeSource\)/)
+  assert.match(dash, /refreshScan: true, source: next, reuse: true/)
+  assert.match(dash, /refreshScan: true, period: next \}/)
+  assert.match(dash, /served-cached/)
   assert.match(dash, /scanSource === 'groups'/)
   const scanner = source('src/modules/ScannerModule.tsx')
+  assert.match(scanner, /reload\(\{ refreshScan: true \}\)/)
   assert.match(scanner, /ThemeStrength/)
   assert.match(scanner, /scanSource === 'themes'/)
   assert.match(source('src/components/GroupStrength.tsx'), /ScanSourceControl/)

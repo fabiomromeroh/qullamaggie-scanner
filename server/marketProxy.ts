@@ -992,8 +992,9 @@ if (url.pathname === '/api/market/dashboard') {
       }
 
       if (url.pathname === '/api/market/scan/status') {
+        const { getPrecomputeStatus } = await import('./scanPrecompute.ts')
         res.statusCode = 200
-        res.end(JSON.stringify(getScanRuntimeStatus()))
+        res.end(JSON.stringify({ ...getScanRuntimeStatus(), precompute: getPrecomputeStatus() }))
         return
       }
 
@@ -1024,7 +1025,15 @@ if (url.pathname === '/api/market/dashboard') {
           }
           source = parsed
         }
-        const result = await triggerScan('client-refresh', period, source)
+        const reuseRaw = url.searchParams.get('reuse')
+        const reuseFresh = reuseRaw != null && reuseRaw.trim().toLowerCase() === 'fresh'
+        const result = await triggerScan(
+          'client-refresh',
+          period,
+          source,
+          reuseFresh ? { reuseFresh: true } : undefined,
+        )
+        // served-cached and already-scanning are finished answers (200). A started scan is 202.
         res.statusCode =
           result.started && result.status !== 'already-scanning' ? 202 : 200
         res.end(JSON.stringify({ ...result, statusDetail: getScanRuntimeStatus() }))
