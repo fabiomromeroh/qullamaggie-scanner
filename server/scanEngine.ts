@@ -31,6 +31,7 @@ import { FALLBACK_LEADER_NEAR_HIGH_PCT } from '../src/lib/groupPeriod.ts'
 import {
   fetchEarningsBatch,
   fetchSymbolSnapshot,
+  isSnapshotServedLocally,
   type SymbolSnapshot,
 } from './marketProxy.ts'
 import {
@@ -65,8 +66,32 @@ import {
   type ScanCachePayload,
 } from './scanCache.ts'
 
-const STAGE2_CONCURRENCY = Number(process.env.SCAN_STAGE2_CONCURRENCY || 3)
-const STAGE2_GAP_MS = Number(process.env.SCAN_STAGE2_GAP_MS || 150)
+export const SCAN_STAGE2_DEFAULTS = {
+  concurrency: 6,
+  gapMs: 25,
+} as const
+
+/** `SCAN_STAGE2_CONCURRENCY` beats the default. An explicit override beats the env. */
+export function stage2Concurrency(override?: number): number {
+  if (override != null && Number.isFinite(override) && override >= 1) return Math.floor(override)
+  const raw = process.env.SCAN_STAGE2_CONCURRENCY
+  if (raw != null && raw.trim() !== '') {
+    const env = Number(raw)
+    if (Number.isFinite(env) && env >= 1) return Math.floor(env)
+  }
+  return SCAN_STAGE2_DEFAULTS.concurrency
+}
+
+/** `SCAN_STAGE2_GAP_MS` beats the default. An explicit override beats the env. `0` disables the gap. */
+export function stage2GapMs(override?: number): number {
+  if (override != null && Number.isFinite(override) && override >= 0) return override
+  const raw = process.env.SCAN_STAGE2_GAP_MS
+  if (raw != null && raw.trim() !== '') {
+    const env = Number(raw)
+    if (Number.isFinite(env) && env >= 0) return env
+  }
+  return SCAN_STAGE2_DEFAULTS.gapMs
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
@@ -113,6 +138,15 @@ export interface ScoreTickersOptions {
   loadEarnings?: (
     symbols: string[],
   ) => Promise<Array<{ symbol: string; earningsDate: string | null }>>
+  /** Overrides `SCAN_STAGE2_CONCURRENCY` and the default of 6. */
+  concurrency?: number
+  /** Overrides `SCAN_STAGE2_GAP_MS` and the default of 25. */
+  gapMs?: number
+  /**
+   * When this returns true the stage-2 gap is skipped for that symbol.
+   * A custom `loadSnapshot` without `isCached` is treated as a network fetch.
+   */
+  isCached?: (symbol: string) => boolean
 }
 
 export interface ScoreTickersResult {
@@ -132,8 +166,8 @@ export interface ScoreTickersResult {
  * Stage-2 scoring used by the full scan and by group drill-down:
  * snapshot → computeIdeaMetrics → earnings batch.
  * Names below the 200-day SMA stay in the result (`aboveSma200` false).
- * Concurrency and gap are the scan's STAGE2_* settings. Snapshot cache in
- * marketProxy is reused when a symbol was fetched recently.
+ * Concurrency defaults to 6 and the gap to 25ms (`SCAN_STAGE2_*` overrides).
+ * Symbols already served from the local snapshot cache skip the gap.
  */
 export async function scoreTickers(
   symbols: string[],
@@ -141,9 +175,16 @@ export async function scoreTickers(
 ): Promise<ScoreTickersResult> {
   const loadSnapshot =
     opts?.loadSnapshot ?? ((symbol: string) => fetchSymbolSnapshot(symbol, { preferYahoo: true }))
+  // Cached names skip the pause. A custom loader with no isCached hook still pauses.
+  const needsGap = (symbol: string): boolean =>
+    !(opts?.isCached
+      ? opts.isCached(symbol)
+      : opts?.loadSnapshot
+        ? false
+        : isSnapshotServedLocally(symbol))
   const settled = await mapPool(
     symbols,
-    STAGE2_CONCURRENCY,
+    stage2Concurrency(opts?.concurrency),
     async (symbol) => {
       const snap = await loadSnapshot(symbol)
       const described = opts?.describe?.(symbol)
@@ -163,7 +204,8 @@ export async function scoreTickers(
         lastBarEpochMs: lastDailyBarEpochMs(snap.bars),
       }
     },
-    STAGE2_GAP_MS,
+    stage2GapMs(opts?.gapMs),
+    needsGap,
   )
 
   const ideas: TradingIdea[] = []
@@ -221,11 +263,12 @@ function lastDailyBarEpochMs(bars: readonly { t: number }[]): number | null {
   return maxSec * 1000
 }
 
-async function mapPool<T, R>(
+export async function mapPool<T, R>(
   items: T[],
   concurrency: number,
   fn: (item: T) => Promise<R>,
   gapMs: number,
+  needsGap?: (item: T) => boolean,
 ): Promise<PromiseSettledResult<R>[]> {
   const results: PromiseSettledResult<R>[] = new Array(items.length)
   let next = 0
@@ -233,7 +276,7 @@ async function mapPool<T, R>(
     while (next < items.length) {
       const i = next++
       try {
-        if (gapMs > 0 && i > 0) await sleep(gapMs)
+        if (gapMs > 0 && i > 0 && (needsGap ? needsGap(items[i]!) : true)) await sleep(gapMs)
         const value = await fn(items[i]!)
         results[i] = { status: 'fulfilled', value }
       } catch (reason) {
