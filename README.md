@@ -279,8 +279,8 @@ On Render's free tier a cold instance has an empty quote cache and the dyno may 
 |-------|---------|--------|
 | Stage 1 | Yahoo screener | Avoids Finnhub 60/min for universe pass |
 | SMA flags | Daily bars inside scoring | `aboveSma200` / `aboveSma50` on every scored idea. No quote prefilter |
-| Stage 2 concurrency | 3 | `SCAN_STAGE2_CONCURRENCY` |
-| Stage 2 gap | 150 ms | `SCAN_STAGE2_GAP_MS` |
+| Stage 2 concurrency | 6 | `SCAN_STAGE2_CONCURRENCY` |
+| Stage 2 gap | 25 ms | `SCAN_STAGE2_GAP_MS`. Skipped when the snapshot is already cached |
 | Snapshot cache TTL | 10 min | `MARKET_CACHE_TTL_MS` |
 | Scan cache stale | 45 min | `SCAN_CACHE_STALE_MS` |
 | Cascade | Yahoo-first on bulk scan | Finnhub still used when helpful |

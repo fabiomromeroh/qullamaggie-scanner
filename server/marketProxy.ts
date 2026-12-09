@@ -7,6 +7,9 @@
  * Finnhub step uses Finnhub quote + Yahoo daily bars (still preferred over full Yahoo-only).
  *
  * In-memory snapshot cache (default 10 min) keeps broad scans Finnhub free-tier friendly.
+ * A definite Yahoo no-data answer (404, empty chart, or fewer than 25 bars) stops
+ * the cascade and is negative-cached. 429, 5xx, timeouts, and other provider
+ * failures are not cached.
  */
 import { attachThemes } from './themeMembers.ts'
 import { readFileSync, existsSync } from 'node:fs'
@@ -87,8 +90,71 @@ const BROWSER_HEADERS: Record<string, string> = {
   Origin: 'https://finance.yahoo.com',
 }
 
+/**
+ * Definite Yahoo no-data (HTTP 404, empty chart, or fewer than 25 usable bars).
+ * Transient failures — 429, 5xx, timeouts, network — stay plain Errors so they
+ * are retried and never negative-cached.
+ */
+export class NoDataError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NoDataError'
+  }
+}
+
+const DEFAULT_YAHOO_TIMEOUT_MS = 6_000
+const DEFAULT_FINNHUB_TIMEOUT_MS = 6_000
+const DEFAULT_STOOQ_TIMEOUT_MS = 4_000
+const DEFAULT_NODATA_TTL_MS = 6 * 60 * 60 * 1000
+
 async function sleep(ms: number): Promise<void> {
   await new Promise((r) => setTimeout(r, ms))
+}
+
+function readEnvMs(name: string, fallback: number, allowZero: boolean): number {
+  const raw = process.env[name]
+  if (raw == null || raw.trim() === '') return fallback
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  if (allowZero ? n < 0 : n <= 0) return fallback
+  return n
+}
+
+/** Read at call time so tests can override timeouts and the negative-cache TTL. */
+function timeoutMsForUrl(url: string): number | null {
+  if (url.includes('finance.yahoo.com')) {
+    return readEnvMs('MARKET_YAHOO_TIMEOUT_MS', DEFAULT_YAHOO_TIMEOUT_MS, false)
+  }
+  if (url.includes('finnhub.io')) {
+    return readEnvMs('MARKET_FINNHUB_TIMEOUT_MS', DEFAULT_FINNHUB_TIMEOUT_MS, false)
+  }
+  if (url.includes('stooq.com') || url.includes('stooq.pl')) {
+    return readEnvMs('MARKET_STOOQ_TIMEOUT_MS', DEFAULT_STOOQ_TIMEOUT_MS, false)
+  }
+  return null
+}
+
+function noDataTtlMs(): number {
+  return readEnvMs('MARKET_NODATA_TTL_MS', DEFAULT_NODATA_TTL_MS, true)
+}
+
+function formatNoDataTtl(ms: number): string {
+  const hours = ms / 3_600_000
+  if (Number.isInteger(hours)) return `${hours}h`
+  if (hours >= 1) return `${Math.round(hours * 10) / 10}h`
+  return `${Math.round(hours)}h`
+}
+
+function yahooRateLimitLabel(url: string): string {
+  const match = /\/chart\/([^/?#]+)/.exec(url)
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1])
+    } catch {
+      return match[1]
+    }
+  }
+  return url.split('?')[0] || url
 }
 
 async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
@@ -99,14 +165,23 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await sleep(500 * attempt)
     try {
+      const timeoutMs = timeoutMsForUrl(url)
       const res = await fetch(url, {
         ...init,
         headers: {
           ...BROWSER_HEADERS,
           ...(init?.headers ?? {}),
         },
+        signal: timeoutMs != null ? AbortSignal.timeout(timeoutMs) : init?.signal,
       })
+      // A Yahoo 404 is a definite miss. Do not burn the other attempts or host.
+      if (isYahoo && res.status === 404) {
+        throw new NoDataError(`HTTP 404 (${url.split('?')[0]})`)
+      }
       if (res.status === 429 && isYahoo) {
+        console.warn(
+          `[market] Yahoo 429 rate-limited ${yahooRateLimitLabel(url)} (attempt ${attempt + 1}/${attempts})`,
+        )
         lastErr = new Error(`HTTP 429 (${url.split('?')[0]})`)
         continue
       }
@@ -120,8 +195,9 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
         }
         throw new Error(`HTTP ${res.status}${detail} (${url.split('?')[0]})`)
       }
-      return res.json()
+      return await res.json()
     } catch (err) {
+      if (err instanceof NoDataError) throw err
       lastErr = err instanceof Error ? err : new Error(String(err))
       if (!isYahoo) throw lastErr
     }
@@ -130,11 +206,14 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
 }
 
 async function fetchText(url: string): Promise<string> {
+  const timeoutMs =
+    timeoutMsForUrl(url) ?? readEnvMs('MARKET_STOOQ_TIMEOUT_MS', DEFAULT_STOOQ_TIMEOUT_MS, false)
   const res = await fetch(url, {
     headers: {
       ...BROWSER_HEADERS,
       Accept: 'text/csv,text/plain,*/*',
     },
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.text()
@@ -237,10 +316,10 @@ export function parseYahooChart(
 
   const result = data.chart?.result?.[0]
   if (!result?.timestamp?.length) {
-    throw new Error(`Yahoo chart empty for ${symbol}`)
+    throw new NoDataError(`Yahoo chart empty for ${symbol}`)
   }
   const q = result.indicators?.quote?.[0]
-  if (!q?.close?.length) throw new Error(`Yahoo quote arrays missing for ${symbol}`)
+  if (!q?.close?.length) throw new NoDataError(`Yahoo quote arrays missing for ${symbol}`)
 
   const bars: DailyBar[] = []
   for (let i = 0; i < result.timestamp.length; i++) {
@@ -255,7 +334,7 @@ export function parseYahooChart(
       v: q.volume?.[i] ?? 0,
     })
   }
-  if (bars.length < 25) throw new Error(`Yahoo insufficient bars for ${symbol}`)
+  if (bars.length < 25) throw new NoDataError(`Yahoo insufficient bars for ${symbol}`)
 
   const last = bars[bars.length - 1]!
   const meta = result.meta ?? {}
@@ -300,6 +379,8 @@ async function yahooChart(symbol: string): Promise<ReturnType<typeof parseYahooC
       const raw = await fetchJson(url)
       return parseYahooChart(raw, symbol, '1y')
     } catch (err) {
+      // The host answered definitively. Do not join this into a string or try query2.
+      if (err instanceof NoDataError) throw err
       errors.push(`${host}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
@@ -446,6 +527,13 @@ async function fromStooq(symbol: string): Promise<SymbolSnapshot> {
 const SNAPSHOT_CACHE_TTL_MS = Number(process.env.MARKET_CACHE_TTL_MS || 10 * 60 * 1000)
 const snapshotCache = new Map<string, { at: number; snap: SymbolSnapshot }>()
 
+/**
+ * Definite no-data only. Checked on the scan path (`preferYahoo`) and written
+ * from every call. Entries expire lazily. 429, 5xx, timeouts, and Finnhub or
+ * Stooq failures are never stored here.
+ */
+const negativeCache = new Map<string, { at: number; reason: string }>()
+
 function getCachedSnapshot(symbol: string): SymbolSnapshot | null {
   const hit = snapshotCache.get(symbol)
   if (!hit) return null
@@ -458,6 +546,45 @@ function getCachedSnapshot(symbol: string): SymbolSnapshot | null {
 
 function setCachedSnapshot(symbol: string, snap: SymbolSnapshot): void {
   snapshotCache.set(symbol, { at: Date.now(), snap })
+  negativeCache.delete(symbol)
+}
+
+function getNegativeEntry(symbol: string): { at: number; reason: string } | null {
+  const hit = negativeCache.get(symbol)
+  if (!hit) return null
+  if (Date.now() - hit.at >= noDataTtlMs()) {
+    negativeCache.delete(symbol)
+    return null
+  }
+  return hit
+}
+
+function rememberNoData(symbol: string, reason: string): void {
+  negativeCache.set(symbol, { at: Date.now(), reason })
+  console.warn(
+    `[market] no data for ${symbol} \u2014 negative-cached ${formatNoDataTtl(noDataTtlMs())}: ${reason}`,
+  )
+}
+
+/** True when a fresh positive snapshot or a fresh negative entry can answer without a fetch. */
+export function isSnapshotServedLocally(symbol: string): boolean {
+  const sym = symbol.trim().toUpperCase()
+  return getCachedSnapshot(sym) != null || getNegativeEntry(sym) != null
+}
+
+/** Test hook. Clears the positive snapshot cache and the negative no-data cache. */
+export function resetSnapshotCaches(): void {
+  snapshotCache.clear()
+  negativeCache.clear()
+}
+
+export function getNegativeCacheSize(): number {
+  const now = Date.now()
+  const ttl = noDataTtlMs()
+  for (const [sym, hit] of negativeCache) {
+    if (now - hit.at >= ttl) negativeCache.delete(sym)
+  }
+  return negativeCache.size
 }
 
 export async function fetchSymbolSnapshot(
@@ -468,9 +595,15 @@ export async function fetchSymbolSnapshot(
   const cached = getCachedSnapshot(sym)
   if (cached) return cached
 
+  const preferYahoo = Boolean(opts?.preferYahoo)
+  // Interactive single-ticker lookups (preferYahoo false) always go live.
+  if (preferYahoo) {
+    const neg = getNegativeEntry(sym)
+    if (neg) throw new Error(`No data for ${sym} (cached ${neg.reason})`)
+  }
+
   const errors: string[] = []
   const key = getFinnhubKey()
-  const preferYahoo = Boolean(opts?.preferYahoo)
 
   const tryYahoo = async () => {
     const snap = await fromYahoo(sym)
@@ -490,13 +623,19 @@ export async function fetchSymbolSnapshot(
   }
 
   const order = preferYahoo
-    ? [ ['yahoo', tryYahoo], ['finnhub', tryFinnhub], ['stooq', tryStooq] ] as const
-    : [ ['finnhub', tryFinnhub], ['yahoo', tryYahoo], ['stooq', tryStooq] ] as const
+    ? ([['yahoo', tryYahoo], ['finnhub', tryFinnhub], ['stooq', tryStooq]] as const)
+    : ([['finnhub', tryFinnhub], ['yahoo', tryYahoo], ['stooq', tryStooq]] as const)
 
   for (const [label, fn] of order) {
     try {
       return await fn()
     } catch (err) {
+      // Yahoo (including the Finnhub-quote + Yahoo-bars path) said there is no data.
+      // Skip every provider not yet tried and remember the symbol.
+      if (err instanceof NoDataError) {
+        rememberNoData(sym, err.message)
+        throw new Error(`No data for ${sym}: ${err.message}`)
+      }
       errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
