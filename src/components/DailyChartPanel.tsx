@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Maximize2 } from 'lucide-react'
+import { Maximize2, RotateCcw } from 'lucide-react'
 import {
   CandlestickSeries,
   ColorType,
@@ -38,6 +38,7 @@ import {
   type SmaColorKey,
   type SmaColorMap,
 } from '../lib/chartSmaColors'
+import { defaultRange, rangeForTickerSwitch } from '../lib/chartZoom'
 import { SMA_PERIODS } from '../lib/metrics'
 import { metricTipAttrs } from '../lib/metricDefinitions'
 import {
@@ -172,6 +173,19 @@ function hoverFromLastBar(
 
 function isAbort(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError'
+}
+
+/** Volume stays in the bottom band, on its own scale, under the candles. */
+function applyVolumeScale(chart: IChartApi) {
+  chart.priceScale('volume').applyOptions({
+    scaleMargins: { top: 0.78, bottom: 0 },
+    borderVisible: false,
+  })
+}
+
+/** Price-axis zoom turns autoScale off and leaves it off. Turn it back on. */
+function frameRightScale(chart: IChartApi) {
+  chart.priceScale('right').applyOptions({ autoScale: true })
 }
 
 function buildMeasureMarkers(points: MeasurePoints): SeriesMarker<Time>[] {
@@ -325,7 +339,8 @@ export default function DailyChartPanel({
   const smaRef = useRef<Map<SmaN, ISeriesApi<'Line'>>>(new Map())
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const requestRef = useRef(0)
-  const fittedBars = useRef<OhlcvBar[] | null>(null)
+  /** Symbol whose bars were last drawn. Null until the first series. */
+  const fittedSymbol = useRef<string | null>(null)
   const measureModeRef = useRef(false)
 
   const barsMatch = barsSymbol === symbol && bars.length > 0
@@ -618,8 +633,9 @@ export default function DailyChartPanel({
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || bars.length === 0) return
-    const barsChanged = fittedBars.current !== bars
-    fittedBars.current = bars
+    const previousSymbol = fittedSymbol.current
+    const symbolChanged =
+      previousSymbol != null && barsSymbol != null && previousSymbol !== barsSymbol
     let createdCandle = false
     let candle = candleRef.current
     if (!candle) {
@@ -636,6 +652,10 @@ export default function DailyChartPanel({
       })
       candleRef.current = candle
     }
+    // Read before setData. setData shifts indexes, and a price-axis zoom leaves
+    // the right scale's autoScale off, so the next ticker can draw off screen.
+    const keptRange =
+      symbolChanged && !createdCandle ? chart.timeScale().getVisibleLogicalRange() : null
     candle.setData(
       toCandles(bars).map((c) => ({
         time: c.time as UTCTimestamp,
@@ -652,10 +672,7 @@ export default function DailyChartPanel({
         priceFormat: { type: 'volume' },
         priceScaleId: 'volume',
       })
-      chart.priceScale('volume').applyOptions({
-        scaleMargins: { top: 0.78, bottom: 0 },
-        borderVisible: false,
-      })
+      applyVolumeScale(chart)
       volumeRef.current = volume
     }
     volume.setData(
@@ -722,21 +739,33 @@ export default function DailyChartPanel({
       smaRef.current.delete(n)
     }
 
-    if (createdCandle || barsChanged) {
+    if (barsSymbol) fittedSymbol.current = barsSymbol
+
+    if (createdCandle) {
       // v5 fitContent includes options.rightOffset in the fitted range when
       // rightOffsetPixels is unset, then restores the scroll offset to that
       // option. Set it before the fit so the empty margin is part of the bar
       // spacing, and re-apply the same value after. Do not set rightOffsetPixels
       // (it overrides the bar count). Skip this on SMA toggles so a pan is kept.
       // applyOptions({ rightOffset }) also assigns the current scroll offset, so
-      // it stays inside this fit path.
+      // it stays inside this fit path. A different ticker keeps the span via
+      // rangeForTickerSwitch; a refetch of this symbol leaves the view alone.
       chart.timeScale().applyOptions({ rightOffset: CHART_RIGHT_OFFSET_BARS })
       chart.timeScale().fitContent()
       chart.timeScale().applyOptions({ rightOffset: CHART_RIGHT_OFFSET_BARS })
+    } else if (symbolChanged) {
+      chart.timeScale().setVisibleLogicalRange(
+        rangeForTickerSwitch(
+          keptRange ? { from: keptRange.from, to: keptRange.to } : null,
+          bars.length,
+        ),
+      )
+      if (volumeRef.current) applyVolumeScale(chart)
+      frameRightScale(chart)
     }
     // updateSmaColor / resetColors also call applyOptions immediately. `colors`
     // is a dependency so a saved colour is reapplied with the series data.
-  }, [bars, enabled, volSmaOn, colors])
+  }, [bars, barsSymbol, enabled, volSmaOn, colors])
 
   useEffect(() => {
     const candle = candleRef.current
@@ -769,6 +798,17 @@ export default function DailyChartPanel({
 
   function saveAsDefault() {
     saveChartSmaPrefs(prefsFromState(colors, enabled, volSmaOn))
+  }
+
+  function resetChartView() {
+    const chart = chartRef.current
+    if (!chart || bars.length === 0) return
+    // Same edges as the first-load fitContent range (defaultRange).
+    chart.timeScale().applyOptions({ rightOffset: CHART_RIGHT_OFFSET_BARS })
+    chart.timeScale().setVisibleLogicalRange(defaultRange(bars.length))
+    chart.timeScale().applyOptions({ rightOffset: CHART_RIGHT_OFFSET_BARS })
+    if (volumeRef.current) applyVolumeScale(chart)
+    frameRightScale(chart)
   }
 
   function resetPrefs() {
@@ -842,6 +882,16 @@ export default function DailyChartPanel({
             onClick={() => setMaximized(true)}
           >
             <Maximize2 className="h-4 w-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={resetChartView}
+            aria-label="Reset chart view"
+            data-testid="chart-reset-view"
+            className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-terminal-border px-2.5 text-[11px] font-mono text-terminal-dim"
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Reset view
           </button>
           {SMA_META.map((meta) => {
             const on = enabled[meta.n]
