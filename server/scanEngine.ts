@@ -55,14 +55,24 @@ import {
 } from './leadingThemesUniverse.ts'
 import { loadMembershipSnapshot, membershipSnapshotGeneratedAt } from './groupMembers.ts'
 import {
+  activateScanSlot,
+  beginBackgroundScanLock,
   beginScanLock,
   currentScanStartedAt,
+  endBackgroundScanLock,
   endScanLock,
+  getScanLockKind,
   isCacheStale,
+  isScanRunning,
+  isSlotFresh,
   loadScanCache,
+  loadScanSlot,
   saveScanCache,
+  saveScanSlot,
   setScanProgress,
   SCAN_CACHE_SCHEMA,
+  payloadScanPeriod,
+  payloadScanSource,
   type ScanCachePayload,
 } from './scanCache.ts'
 
@@ -634,25 +644,148 @@ export async function runFullScan(
     }),
   )
 
-  saveScanCache(payload)
-  void import('./catalystService.ts')
-    .then((mod) => mod.scheduleCatalystEnrichment(payload.ideas))
-    .catch(() => {
-      /* enrichment is best-effort and must not fail the scan */
-    })
+  commitScanResult(source, period, payload)
   return payload
 }
 
 let desiredScanPeriod: GroupPeriod = LEADING_GROUPS_PERIOD
 let desiredScanSource: ScanSource = 'groups'
 
+type FullScanFn = (period: GroupPeriod, source: ScanSource) => Promise<ScanCachePayload>
+
+let runFullScanOverride: FullScanFn | null = null
+
+/** Test seam. Pass null to restore the real `runFullScan`. */
+export function __setRunFullScanForTest(fn: FullScanFn | null): void {
+  runFullScanOverride = fn
+}
+
+export function __resetScanEngineForTest(): void {
+  runFullScanOverride = null
+  desiredScanPeriod = LEADING_GROUPS_PERIOD
+  desiredScanSource = 'groups'
+}
+
+export function getDesiredScan(): { source: ScanSource; period: GroupPeriod } {
+  return { source: desiredScanSource, period: desiredScanPeriod }
+}
+
+const MAX_SCAN_PASSES = 3
+const BACKGROUND_WAIT_MS = 150_000
+const BACKGROUND_POLL_MS = 250
+
+/**
+ * Always store the result in its source slot. Publish to the active dashboard
+ * cache only when this run still matches the source and period the user wants.
+ */
+function commitScanResult(source: ScanSource, period: GroupPeriod, payload: ScanCachePayload): void {
+  saveScanSlot(source, payload)
+  if (source !== desiredScanSource || period !== desiredScanPeriod) return
+  saveScanCache(payload)
+  void import('./catalystService.ts')
+    .then((mod) => mod.scheduleCatalystEnrichment(payload.ideas))
+    .catch(() => {
+      /* enrichment is best-effort and must not fail the scan */
+    })
+}
+
+function cacheMatchesDesired(payload: ScanCachePayload, source: ScanSource, period: GroupPeriod): boolean {
+  const gotSource = payloadScanSource(payload)
+  const gotPeriod = payloadScanPeriod(payload)
+  // Unknown source (Yahoo / emergency) counts as a match so the loop can stop.
+  if (gotSource != null && gotSource !== source) return false
+  if (gotPeriod != null && gotPeriod !== period) return false
+  return true
+}
+
+async function invokeFullScan(period: GroupPeriod, source: ScanSource): Promise<ScanCachePayload> {
+  if (!runFullScanOverride) return runFullScan(period, source)
+  const payload = await runFullScanOverride(period, source)
+  if (!payload?.meta || !payload.asOf || !Array.isArray(payload.ideas)) {
+    throw new Error('scan produced no payload')
+  }
+  commitScanResult(source, period, payload)
+  return payload
+}
+
+async function waitForBackgroundScan(): Promise<void> {
+  const deadline = Date.now() + BACKGROUND_WAIT_MS
+  while (Date.now() < deadline) {
+    if (!isScanRunning()) return
+    if (getScanLockKind() !== 'background') return
+    await sleep(BACKGROUND_POLL_MS)
+  }
+}
+
+export type BackgroundScanResult = {
+  status: 'completed' | 'skipped-running' | 'error'
+  error?: string
+  ms?: number
+}
+
+/**
+ * One scan that does not change the desired source or period and does not
+ * flip the user-visible scanning flag. Never throws.
+ */
+export async function runBackgroundScan(
+  source: ScanSource,
+  period: GroupPeriod,
+  reason: string,
+): Promise<BackgroundScanResult> {
+  const t0 = Date.now()
+  let error: string | null = null
+  let held = false
+  try {
+    if (!beginBackgroundScanLock()) return { status: 'skipped-running' }
+    held = true
+    console.log(JSON.stringify({ scan: 'bg-start', source, period, reason }))
+    try {
+      await invokeFullScan(period, source)
+      const ms = Date.now() - t0
+      console.log(JSON.stringify({ scan: 'bg-done', source, period, reason, ms }))
+      return { status: 'completed', ms }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+      const ms = Date.now() - t0
+      console.error(JSON.stringify({ scan: 'bg-error', source, period, reason, error }))
+      return { status: 'error', error, ms }
+    }
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err)
+    return { status: 'error', error, ms: Date.now() - t0 }
+  } finally {
+    if (held) endBackgroundScanLock(error)
+  }
+}
+
 export async function triggerScan(
   reason: string,
   period?: GroupPeriod,
   source?: ScanSource,
+  opts?: { reuseFresh?: boolean },
 ): Promise<{ started: boolean; status: string; error?: string }> {
   if (period) desiredScanPeriod = period
   if (source) desiredScanSource = source
+
+  if (opts?.reuseFresh) {
+    const slot = loadScanSlot(desiredScanSource)
+    if (isSlotFresh(slot, desiredScanPeriod, Date.now(), desiredScanSource)) {
+      const activated = activateScanSlot(desiredScanSource)
+      console.log(
+        JSON.stringify({
+          scan: 'served-cached',
+          source: desiredScanSource,
+          period: desiredScanPeriod,
+          asOf: activated?.asOf ?? slot?.asOf ?? null,
+        }),
+      )
+      return { started: false, status: 'served-cached' }
+    }
+  }
+
+  if (isScanRunning() && getScanLockKind() === 'background') {
+    await waitForBackgroundScan()
+  }
   if (!beginScanLock()) {
     return { started: false, status: 'already-scanning' }
   }
@@ -660,13 +793,29 @@ export async function triggerScan(
     JSON.stringify({ scan: 'start', reason, period: desiredScanPeriod, source: desiredScanSource }),
   )
   try {
-    let result: ScanCachePayload
-    for (;;) {
+    let result: ScanCachePayload | null = null
+    for (let pass = 0; pass < MAX_SCAN_PASSES; pass++) {
       const periodNow = desiredScanPeriod
       const sourceNow = desiredScanSource
-      result = await runFullScan(periodNow, sourceNow)
-      if (desiredScanPeriod === periodNow && desiredScanSource === sourceNow) break
+      result = await invokeFullScan(periodNow, sourceNow)
+      const desiredUnchanged = desiredScanPeriod === periodNow && desiredScanSource === sourceNow
+      const cache = loadScanCache()
+      const cacheMatches = cache != null && cacheMatchesDesired(cache, desiredScanSource, desiredScanPeriod)
+      if (desiredUnchanged && cacheMatches) break
+      if (!desiredUnchanged) {
+        const slot = loadScanSlot(desiredScanSource)
+        if (isSlotFresh(slot, desiredScanPeriod, Date.now(), desiredScanSource)) {
+          const activated = activateScanSlot(desiredScanSource)
+          if (activated) {
+            result = activated
+            break
+          }
+        }
+        continue
+      }
+      break
     }
+    if (!result) throw new Error('scan produced no result')
     console.log(
       JSON.stringify({
         scan: 'done',

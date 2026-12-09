@@ -14,14 +14,19 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { etParts, isTradingDay } from '../src/lib/etTime.ts'
 import type { ScanProgress } from '../src/lib/scanProgress.ts'
+import type { ScanSource } from '../src/lib/scanSource.ts'
 import type {
   DashboardData,
+  GroupPeriod,
   LeadingGroupsMeta,
   LeadingThemesMeta,
   ScanFreshness,
 } from '../src/types/index.ts'
+import { LEADING_STAGE1_SOURCE } from './leadingGroupsUniverse.ts'
+import { LEADING_THEMES_STAGE1_SOURCE } from './leadingThemesUniverse.ts'
 
 /**
  * Bump when cached idea math changes so old files are not served as fresh.
@@ -112,6 +117,13 @@ export type ScanStatus = {
   scanFreshness: ScanFreshness | null
   /** Set while a scan is in a phase that reports progress. Null when idle. */
   progress: ScanProgress | null
+  /**
+   * True only while a background precompute holds the scan lock.
+   * `scanning` stays false so the UI does not show a scan banner.
+   */
+  backgroundScanning: boolean
+  lastBackgroundError: string | null
+  lastBackgroundFinishedAt: string | null
 }
 
 const DEFAULT_CACHE_PATH = resolve(process.cwd(), 'data', 'scan-cache.json')
@@ -151,17 +163,7 @@ export function getStaleMs(): number {
 }
 
 function loadScanCacheFromDisk(): ScanCachePayload | null {
-  const path = cachePath()
-  if (!existsSync(path)) return null
-  try {
-    const raw = readFileSync(path, 'utf8')
-    const data = JSON.parse(raw) as ScanCachePayload
-    if (!data || !Array.isArray(data.ideas) || !data.asOf) return null
-    if (data.meta?.schemaVersion !== SCAN_CACHE_SCHEMA) return null
-    return data
-  } catch {
-    return null
-  }
+  return readPayloadFile(cachePath())
 }
 
 /**
@@ -209,11 +211,8 @@ export function loadScanCache(): ScanCachePayload | null {
 export function saveScanCache(payload: ScanCachePayload): void {
   payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
   memoryCache = payload
-  const path = cachePath()
-  mkdirSync(dirname(path), { recursive: true })
-  const tmp = `${path}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(payload))
-  renameSync(tmp, path)
+  writePayloadFile(cachePath(), payload)
+  peekMemo = null
 }
 
 export function cacheAgeMs(
@@ -233,21 +232,248 @@ export function isCacheStale(
   return age > STALE_MS
 }
 
-let scanning = false
+/** Same bounds as `isPrecomputeWindow` in scanPrecompute.ts (09:30–16:15 ET inclusive). */
+const PRECOMPUTE_OPEN_MINUTES = 9 * 60 + 30
+const PRECOMPUTE_CLOSE_MINUTES = 16 * 60 + 15
+const SLOT_CLOSE_HOUR = 16
+const SLOT_CLOSE_MINUTE = 5
+const DEFAULT_SLOT_FRESH_MS = 20 * 60 * 1000
+
+/**
+ * NYSE session window used by the precompute scheduler.
+ * Defined here so slot freshness and the scheduler share one implementation.
+ * `isPrecomputeWindow` in scanPrecompute.ts is this function.
+ */
+export function isMarketPrecomputeWindow(epochMs: number): boolean {
+  const parts = etParts(epochMs)
+  if (!isTradingDay(parts.date)) return false
+  return parts.minutes >= PRECOMPUTE_OPEN_MINUTES && parts.minutes <= PRECOMPUTE_CLOSE_MINUTES
+}
+
+/** `SCAN_SLOT_FRESH_MS`, default 20 minutes. Read at call time. */
+export function scanSlotFreshMs(): number {
+  const raw = process.env.SCAN_SLOT_FRESH_MS
+  if (raw != null && raw.trim() !== '') {
+    const n = Number(raw)
+    if (Number.isFinite(n) && n >= 0) return n
+  }
+  return DEFAULT_SLOT_FRESH_MS
+}
+
+/** Groups / themes from `meta.stage1Source`. Null for Yahoo or emergency payloads. */
+export function payloadScanSource(payload: ScanCachePayload | null | undefined): ScanSource | null {
+  const stage = payload?.meta?.stage1Source
+  if (stage === LEADING_STAGE1_SOURCE) return 'groups'
+  if (stage === LEADING_THEMES_STAGE1_SOURCE) return 'themes'
+  return null
+}
+
+/** Period stored on the leading-groups or leading-themes meta. Groups wins when both are set. */
+export function payloadScanPeriod(payload: ScanCachePayload | null | undefined): GroupPeriod | null {
+  return payload?.meta?.leadingGroupsMeta?.period ?? payload?.meta?.leadingThemesMeta?.period ?? null
+}
+
+/**
+ * Sibling of `cachePath()`: `scan-cache.json` → `scan-cache.groups.json`.
+ * `SCAN_CACHE_PATH` moves the main file and both slots together.
+ */
+export function slotCachePath(source: ScanSource): string {
+  const main = cachePath()
+  const base = basename(main)
+  const dot = base.lastIndexOf('.')
+  const file = dot > 0 ? `${base.slice(0, dot)}.${source}${base.slice(dot)}` : `${base}.${source}.json`
+  return join(dirname(main), file)
+}
+
+const slotMemory = new Map<string, ScanCachePayload>()
+const slotPeek = new Map<string, { mtimeMs: number; size: number; payload: ScanCachePayload | null }>()
+
+function readPayloadFile(path: string): ScanCachePayload | null {
+  if (!existsSync(path)) return null
+  try {
+    const raw = readFileSync(path, 'utf8')
+    const data = JSON.parse(raw) as ScanCachePayload
+    if (!data || !Array.isArray(data.ideas) || !data.asOf) return null
+    if (data.meta?.schemaVersion !== SCAN_CACHE_SCHEMA) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
+function writePayloadFile(path: string, payload: ScanCachePayload): void {
+  payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
+  mkdirSync(dirname(path), { recursive: true })
+  const tmp = `${path}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(payload))
+  renameSync(tmp, path)
+}
+
+/** Last payload saved for `source`. Disk when the file is present, else process memory. */
+export function loadScanSlot(source: ScanSource): ScanCachePayload | null {
+  const path = slotCachePath(source)
+  let mtimeMs = -1
+  let size = -1
+  try {
+    const st = statSync(path)
+    mtimeMs = st.mtimeMs
+    size = st.size
+  } catch {
+    slotPeek.delete(path)
+    const mem = slotMemory.get(path)
+    if (mem && mem.meta?.schemaVersion === SCAN_CACHE_SCHEMA) return mem
+    return null
+  }
+  const memo = slotPeek.get(path)
+  if (memo && memo.mtimeMs === mtimeMs && memo.size === size) {
+    if (memo.payload) return memo.payload
+    const mem = slotMemory.get(path)
+    return mem && mem.meta?.schemaVersion === SCAN_CACHE_SCHEMA ? mem : null
+  }
+  const fromDisk = readPayloadFile(path)
+  slotPeek.set(path, { mtimeMs, size, payload: fromDisk })
+  if (fromDisk) {
+    slotMemory.set(path, fromDisk)
+    return fromDisk
+  }
+  return null
+}
+
+/** Atomic slot write. Does not touch the active dashboard cache. */
+export function saveScanSlot(source: ScanSource, payload: ScanCachePayload): void {
+  payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
+  const path = slotCachePath(source)
+  slotMemory.set(path, payload)
+  writePayloadFile(path, payload)
+  slotPeek.delete(path)
+}
+
+/**
+ * Copy the slot into the active cache (`saveScanCache`) so `/dashboard` serves it.
+ * Returns null when that slot is missing.
+ */
+export function activateScanSlot(source: ScanSource): ScanCachePayload | null {
+  const payload = loadScanSlot(source)
+  if (!payload) return null
+  saveScanCache(payload)
+  return payload
+}
+
+export interface SlotSummary {
+  asOf: string
+  period: GroupPeriod | null
+  ideas: number
+}
+
+export function slotSummaries(): { groups: SlotSummary | null; themes: SlotSummary | null } {
+  const summarize = (source: ScanSource): SlotSummary | null => {
+    const payload = loadScanSlot(source)
+    if (!payload?.asOf) return null
+    return {
+      asOf: payload.asOf,
+      period: payloadScanPeriod(payload),
+      ideas: payload.ideas.length,
+    }
+  }
+  return { groups: summarize('groups'), themes: summarize('themes') }
+}
+
+function previousIsoDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || !m || !d) return iso
+  const utc = Date.UTC(y, m - 1, d) - 24 * 60 * 60 * 1000
+  const dt = new Date(utc)
+  const yyyy = dt.getUTCFullYear()
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd}`
+}
+
+/** Epoch of `hour:minute` America/New_York on `isoDate`. DST-safe via `etParts`. */
+function epochAtEtClock(isoDate: string, hour: number, minute: number): number | null {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  if (!y || !m || !d) return null
+  // EST is UTC−5, EDT is UTC−4. Keep the guess whose ET parts land on that clock.
+  for (const offsetHours of [5, 4]) {
+    const guess = Date.UTC(y, m - 1, d, hour + offsetHours, minute, 0, 0)
+    const parts = etParts(guess)
+    if (parts.date === isoDate && parts.hour === hour && parts.minute === minute) return guess
+  }
+  return null
+}
+
+/**
+ * 16:05 ET on the latest NYSE trading day whose close is already at or before `nowMs`.
+ * A Monday pre-open check therefore uses Friday's close, not Monday's future close.
+ */
+function lastCompletedCloseMs(nowMs: number): number | null {
+  let date = etParts(nowMs).date
+  for (let i = 0; i < 14; i++) {
+    if (isTradingDay(date)) {
+      const closeMs = epochAtEtClock(date, SLOT_CLOSE_HOUR, SLOT_CLOSE_MINUTE)
+      if (closeMs != null && closeMs <= nowMs) return closeMs
+    }
+    date = previousIsoDate(date)
+  }
+  return null
+}
+
+/**
+ * True when `payload` is the requested period and source, is not an emergency
+ * fallback, and is either younger than `SCAN_SLOT_FRESH_MS` or was taken at or
+ * after 16:05 ET of the last completed session while the precompute window is closed.
+ */
+export function isSlotFresh(
+  payload: ScanCachePayload | null | undefined,
+  period: string | null | undefined,
+  now: number,
+  source?: ScanSource | null,
+): boolean {
+  if (!payload?.asOf || !period) return false
+  if (payload.meta?.emergencyFallback) return false
+  const gotSource = payloadScanSource(payload)
+  if (source) {
+    if (gotSource !== source) return false
+  } else if (gotSource == null) {
+    return false
+  }
+  const gotPeriod = payloadScanPeriod(payload)
+  if (gotPeriod !== period) return false
+  const asOfMs = Date.parse(payload.asOf)
+  if (!Number.isFinite(asOfMs)) return false
+  if (now - asOfMs <= scanSlotFreshMs()) return true
+  if (isMarketPrecomputeWindow(now)) return false
+  const cutoff = lastCompletedCloseMs(now)
+  if (cutoff == null) return false
+  return asOfMs >= cutoff
+}
+
+type ScanLockKind = 'foreground' | 'background'
+
+let lockHeld = false
+let lockKind: ScanLockKind | null = null
 let startedAt: string | null = null
 let finishedAt: string | null = null
 let lastError: string | null = null
 let progress: ScanProgress | null = null
+let lastBackgroundError: string | null = null
+let lastBackgroundFinishedAt: string | null = null
 
-/** True while a scan holds the lock. Cheap: no cache read. */
+/** True while a foreground or background scan holds the lock. Cheap: no cache read. */
 export function isScanRunning(): boolean {
-  return scanning
+  return lockHeld
+}
+
+/** Which scan holds the mutex, or null when idle. */
+export function getScanLockKind(): ScanLockKind | null {
+  return lockKind
 }
 
 export function getScanRuntimeStatus(): ScanStatus {
   const cache = peekScanCache()
+  const foreground = lockKind === 'foreground'
   return {
-    scanning,
+    scanning: foreground,
     startedAt,
     finishedAt,
     lastError,
@@ -260,7 +486,11 @@ export function getScanRuntimeStatus(): ScanStatus {
     shortlistCount: cache?.meta?.shortlistCount ?? null,
     emergencyFallback: Boolean(cache?.meta?.emergencyFallback),
     scanFreshness: cache?.meta?.scanFreshness ?? null,
-    progress,
+    // Hide progress during a background run. Idle and foreground still report the stored value.
+    progress: lockKind === 'background' ? null : progress,
+    backgroundScanning: lockKind === 'background',
+    lastBackgroundError,
+    lastBackgroundFinishedAt,
   }
 }
 
@@ -269,12 +499,15 @@ export function currentScanStartedAt(): string | null {
 }
 
 export function setScanProgress(next: ScanProgress | null): void {
+  // A background run must not overwrite the foreground progress the UI polls.
+  if (lockKind === 'background') return
   progress = next
 }
 
 export function beginScanLock(): boolean {
-  if (scanning) return false
-  scanning = true
+  if (lockHeld) return false
+  lockHeld = true
+  lockKind = 'foreground'
   startedAt = new Date().toISOString()
   lastError = null
   progress = null
@@ -282,8 +515,43 @@ export function beginScanLock(): boolean {
 }
 
 export function endScanLock(error: string | null = null): void {
-  scanning = false
+  if (lockKind !== 'foreground') return
+  lockHeld = false
+  lockKind = null
   finishedAt = new Date().toISOString()
   progress = null
   if (error) lastError = error
+}
+
+/** Same mutex as `beginScanLock`. Does not touch foreground status fields. */
+export function beginBackgroundScanLock(): boolean {
+  if (lockHeld) return false
+  lockHeld = true
+  lockKind = 'background'
+  return true
+}
+
+/** Release a background hold. Foreground `startedAt` / `finishedAt` / `lastError` stay as they were. */
+export function endBackgroundScanLock(error: string | null = null): void {
+  if (lockKind !== 'background') return
+  lockHeld = false
+  lockKind = null
+  lastBackgroundFinishedAt = new Date().toISOString()
+  lastBackgroundError = error
+}
+
+/** Test seam. Clears memory, slot memos, and both locks. Does not delete disk files. */
+export function __resetScanCacheForTest(): void {
+  memoryCache = null
+  peekMemo = null
+  slotMemory.clear()
+  slotPeek.clear()
+  lockHeld = false
+  lockKind = null
+  startedAt = null
+  finishedAt = null
+  lastError = null
+  progress = null
+  lastBackgroundError = null
+  lastBackgroundFinishedAt = null
 }

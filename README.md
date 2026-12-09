@@ -151,15 +151,42 @@ Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 16
 
 The stats line under the filters formats this as local time (short zone name from `Intl`) with ET in parentheses, then the bar date, the universe, and the membership date. Null pieces are omitted. Shape: `Scan 14:25 GMT+1 (09:25 ET) · bars Oct 15 · universe 254 (top-12 groups, 1M) · membership Oct 12`. Browsers whose ICU data has an abbreviation may show `IST` instead of `GMT+1`.
 
-Scans run on boot (when the cache is missing or stale), when the dashboard cache is empty, on **Refresh**, and when the groups period changes. There is no background rescan interval. The membership snapshot is refreshed manually with `npm run build:groups`. The top-12 universe itself is unchanged.
+Scans run on boot (when the cache is missing or stale), when the dashboard cache is empty, on **Refresh**, when the groups period changes, and when the scan source changes. A source switch reuses a fresh per-source slot when one exists. During the cash session the server also precomputes both sources. See **Scan precompute**. The membership snapshot is refreshed manually with `npm run build:groups`. The top-12 universe itself is unchanged.
+
+### Scan precompute
+
+While the production server is awake it keeps **both** Stage-1 sources warm during the NYSE cash session, so switching Groups ↔ Themes can activate a slot that is already on disk instead of waiting for a cold Themes ranking (~40s).
+
+The window is an NYSE trading day (weekends and full-day holidays in `src/lib/etTime.ts` are skipped) with the America/New_York clock from **09:30 through 16:15** inclusive. DST follows `etParts`. The two sources never run at the same time. Each pass scans the **active** source first (the one `triggerScan` last set, default Groups), pauses, then scans the other. Immediately before the Themes scan the server calls `getThemesPerformance` and waits for `flushThemeFetches`, capped at about 90 seconds, so theme ranks are refreshed too.
+
+| Env | Default | Meaning |
+|-----|---------|---------|
+| `SCAN_PRECOMPUTE_ENABLED` | on | `0`, `false`, or `off` disables the loop. Also off when `NODE_ENV=test` |
+| `SCAN_PRECOMPUTE_INTERVAL_MS` | `900000` (15 min) | Time between passes. Values below 60 seconds are raised to 60 seconds |
+| `SCAN_PRECOMPUTE_PAUSE_MS` | `5000` | Pause between the two sources |
+| `SCAN_SLOT_FRESH_MS` | `1200000` (20 min) | Max age of a slot that can be served without a new scan while the window is open |
+
+`server/prod.ts` starts the loop after group warm-up. The Vite dev middleware does not. Timers are unref'd.
+
+**Per-source slots.** `data/scan-cache.json` stays the active view that `GET /api/market/dashboard` serves (schema 16, shape unchanged). Each source also has a sibling file next to that path: `scan-cache.groups.json` and `scan-cache.themes.json`. `SCAN_CACHE_PATH` moves all three. A scan always writes its own slot. It writes the active file only when that result's source and period are still the ones the user wants, so a background Themes pass does not replace a Groups dashboard.
+
+**Switching sources.** The source control calls `POST /api/market/scan/refresh?reuse=fresh`. When that source's slot matches the period, is not an emergency fallback, and is fresh, the server copies the slot into the active cache and returns `{ status: "served-cached" }` with HTTP 200. No scan runs. The client then loads `/dashboard` and the existing freshness label shows that slot's real `asOf`. **Refresh** and period changes omit `reuse` and always scan. Any other `reuse` value is ignored.
+
+A slot is fresh when its age is within `SCAN_SLOT_FRESH_MS`, or when the precompute window is closed and `asOf` is at or after **16:05 ET** on the most recent NYSE session that has already reached that time. A post-close scan therefore stays servable overnight, across the weekend, and on a holiday, until the next open window. A scan from before 16:05 does not.
+
+**Lock.** Background precompute uses the same scan mutex as a user scan, so the two cannot overlap. It does not set the user-visible `scanning` flag, `startedAt`, `finishedAt`, `lastError`, or `progress`. Status adds `backgroundScanning`, `lastBackgroundError`, and `lastBackgroundFinishedAt`. If a user scan is requested while a background pass holds the lock, the request waits (about 250ms polls, up to about 150 seconds) and then runs. A second user scan while a user scan is running still returns `already-scanning`.
+
+`GET /api/market/scan/status` includes a `precompute` object: `enabled`, `intervalMs`, `windowOpen`, `lastTickAt`, `lastTickStatus`, `nextTickAt`, and `slots` (`asOf`, `period`, `ideas` for each source).
+
+**Render free tier.** The instance spins down after about 15 minutes without an inbound request. Timers do not fire while it is asleep. On wake, the usual boot scan runs when the active cache is missing or older than 45 minutes. About 20 seconds later, if the window is open and no scan is running, a boot pass fills only the slots that are not already fresh (it waits up to about 3 minutes for a boot scan to finish).
 
 ### API
 
 | Endpoint | Role |
 |----------|------|
-| `GET /api/market/dashboard` | Cached dashboard JSON, including top-level `asOf` and `scanFreshness` |
-| `GET /api/market/scan/status` | Scanning flag, cache age, Stage-1 counts, and `scanFreshness` |
-| `POST /api/market/scan/refresh` | Kick background rescan (lock; 202 if started) |
+| `GET /api/market/dashboard` | Cached dashboard JSON, including top-level `asOf` and `scanFreshness`. This is the active slot |
+| `GET /api/market/scan/status` | Scanning flag, cache age, Stage-1 counts, `scanFreshness`, and `precompute` |
+| `POST /api/market/scan/refresh` | Kick a scan (lock; 202 if started). `reuse=fresh` activates a fresh slot and returns 200 `served-cached` |
 | `GET /api/market/health` | Key presence + cascade (no secrets) |
 | `GET /api/market/snapshot?symbol=` | On-demand single-symbol cascade |
 | `GET /api/market/bars/:symbol` | Last ~260 daily OHLCV bars for the detail chart (max 500; 15 min cache) |
@@ -288,7 +315,8 @@ On Render's free tier a cold instance has an empty quote cache and the dyno may 
 | Finviz concurrency | 2 | Groups fetch (and the snapshot build): 400 ms minimum gap, 10 s timeout |
 | Member quote cache | 15 min | One daily-bar snapshot covers every leader period. Failures expire in 60 s |
 | Leaders budget | 8 s or 40 symbols | Uncached names per leaders call; unfinished groups return `pending` |
-| Group warm-up | top 25, 2 workers | After the scan cache exists. `GROUP_WARMUP=0` disables it |
+| Group warm-up | top 25, 2 workers | After the scan cache exists and the scan lock is free. `GROUP_WARMUP=0` disables it |
+| Scan precompute | 15 min, both sources, sequential | Cash session only (09:30–16:15 ET). `SCAN_PRECOMPUTE_ENABLED=0` disables it |
 | Leaders batch | 12 slugs | Client asks only for the visible window (about 25) plus the selected group, and polls pending slugs |
 
 ### Limitations

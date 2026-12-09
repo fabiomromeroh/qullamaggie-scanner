@@ -9,6 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createGroupsMiddleware } from './finvizGroups.ts'
 import { startGroupWarmup } from './groupWarmup.ts'
+import { startScanPrecompute } from './scanPrecompute.ts'
 import { createPulseMiddleware } from './marketPulse.ts'
 import { createTickerMiddleware } from './tickerDetail.ts'
 import { createBreadthMiddleware } from './breadthJob.ts'
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
   const keyPresent = Boolean(getFinnhubKey())
   startBackgroundScanIfNeeded()
   startGroupWarmup()
+  startScanPrecompute()
 
   console.log(
     JSON.stringify({
