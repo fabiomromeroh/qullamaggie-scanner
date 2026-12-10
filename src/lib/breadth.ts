@@ -87,6 +87,11 @@ export interface BreadthRow extends DayCounts {
   partial?: boolean
   /** ISO time the partial row was computed. */
   asOf?: string
+  /**
+   * Set only on the API response while a run is replacing this row.
+   * The cached snapshot is not rewritten with this flag.
+   */
+  stale?: boolean
 }
 
 const ET_DATE = new Intl.DateTimeFormat('en-CA', {
@@ -134,11 +139,26 @@ function pct(from: number, to: number): number {
   return (to / from - 1) * 100
 }
 
+/** Dates to leave untouched. A set of `YYYY-MM-DD` or a predicate returning true to skip. */
+export type BreadthDateSkip = ReadonlySet<string> | ((date: string) => boolean)
+
+function skippedDate(date: string, skip?: BreadthDateSkip): boolean {
+  if (skip == null) return false
+  return typeof skip === 'function' ? skip(date) : skip.has(date)
+}
+
 /**
  * Add one stock's contribution to `acc` (date → counts) for its last `days` sessions.
  * Bars must be ascending. Runs in O(bars) with rolling sums.
+ * `skip` drops frozen sessions so they are not accumulated again. Omit it and every
+ * session in the window is counted, as before.
  */
-export function accumulateStock(bars: readonly BreadthBar[], days: number, acc: Map<string, DayCounts>): void {
+export function accumulateStock(
+  bars: readonly BreadthBar[],
+  days: number,
+  acc: Map<string, DayCounts>,
+  skip?: BreadthDateSkip,
+): void {
   const n = bars.length
   if (n < 22) return
   const R = BREADTH_RULES
@@ -163,6 +183,7 @@ export function accumulateStock(bars: readonly BreadthBar[], days: number, acc: 
     const prev = bars[i - 1]!
     if (!(prev.c > 0) || !(b.c > 0)) continue
     const date = etDate(b.t)
+    if (skippedDate(date, skip)) continue
     let row = acc.get(date)
     if (!row) {
       row = emptyCounts(date)
