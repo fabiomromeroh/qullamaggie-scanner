@@ -19,6 +19,8 @@ import { formatScanProgressBanner } from '../lib/scanProgress'
 import { afterDashboardRead, decidePoll, type FollowPhase } from '../lib/scanFollowState'
 import type { ScanProgress } from '../lib/scanProgress'
 import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
+import { scanResultSourceName } from '../lib/scanResultsLabel'
+import { reconcileScanSource, sourceMismatchNotice } from '../lib/scanSourceSync'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { resetThemeFilters } from '../lib/themeFilters'
 import type {
@@ -120,6 +122,8 @@ export function useDashboard() {
   const pollStartedAt = useRef<number | null>(null)
   const periodRef = useRef<GroupPeriod>(period)
   const sourceRef = useRef<ScanSource>(scanSource)
+  /** The one-time "restore the stored source" attempt after the first settled load. */
+  const sourceRestoreTried = useRef(false)
   const modeRef = useRef<'live' | 'demo'>(mode)
   const periodRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 'following' from a refresh POST (or a load while the server scans) until the server finishes. */
@@ -200,7 +204,8 @@ export function useDashboard() {
             await new Promise((r) => setTimeout(r, 300))
           }
         } catch {
-          // Ignore trigger errors — cache read below reports the real problem.
+          // The cache read below reports the real problem. The source sync effect
+          // reverts the toggle if the rows did not switch.
         }
       }
       const result = await loadDashboardData()
@@ -587,8 +592,8 @@ export function useDashboard() {
     }, PERIOD_SCAN_DEBOUNCE_MS)
   }, [])
 
-  const setScanSource = useCallback((next: ScanSource) => {
-    if (next === sourceRef.current) return
+  /** Toggle to `next` and either serve its warm slot or start a real scan with a banner. */
+  const startSourceSwitch = useCallback((next: ScanSource) => {
     sourceRef.current = next
     setScanSourceState(next)
     saveScanSource(typeof localStorage === 'undefined' ? null : localStorage, next)
@@ -613,6 +618,40 @@ export function useDashboard() {
       void reloadRef.current({ refreshScan: true, source: next, reuse: true })
     }, PERIOD_SCAN_DEBOUNCE_MS)
   }, [])
+
+  const setScanSource = useCallback(
+    (next: ScanSource) => {
+      if (next === sourceRef.current) return
+      sourceRestoreTried.current = true
+      startSourceSwitch(next)
+    },
+    [startSourceSwitch],
+  )
+
+  // Invariant: with no scan running, the toggle shows the source of the rows on screen.
+  const displayedSource = scanResultSourceName(data)
+  useEffect(() => {
+    if (mode === 'demo') return
+    const action = reconcileScanSource({
+      selected: scanSource,
+      displayed: displayedSource,
+      scanning,
+      loading,
+      switchPending: periodRefreshTimer.current != null,
+      restoreTried: sourceRestoreTried.current,
+    })
+    if (action.kind === 'none') return
+    if (action.kind === 'restore') {
+      // Stored choice differs from what the server booted with. Switch once.
+      sourceRestoreTried.current = true
+      startSourceSwitch(action.source)
+      return
+    }
+    sourceRef.current = action.source
+    setScanSourceState(action.source)
+    saveScanSource(typeof localStorage === 'undefined' ? null : localStorage, action.source)
+    setError(sourceMismatchNotice(scanSource, action.source))
+  }, [scanSource, displayedSource, scanning, loading, mode, startSourceSwitch])
 
   useEffect(() => {
     return () => {
