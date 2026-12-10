@@ -9,7 +9,14 @@ const SELECT_CLASS =
  * Theme and Sub-theme selects (default Any). Sub-theme options are scoped to the chosen
  * theme. Shared by the Scanner filter bar and the Market Pulse header.
  */
-export function ThemeFilterSelects({ className = '' }: { className?: string }) {
+export function ThemeFilterSelects({
+  className = '',
+  showGuide = true,
+}: {
+  className?: string
+  /** The Scanner filter bar puts this (i) beside its THEME label instead. */
+  showGuide?: boolean
+}) {
   const { catalog, loading, error } = useThemeCatalog()
   const filters = useEffectiveThemeFilters()
   const disabled = !catalog
@@ -17,9 +24,9 @@ export function ThemeFilterSelects({ className = '' }: { className?: string }) {
   const themeName = (slug: string) => catalog?.themes.find((t) => t.slug === slug)?.name ?? slug
 
   return (
-    <div className={`flex flex-wrap items-end gap-2 ${className}`} data-theme-filters>
-      <InfoTip id="themeFilterGuide" />
-      <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+    <div className={`qm-theme-filters flex flex-wrap items-end gap-2 ${className}`} data-theme-filters>
+      {showGuide ? <InfoTip id="themeFilterGuide" /> : null}
+      <label className="qm-theme-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
         <select
           aria-label="Theme"
           data-theme-select
@@ -36,7 +43,7 @@ export function ThemeFilterSelects({ className = '' }: { className?: string }) {
           ))}
         </select>
       </label>
-      <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+      <label className="qm-theme-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
         <select
           aria-label="Sub-theme"
           data-subtheme-select

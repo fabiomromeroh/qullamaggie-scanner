@@ -460,27 +460,180 @@ th.qm-th-resizable {
     min-height: 44px;
   }
 
+  /* ---- Mobile Filters card: compact chips + tidy 2-column sections ---- */
   .qm-filter-body {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     max-height: none;
-    align-items: stretch;
-    gap: 0.75rem;
+    align-items: start;
+    gap: 0.625rem 0.5rem;
     overflow: visible;
   }
 
-  .qm-filter-body input:not([type='checkbox']),
-  .qm-filter-body select,
-  .qm-filter-body button,
-  .qm-filter-body label,
-  [data-liquidity-filters] label {
-    min-height: 42px;
+  .qm-filter-body > .qm-fg {
+    min-width: 0;
   }
 
+  .qm-filter-body > .qm-fg[data-fg-kind='pair'],
+  .qm-filter-body > .qm-fg[data-fg-kind='grid'],
+  .qm-filter-body > .qm-fg[data-fg-kind='chips'] {
+    grid-column: 1 / -1;
+  }
+
+  /* Subtle divider above each full-width section */
+  .qm-filter-body > .qm-fg[data-fg-kind='pair'],
+  .qm-filter-body > .qm-fg[data-fg-kind='grid'],
+  .qm-filter-body > .qm-fg[data-fg-kind='chips'] {
+    border-top: 1px solid var(--color-terminal-border);
+    padding-top: 0.5rem;
+  }
+
+  .qm-fg-label {
+    line-height: 1rem;
+  }
+
+  .qm-fg-body {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .qm-filter-body > .qm-fg[data-fg-kind='field'] > .qm-fg-body > * {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Theme + Sub-theme side by side */
+  .qm-filter-body .qm-theme-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: 100%;
+    align-items: end;
+  }
+
+  .qm-filter-body .qm-theme-field {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .qm-filter-body .qm-theme-field > select {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Numeric + SMA: 2-column grid */
+  .qm-filter-body > .qm-fg[data-fg-kind='grid'] > .qm-fg-body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    align-items: end;
+  }
+
+  .qm-filter-body .qm-num-field {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .qm-filter-body .qm-num-field > span:first-child {
+    line-height: 1rem;
+    min-height: 1rem;
+  }
+
+  .qm-filter-body .qm-num-field select,
+  .qm-filter-body .qm-num-field input:not([type='checkbox']) {
+    min-width: 0;
+  }
+
+  .qm-filter-body .qm-dolvol {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .qm-filter-body .qm-dolvol > input {
+    flex: 1 1 0;
+    width: auto;
+  }
+
+  /* Compact controls (16px font avoids iOS zoom-on-focus while staying short) */
   .qm-filter-body input:not([type='checkbox']),
   .qm-filter-body select {
     width: 100%;
-    font-size: 14px;
+    min-height: 34px;
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+    font-size: 16px;
+  }
+
+  .qm-filter-body button:not([data-metric]),
+  .qm-filter-body label:not(.qm-fchip-main),
+  [data-liquidity-filters] label:not(.qm-liq-chip-label) {
+    min-height: 34px;
+  }
+
+  /* Toggle chips (SMA, Tight, Earnings, Other, Liquidity): short pills with (i) inside */
+  /* Keep each chip's (i) right after its text instead of pushed to the chip's right edge */
+  .qm-filter-body .qm-fchip,
+  [data-liquidity-filters] .qm-liq-chip {
+    justify-content: flex-start;
+  }
+
+  .qm-filter-body .qm-fchip .qm-fchip-main,
+  [data-liquidity-filters] .qm-liq-chip .qm-liq-chip-label {
+    flex: 0 1 auto;
+  }
+
+  .qm-filter-body .qm-fchip,
+  [data-liquidity-filters] .qm-liq-chip {
+    min-height: 30px;
+    min-width: 0;
+  }
+
+  .qm-filter-body .qm-fchip .qm-fchip-main,
+  [data-liquidity-filters] .qm-liq-chip .qm-liq-chip-label {
+    min-height: 0;
+    gap: 0.375rem;
+    padding: 0.25rem 0.25rem 0.25rem 0.5rem;
+    font-size: 11px;
+  }
+
+  .qm-filter-body .qm-fchip > button[data-metric],
+  [data-liquidity-filters] .qm-liq-chip > button[data-metric] {
+    margin-right: 0.25rem;
+  }
+
+  .qm-filter-check {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    flex-shrink: 0;
+  }
+
+  /* SMA chips: 2 x 2, each hugging its content */
+  .qm-filter-body > .qm-fg[data-filter-group='SMA'] > .qm-fg-body > .qm-fchip {
+    justify-self: start;
+  }
+
+  /* Liquidity: title on its own line, the three chips share one row */
+  [data-liquidity-filters] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.375rem;
+    align-items: stretch;
+  }
+
+  [data-liquidity-filters] .qm-liquidity-title {
+    grid-column: 1 / -1;
+    margin-right: 0;
+  }
+
+  [data-liquidity-filters] .qm-liq-chip .qm-liq-chip-label {
+    gap: 0.3rem;
+    padding-left: 0.4rem;
+    padding-right: 0.125rem;
+  }
+
+  [data-liquidity-filters] .qm-liq-chip > button[data-metric] {
+    margin-right: 0.2rem;
   }
 
   .qm-idea-card,
@@ -490,11 +643,6 @@ th.qm-th-resizable {
   }
 }
 
-@media (min-width: 480px) and (max-width: 767.98px) {
-  .qm-filter-body {
-    grid-template-columns: 1fr 1fr;
-  }
-}
 
 .qm-chart-max,
 .qm-chart-close {

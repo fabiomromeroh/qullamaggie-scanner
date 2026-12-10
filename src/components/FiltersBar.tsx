@@ -21,17 +21,31 @@ import { ThemeFilterSelects } from './ThemeFilterSelects'
 const FILTERS_EXPAND_KEY = 'qm-filters-expanded'
 
 const CHIP = 'flex min-h-8 items-center gap-1.5 rounded border px-2.5 py-1.5 text-[10px]'
+/** Chip with its (i) tucked inside the border (same look as the Liquidity chips). */
+const CHIP_BOX = 'qm-fchip flex items-center rounded border'
+const CHIP_BOX_LABEL =
+  'qm-fchip-main flex min-h-8 min-w-0 flex-1 items-center gap-1.5 self-stretch py-1.5 pl-2.5 pr-1 text-[10px]'
 
-function chipClass(on: boolean, tone: 'green' | 'blue' | 'amber' | 'purple' | 'red' | 'gold' | 'goldBright' | 'goldLite' = 'green'): string {
-  if (!on) return `${CHIP} border-terminal-border bg-terminal-bg text-terminal-dim`
-  if (tone === 'blue') return `${CHIP} border-terminal-blue/40 bg-terminal-blue/20 text-terminal-blue`
-  if (tone === 'amber') return `${CHIP} border-terminal-amber/40 bg-terminal-amber/20 text-terminal-amber`
-  if (tone === 'purple') return `${CHIP} border-terminal-purple/40 bg-terminal-purple/20 text-terminal-purple`
-  if (tone === 'red') return `${CHIP} border-terminal-red/40 bg-terminal-red-dim text-terminal-red`
-  if (tone === 'gold') return `${CHIP} border-terminal-a-plus/40 bg-terminal-a-plus/15 text-terminal-a-plus`
-  if (tone === 'goldBright') return `${CHIP} border-terminal-a-plus-plus/70 bg-terminal-a-plus-plus/25 text-terminal-a-plus-plus`
-  if (tone === 'goldLite') return `${CHIP} border-terminal-a-plus/30 bg-terminal-a-plus/10 text-terminal-a-plus/80`
-  return `${CHIP} border-terminal-green/40 bg-terminal-green/15 text-terminal-green`
+type ChipTone = 'green' | 'blue' | 'amber' | 'purple' | 'red' | 'gold' | 'goldBright' | 'goldLite'
+
+function chipToneClass(on: boolean, tone: ChipTone = 'green'): string {
+  if (!on) return 'border-terminal-border bg-terminal-bg text-terminal-dim'
+  if (tone === 'blue') return 'border-terminal-blue/40 bg-terminal-blue/20 text-terminal-blue'
+  if (tone === 'amber') return 'border-terminal-amber/40 bg-terminal-amber/20 text-terminal-amber'
+  if (tone === 'purple') return 'border-terminal-purple/40 bg-terminal-purple/20 text-terminal-purple'
+  if (tone === 'red') return 'border-terminal-red/40 bg-terminal-red-dim text-terminal-red'
+  if (tone === 'gold') return 'border-terminal-a-plus/40 bg-terminal-a-plus/15 text-terminal-a-plus'
+  if (tone === 'goldBright') return 'border-terminal-a-plus-plus/70 bg-terminal-a-plus-plus/25 text-terminal-a-plus-plus'
+  if (tone === 'goldLite') return 'border-terminal-a-plus/30 bg-terminal-a-plus/10 text-terminal-a-plus/80'
+  return 'border-terminal-green/40 bg-terminal-green/15 text-terminal-green'
+}
+
+function chipClass(on: boolean, tone: ChipTone = 'green'): string {
+  return `${CHIP} ${chipToneClass(on, tone)}`
+}
+
+function chipBoxClass(on: boolean, tone: ChipTone = 'green'): string {
+  return `${CHIP_BOX} ${chipToneClass(on, tone)}`
 }
 
 function earningsLabel(status: EarningsStatus): string {
@@ -44,18 +58,25 @@ function FilterGroup({
   label,
   tip,
   children,
+  kind = 'field',
 }: {
   label: string
   tip?: MetricId
   children: ReactNode
+  /**
+   * Mobile layout hint: `field` = one grid cell (Search, Group), `pair` = full-width row whose
+   * two controls sit side by side (Theme + Sub-theme), `grid` = full-width row with a 2-column
+   * grid of controls (Numeric, SMA), `chips` = full-width row of compact chips.
+   */
+  kind?: 'field' | 'pair' | 'grid' | 'chips'
 }) {
   return (
-    <div className="flex flex-col gap-0.5" data-filter-group={label}>
-      <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-terminal-dim">
+    <div className="qm-fg flex flex-col gap-0.5" data-filter-group={label} data-fg-kind={kind}>
+      <span className="qm-fg-label inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-terminal-dim">
         {label}
         {tip ? <InfoTip id={tip} /> : null}
       </span>
-      <div className="flex flex-wrap items-center gap-1">{children}</div>
+      <div className="qm-fg-body flex flex-wrap items-center gap-1">{children}</div>
     </div>
   )
 }
@@ -74,15 +95,15 @@ function CheckChip({
   tone?: 'green' | 'gold' | 'goldBright' | 'goldLite'
 }) {
   return (
-    <span className="inline-flex items-center gap-0.5">
-      <label className={chipClass(checked, tone)}>
+    <span className={chipBoxClass(checked, tone)}>
+      <label className={CHIP_BOX_LABEL}>
         <input
           type="checkbox"
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
-          className="accent-terminal-green"
+          className="qm-filter-check accent-terminal-green"
         />
-        <span>{label}</span>
+        <span className="whitespace-nowrap">{label}</span>
       </label>
       <InfoTip id={id} />
     </span>
@@ -183,7 +204,7 @@ export function FiltersBar({
   const filterBody = (
     <div className="qm-filter-body flex max-h-[50vh] flex-wrap items-end gap-2 overflow-y-auto overscroll-contain sm:max-h-none sm:gap-3">
       <FilterGroup label="Search" tip="filterSearch">
-        <label className="flex min-w-[8rem] flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-field flex w-full min-w-[8rem] flex-col gap-0.5 text-[10px] text-terminal-dim">
           <input
             value={filters.search}
             onChange={(e) => onChange({ ...filters, search: e.target.value })}
@@ -195,7 +216,7 @@ export function FiltersBar({
       </FilterGroup>
 
       <FilterGroup label="Group" tip="filterGroup">
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-field flex w-full flex-col gap-0.5 text-[10px] text-terminal-dim sm:w-auto">
           <select
             value={filters.groupId ?? ''}
             aria-label="Group"
@@ -217,12 +238,12 @@ export function FiltersBar({
         ) : null}
       </FilterGroup>
 
-      <FilterGroup label="Theme">
-        <ThemeFilterSelects />
+      <FilterGroup label="Theme" tip="themeFilterGuide" kind="pair">
+        <ThemeFilterSelects showGuide={false} />
       </FilterGroup>
 
-      <FilterGroup label="Numeric">
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+      <FilterGroup label="Numeric" kind="grid">
+        <label className="qm-num-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <span className="inline-flex items-center gap-1">
             Min RVOL
             <InfoTip id="filterMinRvol" />
@@ -237,12 +258,12 @@ export function FiltersBar({
             className="w-16 rounded border border-terminal-border-bright bg-terminal-bg px-2 py-1 font-mono text-xs text-terminal-fg outline-none focus:border-terminal-blue sm:w-20"
           />
         </label>
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-num-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <span className="inline-flex items-center gap-1">
             Min DolVol
             <InfoTip id="filterMinDollarVol" />
           </span>
-          <span className="flex items-center gap-1">
+          <span className="qm-dolvol flex items-center gap-1">
             <span>$</span>
             <input
               type="number"
@@ -262,7 +283,7 @@ export function FiltersBar({
             <span>M</span>
           </span>
         </label>
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-num-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <span className="inline-flex items-center gap-1">
             Near highs ≤
             <InfoTip id="filterMaxPctFromHigh" />
@@ -286,7 +307,7 @@ export function FiltersBar({
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-num-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <span className="inline-flex items-center gap-1">
             Max ADR extension from 50 SMA
             <InfoTip id="filterMaxExtensionAdr50" />
@@ -310,7 +331,7 @@ export function FiltersBar({
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-0.5 text-[10px] text-terminal-dim">
+        <label className="qm-num-field flex flex-col gap-0.5 text-[10px] text-terminal-dim">
           <span className="inline-flex items-center gap-1">
             ADR%
             <InfoTip id="filterMinAdrPct" />
@@ -336,7 +357,7 @@ export function FiltersBar({
         </label>
       </FilterGroup>
 
-      <FilterGroup label="SMA">
+      <FilterGroup label="SMA" kind="grid">
         <CheckChip id="aboveSma10" label="> 10 SMA" checked={Boolean(filters.requireSma10)} onChange={(checked) => onChange({ ...filters, requireSma10: checked })} />
         <CheckChip id="aboveSma20" label="> 20 SMA" checked={Boolean(filters.requireSma20)} onChange={(checked) => onChange({ ...filters, requireSma20: checked })} />
         <CheckChip id="aboveSma50" label="> 50 SMA" checked={Boolean(filters.requireSma50)} onChange={(checked) => onChange({ ...filters, requireSma50: checked })} />
@@ -348,17 +369,21 @@ export function FiltersBar({
         />
       </FilterGroup>
 
-      <FilterGroup label="Tight consolidation">
+      <FilterGroup label="Tight consolidation" kind="chips">
         <CheckChip id="tightConsolidation" label="Tight consolidation" checked={Boolean(filters.requireTight)} onChange={(checked) => onChange({ ...filters, requireTight: checked })} />
       </FilterGroup>
 
-      <FilterGroup label="Earnings">
+      <FilterGroup label="Earnings" kind="chips">
         {ALL_EARNINGS_STATUSES.map((s) => {
           const on = filters.earningsStatuses.includes(s)
           const tone = s === 'avoid' ? 'red' : s === 'alert' ? 'amber' : 'green'
           return (
-            <span key={s} className="inline-flex items-center gap-0.5">
-              <button type="button" onClick={() => toggleEarnings(s)} className={chipClass(on, tone)}>
+            <span key={s} className={chipBoxClass(on, tone)}>
+              <button
+                type="button"
+                onClick={() => toggleEarnings(s)}
+                className="qm-fchip-main flex min-h-8 items-center self-stretch py-1.5 pl-2.5 pr-1"
+              >
                 {earningsLabel(s)}
               </button>
               <InfoTip
@@ -369,16 +394,16 @@ export function FiltersBar({
         })}
       </FilterGroup>
 
-      <FilterGroup label="Other">
-        <span className="inline-flex items-center gap-0.5">
-          <label className={chipClass(filters.hasCatalyst, 'green')}>
+      <FilterGroup label="Other" kind="chips">
+        <span className={chipBoxClass(filters.hasCatalyst, 'green')}>
+          <label className={CHIP_BOX_LABEL}>
             <input
               type="checkbox"
               checked={filters.hasCatalyst}
               onChange={(e) => onChange({ ...filters, hasCatalyst: e.target.checked })}
-              className="accent-terminal-green"
+              className="qm-filter-check accent-terminal-green"
             />
-            <span>Has catalyst</span>
+            <span className="whitespace-nowrap">Has catalyst</span>
           </label>
           <InfoTip id="hasCatalyst" />
         </span>
