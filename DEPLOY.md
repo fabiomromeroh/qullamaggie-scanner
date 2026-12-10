@@ -62,3 +62,20 @@ GROUP_WARMUP=0 PORT=4173 npm start
 ```
 
 Never put the API key in the client bundle; keep it as `FINNHUB_API_KEY` on the server only.
+
+## Watchlist sync (phone + desktop)
+
+Pinned tickers live in each browser's localStorage. To share them across devices
+and keep them through Render restarts, the server proxies `/api/watchlist` to a
+small Cloudflare Worker that stores one JSON value in Workers KV
+(`cloudflare/watchlist-worker/`).
+
+Set these two environment variables on the Render service (values are never committed):
+
+- `WATCHLIST_SYNC_URL`: the Worker endpoint, `https://<worker>.<subdomain>.workers.dev/watchlist`
+- `WATCHLIST_SYNC_TOKEN`: the Bearer token, also stored as the Worker's `SYNC_TOKEN` secret
+
+Without them `GET /api/watchlist` answers `{ "configured": false, "tickers": [] }` and the
+app behaves exactly as before. Sync rules (see `src/lib/watchlistSync.ts`): the first sync
+on a device merges its local list with the server's (nothing is lost); after that the
+server copy wins, and every pin/unpin/add/remove/clear/undo is pushed.

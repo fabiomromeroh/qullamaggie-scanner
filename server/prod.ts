@@ -13,6 +13,7 @@ import { startScanPrecompute } from './scanPrecompute.ts'
 import { createPulseMiddleware } from './marketPulse.ts'
 import { createTickerMiddleware } from './tickerDetail.ts'
 import { createBreadthMiddleware } from './breadthJob.ts'
+import { createWatchlistMiddleware } from './watchlistStore.ts'
 import {
   createMarketMiddleware,
   getFinnhubKey,
@@ -91,6 +92,7 @@ async function main(): Promise<void> {
   const pulseMw = createPulseMiddleware()
   const tickerMw = createTickerMiddleware()
   const breadthMw = createBreadthMiddleware()
+  const watchlistMw = createWatchlistMiddleware()
   const host = '0.0.0.0'
   const port = Number(process.env.PORT) || 5173
 
@@ -103,6 +105,7 @@ async function main(): Promise<void> {
       pathname.startsWith('/api/groups/') ||
       pathname.startsWith('/api/pulse/') ||
       pathname.startsWith('/api/ticker/') ||
+      pathname === '/api/watchlist' ||
       pathname === '/api/breadth' ||
       pathname.startsWith('/api/breadth/') ||
       url.pathname.startsWith('/api/market')
@@ -115,7 +118,9 @@ async function main(): Promise<void> {
             ? tickerMw
             : pathname.startsWith('/api/breadth')
               ? breadthMw
-              : market
+              : pathname === '/api/watchlist'
+                ? watchlistMw
+                : market
       void handler(
         req,
         {

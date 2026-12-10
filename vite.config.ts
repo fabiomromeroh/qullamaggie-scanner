@@ -7,6 +7,7 @@ import { startGroupWarmup } from './server/groupWarmup.ts'
 import { createPulseMiddleware } from './server/marketPulse.ts'
 import { createTickerMiddleware } from './server/tickerDetail.ts'
 import { createBreadthMiddleware } from './server/breadthJob.ts'
+import { createWatchlistMiddleware } from './server/watchlistStore.ts'
 import { createMarketMiddleware, startBackgroundScanIfNeeded } from './server/marketProxy.ts'
 
 function marketDataProxyPlugin(): Plugin {
@@ -18,6 +19,7 @@ function marketDataProxyPlugin(): Plugin {
       server.middlewares.use(createPulseMiddleware())
       server.middlewares.use(createTickerMiddleware())
       server.middlewares.use(createBreadthMiddleware())
+      server.middlewares.use(createWatchlistMiddleware())
       server.middlewares.use(createMarketMiddleware())
       startBackgroundScanIfNeeded()
       startGroupWarmup()
@@ -27,6 +29,7 @@ function marketDataProxyPlugin(): Plugin {
       server.middlewares.use(createPulseMiddleware())
       server.middlewares.use(createTickerMiddleware())
       server.middlewares.use(createBreadthMiddleware())
+      server.middlewares.use(createWatchlistMiddleware())
       server.middlewares.use(createMarketMiddleware())
       startBackgroundScanIfNeeded()
       startGroupWarmup()
