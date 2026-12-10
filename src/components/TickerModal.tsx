@@ -460,7 +460,7 @@ function TickerModalBody({ target, onClose }: { target: TickerModalTarget; onClo
   }, [onClose])
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-2 sm:p-6"
+      className="qm-safe-dialog fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-2 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}

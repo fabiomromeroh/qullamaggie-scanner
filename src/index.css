@@ -800,6 +800,36 @@ th.qm-th-resizable {
   }
 }
 
+/* iOS Home Screen (standalone) with apple-mobile-web-app-status-bar-style=black-translucent draws the
+   status bar / Dynamic Island over the page, so the top Scanner nav needs to start below it.
+   Padding (not margin) keeps the nav's solid background painted behind the status bar.
+   env() is 0px in desktop browsers and in normal mobile Safari, so nothing changes there. */
+.qm-app-nav {
+  padding-top: calc(0.125rem + env(safe-area-inset-top, 0px));
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+/* Full-screen fixed dialogs: keep clear of the status bar and the home indicator. */
+.qm-safe-dialog {
+  padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 640px) {
+  .qm-safe-dialog {
+    padding: max(1.5rem, env(safe-area-inset-top, 0px)) max(1.5rem, env(safe-area-inset-right, 0px))
+      max(1.5rem, env(safe-area-inset-bottom, 0px)) max(1.5rem, env(safe-area-inset-left, 0px));
+  }
+}
+.qm-safe-sheet {
+  padding-top: max(0.75rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+}
+
 /* phone chart overlay — present only after the phone maximize button is pressed */
 .qm-chart-overlay {
   position: fixed;

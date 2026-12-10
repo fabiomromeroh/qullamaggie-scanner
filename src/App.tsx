@@ -91,7 +91,7 @@ export default function App() {
     <MetricTipRoot>
       <TickerModalProvider>
         <div className="flex min-h-dvh flex-col lg:h-dvh lg:min-h-0 lg:overflow-hidden">
-          <nav className="flex shrink-0 items-center gap-2 border-b border-terminal-border bg-terminal-panel px-2 py-0.5">
+          <nav className="qm-app-nav flex shrink-0 items-center gap-2 border-b border-terminal-border bg-terminal-panel px-2 py-0.5">
             <ModuleSwitcher active={active} onChange={change} />
           </nav>
           {scannerMounted ? (
