@@ -1,4 +1,4 @@
-import { Activity, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import type { MarketRegime } from '../types'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
@@ -47,9 +47,13 @@ export function Header({
     <header className="qm-header shrink-0 border-b border-terminal-border bg-terminal-panel px-3 py-2 sm:px-4">
       <div className="qm-header-row flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-terminal-border-bright bg-terminal-elevated">
-            <Activity className="h-4 w-4 text-terminal-green" />
-          </div>
+          <img
+            src="/icon-192.png"
+            alt=""
+            width={32}
+            height={32}
+            className="h-8 w-8 shrink-0 rounded-lg border border-terminal-border-bright object-cover overflow-hidden"
+          />
           <div className="min-w-0">
             <h1 className="flex items-center gap-1 text-sm font-semibold tracking-tight text-terminal-fg">
               Qullamaggie Ideas
