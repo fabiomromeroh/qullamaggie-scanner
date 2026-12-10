@@ -103,7 +103,7 @@ export function CopyForTradingView({ tickers }: Props) {
 
       {fallbackOpen ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center"
+          className="qm-safe-sheet fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center"
           role="dialog"
           aria-modal="true"
           aria-labelledby="tv-export-title"
