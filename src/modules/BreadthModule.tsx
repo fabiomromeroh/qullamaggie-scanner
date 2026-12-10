@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { MetricTip } from '../components/MetricTip'
 import { BreadthSummaryPanel } from '../components/BreadthSummaryPanel'
 import type { MetricId } from '../lib/metricDefinitions'
-import { BREADTH_BANDS, cellTone, etTime, scaledThreshold, splitShares, type BreadthColumn, type BreadthRow, type Tone } from '../lib/breadth'
+import { BREADTH_BANDS, cellTone, scaledThreshold, splitShares, type BreadthColumn, type BreadthRow, type Tone } from '../lib/breadth'
+import { breadthViewModel, type BreadthClientJob, type BreadthClientResponse } from '../lib/breadthState'
 
-interface BreadthResponse {
+interface BreadthResponse extends BreadthClientResponse {
   result: {
     generatedAt: string
     runtimeMs: number
@@ -13,7 +14,7 @@ interface BreadthResponse {
     failed: number
     rows: BreadthRow[]
   } | null
-  job: { status: 'idle' | 'running' | 'error'; done: number; total: number; failed: number; startedAt?: string; error?: string }
+  job: BreadthClientJob & { startedAt?: string; error?: string }
 }
 
 const TONE_CLASS: Record<Exclude<Tone, null>, string> = {
@@ -119,7 +120,7 @@ function SplitBar({
   const { leftPct, rightPct } = splitShares(left, right)
   const empty = left + right === 0
   return (
-    <div className="w-[200px] shrink-0" title={note ? `${note} · ${leftLabel} ${left.toLocaleString('en-US')} / ${rightLabel} ${right.toLocaleString('en-US')}` : undefined}>
+    <div className="w-[200px] max-w-full shrink-0" title={note ? `${note} · ${leftLabel} ${left.toLocaleString('en-US')} / ${rightLabel} ${right.toLocaleString('en-US')}` : undefined}>
       <div className="mb-0.5 flex items-baseline justify-between gap-2 whitespace-nowrap text-[10px] leading-tight">
         <span className="text-terminal-green">
           {leftLabel} {leftPct.toFixed(1)}%
@@ -182,14 +183,15 @@ export function BreadthModule() {
     }
   }
 
-  const rows = data?.result?.rows ?? []
-  const latest = rows[0]
+  const view = breadthViewModel(data)
+  const latest = view.barRow
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-terminal-border px-3 py-1.5">
+      {/* Column on narrow screens so the title, bars and badge wrap instead of overlapping. */}
+      <div className="flex shrink-0 flex-col gap-y-1.5 border-b border-terminal-border px-2 py-1.5 sm:px-3 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center lg:gap-x-4 lg:gap-y-1">
         <h2 className="text-sm font-semibold text-terminal-fg">Market Monitor</h2>
-        {/* Compact bars, centred like the reference. */}
-        <div className="flex items-center justify-center gap-6">
+        {/* Compact bars, centred like the reference. Bound to the newest row that has real numbers. */}
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3 sm:gap-6 lg:justify-center">
         {latest ? (
           <>
             <SplitBar
@@ -209,16 +211,18 @@ export function BreadthModule() {
           </>
         ) : null}
         </div>
-        <div className="flex items-center justify-end gap-2 text-[11px] text-terminal-dim">
-          {running ? (
-            <span className="text-terminal-amber">
-              Computing… {data!.job.done}/{data!.job.total}
-              {data!.job.failed ? ` (${data!.job.failed} failed)` : ''}
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[11px] text-terminal-dim lg:justify-end">
+          {view.showBadge ? (
+            <span
+              className="whitespace-nowrap rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] text-terminal-amber sm:text-[11px]"
+              title={view.badgeTitle}
+            >
+              {view.badgeText}
             </span>
           ) : null}
           {data?.job.status === 'error' ? <span className="text-terminal-red">Job failed: {data.job.error}</span> : null}
           {data?.result ? (
-            <span title={`${data.result.requests} Yahoo requests · ${data.result.failed} failed · ${(data.result.runtimeMs / 1000).toFixed(0)}s`}>
+            <span className="min-w-0 break-words" title={`${data.result.requests} Yahoo requests · ${data.result.failed} failed · ${(data.result.runtimeMs / 1000).toFixed(0)}s`}>
               Computed {new Date(data.result.generatedAt).toLocaleString()} ·{' '}
               <span title="Tickers requested from Yahoo (all listed common stocks) · stocks with a bar on the latest day (Advancing/Declining and New High/Low use these) · stocks passing price ≥ $5 and 20-day avg $vol ≥ $5M (the Univ. column; every count and ratio in the table uses these)">
                 {data.result.tickers.toLocaleString('en-US')} fetched
@@ -231,18 +235,18 @@ export function BreadthModule() {
             type="button"
             onClick={() => void recompute()}
             disabled={running}
-            className="rounded border border-terminal-border-bright px-2 py-0.5 text-terminal-fg hover:border-terminal-blue disabled:opacity-50"
+            className="shrink-0 rounded border border-terminal-border-bright px-2 py-0.5 text-terminal-fg hover:border-terminal-blue disabled:opacity-50"
           >
             Force Recompute
           </button>
         </div>
       </div>
       {error ? <div className="px-3 py-1 text-xs text-terminal-red">{error}</div> : null}
-      {!rows.length ? (
+      {view.phase !== 'ready' ? (
         <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-terminal-muted">
-          {running
+          {view.phase === 'building'
             ? `Building breadth from Yahoo daily bars for ${data!.job.total} stocks (one request each). This takes a few minutes.`
-            : data
+            : view.phase === 'empty'
               ? 'No breadth data yet. Use Force Recompute.'
               : 'Loading…'}
         </div>
@@ -279,29 +283,36 @@ export function BreadthModule() {
               </tr>
             </thead>
             <tbody className="font-mono tabular-nums">
-              {rows.map((r) => (
-                <tr key={r.date} className="border-b border-terminal-border/50">
+              {view.rows.map((viewRow) => (
+                <tr key={viewRow.key} className="border-b border-terminal-border/50">
                   <td className="whitespace-nowrap px-1.5 py-0.5 text-terminal-muted">
-                    {r.date}
-                    {r.partial ? (
-                      <span className="ml-1 text-[10px] text-terminal-amber">intraday · as of {r.asOf ? etTime(r.asOf) : '—'}</span>
-                    ) : null}
+                    {viewRow.date}
+                    {viewRow.note ? <span className="ml-1 text-[10px] text-terminal-amber">{viewRow.note}</span> : null}
                   </td>
-                  {COLUMNS.map((c) => {
-                    const tone = c.key === 'universe' ? null : cellTone(c.key, r)
-                    return (
-                      <td key={c.key} className={`whitespace-nowrap px-1.5 py-0.5 text-right ${tone ? TONE_CLASS[tone] : 'text-terminal-fg'}`}>
-                        {(c.key === 'up4' || c.key === 'down4') && typeof r[c.key === 'up4' ? 'up4Price' : 'down4Price'] === 'number' ? (
-                          <>
-                            {r[c.key === 'up4' ? 'up4Price' : 'down4Price']}
-                            <span className="ml-1 opacity-70">({r[c.key]})</span>
-                          </>
-                        ) : (
-                          fmt(r[c.key] as number | null, c.fmt)
-                        )}
+                  {viewRow.placeholder ? (
+                    COLUMNS.map((c) => (
+                      <td key={c.key} className="whitespace-nowrap px-1.5 py-0.5 text-right text-terminal-dim">
+                        —
                       </td>
-                    )
-                  })}
+                    ))
+                  ) : (
+                    COLUMNS.map((c) => {
+                      const r = viewRow.data!
+                      const tone = c.key === 'universe' ? null : cellTone(c.key, r)
+                      return (
+                        <td key={c.key} className={`whitespace-nowrap px-1.5 py-0.5 text-right ${tone ? TONE_CLASS[tone] : 'text-terminal-fg'}`}>
+                          {(c.key === 'up4' || c.key === 'down4') && typeof r[c.key === 'up4' ? 'up4Price' : 'down4Price'] === 'number' ? (
+                            <>
+                              {r[c.key === 'up4' ? 'up4Price' : 'down4Price']}
+                              <span className="ml-1 opacity-70">({r[c.key]})</span>
+                            </>
+                          ) : (
+                            fmt(r[c.key] as number | null, c.fmt)
+                          )}
+                        </td>
+                      )
+                    })
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -311,7 +322,7 @@ export function BreadthModule() {
         </div>
       )}
       <footer className="shrink-0 border-t border-terminal-border px-3 py-1 text-[10px] leading-snug text-terminal-dim">
-        Universe: all US-listed common stocks (Nasdaq Trader lists; Finviz snapshot fallback), price ≥ $5 and 20-day avg $ volume ≥ $5M per day; the Advancing/Declining and New High/Low bars use every listed stock unfiltered. Up/Down 4%: price-only, volume-rule count in brackets. Yahoo daily bars (2y).
+        Universe: all US-listed common stocks (Nasdaq Trader lists; Finviz snapshot fallback), price ≥ $5 and 20-day avg $ volume ≥ $5M per day; the Advancing/Declining and New High/Low bars use every listed stock unfiltered. Up/Down 4%: price-only, volume-rule count in brackets. Yahoo daily bars (2y); completed sessions are kept and shown while today recalculates. Only the current session and any missing day are recomputed.
         Colours: Up/Down 4% strong at ≥ {latest ? scaledThreshold(300, latest.universe) : '—'} (Stockbee's 300 scaled to this universe
         from ~6,000); 5/10-day ratio ≥ 2 green, ≤ 0.5 red; up/down pairs tint the larger side; Up 25% quarter ≤{' '}
         {latest ? scaledThreshold(200, latest.universe) : '—'} red; &gt;50/200dma ≥ 60% green, ≤ 40% red; 10x ATR ≥ 0.5% of universe amber.

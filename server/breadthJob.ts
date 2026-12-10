@@ -17,9 +17,19 @@
  * This job uses its own Yahoo path (default concurrency 8, env
  * BREADTH_CONCURRENCY still overrides, no per-ticker pause) and backs off on
  * HTTP 429 and 5xx bursts. Bars are folded into counters and discarded.
+ * The per-ticker fetch stays 2y: today's counts, 252-bar highs and the 200-day
+ * average still need that history. What changes is the fold. A completed
+ * session is frozen (not partial, and either before today's ET date or
+ * computed at/after 16:05 ET on its own date) and is not accumulated again.
+ * The run counts today plus any date in the window that is missing or still
+ * partial, merges those counts with the frozen rows, and recomputes
+ * ratio5/ratio10. GET /api/breadth returns the cached rows immediately while
+ * that job runs — it does not wait, and it does not invent today's numbers.
+ * POST /api/breadth/recompute?full=1 ignores frozen rows and rebuilds every day.
  *
- *   GET  /api/breadth            latest result + job state (starts a job if nothing is cached)
- *   POST /api/breadth/recompute  force a new run
+ *   GET  /api/breadth                    latest rows + job (history is served while a run is in progress)
+ *   POST /api/breadth/recompute          refresh today and missing days; reuse frozen sessions
+ *   POST /api/breadth/recompute?full=1   recompute every session
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,12 +39,11 @@ import {
   BREADTH_RULES,
   breadthNeedsRefresh,
   chartQuote,
-  finalizeRows,
-  markPartial,
   type BreadthRow,
   type ChartQuote,
   type DayCounts,
 } from '../src/lib/breadth.ts'
+import { mergeBreadthHistory, planBreadthReuse } from '../src/lib/breadthHistory.ts'
 import { sendJson, membershipUniverse } from './pulseShared.ts'
 import { fetchBreadthDailySeries, YahooStatusError } from './yahooClient.ts'
 import { getBreadthSummary } from './breadthSummary.ts'
@@ -208,11 +217,36 @@ export interface BreadthJobState {
   /** HTTP 429 responses seen by this run. */
   http429: number
   error?: string
+  /** This run is recomputing today's ET session (it is not a frozen row). */
+  calculatingToday: boolean
+  /** A run is in progress and cached history is being updated. */
+  updating: boolean
+  /** Frozen sessions copied forward instead of accumulated. */
+  reusedDays: number
+  /** Dates this run is computing (today and any missing or still-partial sessions). */
+  computingDates: string[]
+}
+
+function idleJob(): BreadthJobState {
+  return {
+    status: 'idle',
+    done: 0,
+    total: 0,
+    failed: 0,
+    rate: 0,
+    http429: 0,
+    calculatingToday: false,
+    updating: false,
+    reusedDays: 0,
+    computingDates: [],
+  }
 }
 
 let result: BreadthResult | null = null
-let job: BreadthJobState = { status: 'idle', done: 0, total: 0, failed: 0, rate: 0, http429: 0 }
+let job: BreadthJobState = idleJob()
 let running: Promise<void> | null = null
+/** Test-only defaults (fetch, tickers, clock) merged under each startBreadthJob call. */
+let testHooks: StartBreadthJobOptions | null = null
 
 export function snapshotPath(): string {
   return process.env.BREADTH_SNAPSHOT_PATH
@@ -264,9 +298,34 @@ export interface ComputeBreadthOptions {
   sleep?: SleepFn
   /** Test seam. Production reads Date.now. The backoff gate uses this, not the chart clock. */
   now?: NowFn
+  /**
+   * ET clock for freeze / partial decisions. Defaults to Date.now.
+   * Independent of `now`, which only drives the backoff gate.
+   */
+  clock?: NowFn
+  /** Cached rows from the previous result. Frozen dates are not accumulated. */
+  priorRows?: readonly BreadthRow[]
+  /** `generatedAt` of that previous result, for rows that have no `asOf`. */
+  priorGeneratedAt?: string | null
+  /** Ignore frozen rows and recompute every date in the window. */
+  full?: boolean
+  /** Dates the accumulator actually wrote (frozen dates excluded), ascending. */
+  onComputedDates?: (dates: string[]) => void
 }
 
-/** Run the full computation. `onProgress` is called after each ticker. Never throws per ticker. */
+export interface StartBreadthJobOptions {
+  /** Ignore frozen rows. Set by POST /api/breadth/recompute?full=1. */
+  full?: boolean
+  fetchImpl?: typeof fetch
+  /** Test seam. Production loads the listed-stock universe. */
+  tickers?: readonly string[]
+  clock?: NowFn
+  sleep?: SleepFn
+  now?: NowFn
+  days?: number
+}
+
+/** Run the computation. `onProgress` is called after each ticker. Never throws per ticker. */
 export async function computeBreadth(
   tickers: readonly string[],
   opts: ComputeBreadthOptions = {},
@@ -274,14 +333,19 @@ export async function computeBreadth(
   const started = Date.now()
   const days = opts.days ?? BREADTH_DAYS
   const now = opts.now ?? (() => Date.now())
+  const clock = opts.clock ?? (() => Date.now())
   const wait = opts.sleep ?? sleep
   const gate = createBreadthGate(breadthConcurrency(opts.concurrency), wait, now)
+  const plan = planBreadthReuse(opts.priorRows, clock(), opts.priorGeneratedAt, opts.full === true)
   const acc = new Map<string, DayCounts>()
   const quotes: ChartQuote[] = []
   let done = 0
   let failed = 0
   let requests = 0
   let http429 = 0
+  // Frozen dates are not folded in again. The 2y fetch itself is unchanged:
+  // today's bar, the 252-session high/low and the 200-day average need it.
+  const skip = plan.skip.size > 0 ? plan.skip : undefined
   await Promise.all(
     tickers.map(async (t) => {
       try {
@@ -294,7 +358,7 @@ export async function computeBreadth(
             const series = await fetchBreadthDailySeries(t, '2y', { fetchImpl: opts.fetchImpl })
             gate.noteSuccess()
             // Ratios need 10 extra sessions beyond the rows kept.
-            accumulateStock(series.bars, days + 10, acc)
+            accumulateStock(series.bars, days + 10, acc, skip)
             const q = chartQuote(t, series)
             if (q) quotes.push(q)
             return
@@ -322,18 +386,22 @@ export async function computeBreadth(
       }
     }),
   )
-  // Drop partial dates (e.g. a ticker list straddling a holiday) with < 50% of the max universe.
-  const maxU = Math.max(0, ...[...acc.values()].map((r) => r.universe))
-  const nowMs = Date.now()
+  const produced = [...acc.keys()].sort()
+  opts.onComputedDates?.(produced)
+  const finishedAt = clock()
+  // Fresh dates under half the max fresh universe are dropped inside the merge.
+  // Frozen rows are exempt so a short today cannot erase completed history.
+  const rows = mergeBreadthHistory(acc, plan.frozen, days, finishedAt)
+  console.log(`breadth: reused ${plan.reusedDays} completed days, computed ${produced.length} (${produced.join(', ')})`)
   return {
     version: 1,
-    generatedAt: new Date(nowMs).toISOString(),
+    generatedAt: new Date(finishedAt).toISOString(),
     runtimeMs: Date.now() - started,
     requests,
     tickers: tickers.length,
     failed,
     rules: BREADTH_RULES,
-    rows: markPartial(finalizeRows(acc, days, Math.ceil(maxU * 0.5)), nowMs),
+    rows,
     quotes: quotes.sort((a, b) => a.ticker.localeCompare(b.ticker)),
     source: 'yahoo',
   }
@@ -344,27 +412,73 @@ export function isBreadthRunning(): boolean {
   return running != null
 }
 
-export function startBreadthJob(): BreadthJobState {
+/** Test seam. Clears the in-memory result so the next read reloads the cache. */
+export function resetBreadthMemory(): void {
+  result = null
+  running = null
+  job = idleJob()
+}
+
+/** Test seam. Production leaves this null. Explicit startBreadthJob options win. */
+export function setBreadthJobTestHooks(hooks: StartBreadthJobOptions | null): void {
+  testHooks = hooks
+}
+
+async function resolveUniverse(opts: StartBreadthJobOptions): Promise<{
+  tickers: string[]
+  source?: UniverseSource
+  error?: string
+}> {
+  if (opts.tickers) return { tickers: [...opts.tickers] }
+  const loaded = await loadBreadthUniverse(() => membershipUniverse().tickers)
+  return { tickers: loaded.tickers, source: loaded.source, ...(loaded.error ? { error: loaded.error } : {}) }
+}
+
+export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJobState {
   if (running) return job
-  job = { status: 'running', startedAt: new Date().toISOString(), done: 0, total: 0, failed: 0, rate: 0, http429: 0 }
-  let universe: Awaited<ReturnType<typeof loadBreadthUniverse>> | null = null
-  running = loadBreadthUniverse(() => membershipUniverse().tickers)
-    .then((u) => {
-      universe = u
-      job = { ...job, total: u.tickers.length }
-      return computeBreadth(u.tickers, {
+  const opts: StartBreadthJobOptions = { ...(testHooks ?? {}), ...explicit }
+  if (!result) result = loadBestCached()
+  const clock = opts.clock ?? (() => Date.now())
+  const plannedAt = clock()
+  const plan = planBreadthReuse(result?.rows, plannedAt, result?.generatedAt, opts.full === true)
+  const prior = result
+  job = {
+    status: 'running',
+    startedAt: new Date(plannedAt).toISOString(),
+    done: 0,
+    total: opts.tickers?.length ?? 0,
+    failed: 0,
+    rate: 0,
+    http429: 0,
+    calculatingToday: plan.calculatingToday,
+    updating: true,
+    reusedDays: plan.reusedDays,
+    computingDates: [...plan.computingDates],
+  }
+  running = resolveUniverse(opts)
+    .then((universe) => {
+      job = { ...job, total: universe.tickers.length }
+      return computeBreadth(universe.tickers, {
+        days: opts.days,
+        fetchImpl: opts.fetchImpl,
+        sleep: opts.sleep,
+        now: opts.now,
+        clock,
+        priorRows: prior?.rows,
+        priorGeneratedAt: prior?.generatedAt,
+        full: opts.full === true,
         onProgress: (done, failed, http429) => {
           const startedMs = job.startedAt ? Date.parse(job.startedAt) : Date.now()
           const elapsed = Math.max(1, Date.now() - startedMs)
           job = { ...job, done, failed, http429, rate: tickersPerSecond(done, elapsed) }
         },
-      })
+      }).then((computed) => ({ computed, universe }))
     })
-    .then((computed) => {
+    .then(({ computed, universe }) => {
       const r: BreadthResult = {
         ...computed,
-        universeSource: universe?.source,
-        ...(universe?.error ? { universeError: universe.error } : {}),
+        ...(universe.source ? { universeSource: universe.source } : {}),
+        ...(universe.error ? { universeError: universe.error } : {}),
       }
       result = r
       try {
@@ -373,13 +487,30 @@ export function startBreadthJob(): BreadthJobState {
         console.warn(`breadth cache write failed: ${err instanceof Error ? err.message : err}`)
       }
       const rate = tickersPerSecond(r.tickers, Math.max(1, r.runtimeMs))
-      job = { status: 'idle', done: job.done, total: job.total, failed: job.failed, http429: job.http429, rate }
+      job = {
+        status: 'idle',
+        done: job.done,
+        total: job.total,
+        failed: job.failed,
+        http429: job.http429,
+        rate,
+        calculatingToday: false,
+        updating: false,
+        reusedDays: plan.reusedDays,
+        computingDates: [],
+      }
       console.log(
         `breadth: ${r.rows.length} rows, universe ${r.tickers} (${r.universeSource}), ${r.requests} requests, ${r.failed} failed, ${job.http429} http429, ${rate}/s, ${r.runtimeMs}ms`,
       )
     })
     .catch((err: unknown) => {
-      job = { ...job, status: 'error', error: err instanceof Error ? err.message : 'breadth job failed' }
+      job = {
+        ...job,
+        status: 'error',
+        error: err instanceof Error ? err.message : 'breadth job failed',
+        calculatingToday: false,
+        updating: false,
+      }
     })
     .finally(() => {
       running = null
@@ -428,6 +559,26 @@ export function getBreadthQuotes(): { generatedAt: string; quotes: Map<string, C
 
 type MiniReq = { url?: string; method?: string }
 
+/**
+ * API payload. Quotes stay off the wire. While today is being recalculated,
+ * an existing today row is copied with `stale: true` — the cached row is not
+ * mutated and no today row is invented when history does not have one yet.
+ */
+function toPublicResult(value: BreadthResult | null, state: BreadthJobState): Omit<BreadthResult, 'quotes'> | null {
+  if (!value) return null
+  const { quotes: _quotes, ...light } = value
+  if (state.status !== 'running' || !state.calculatingToday || state.computingDates.length === 0) return light
+  let today = state.computingDates[0]!
+  for (const date of state.computingDates) if (date > today) today = date
+  let marked = false
+  const rows = light.rows.map((row) => {
+    if (row.date !== today) return row
+    marked = true
+    return { ...row, stale: true }
+  })
+  return marked ? { ...light, rows } : light
+}
+
 export function createBreadthMiddleware() {
   return async function breadthMiddleware(req: MiniReq, res: Parameters<typeof sendJson>[0], next: () => void) {
     const url = new URL(req.url ?? '/', 'http://localhost')
@@ -435,8 +586,7 @@ export function createBreadthMiddleware() {
     if (pathname === '/api/breadth') {
       const body = getBreadth()
       maybeRefreshBreadth()
-      const { quotes: _quotes, ...light } = body.result ?? {}
-      sendJson(res, 200, { result: body.result ? light : null, job })
+      sendJson(res, 200, { result: toPublicResult(body.result, job), job })
       return
     }
     if (pathname === '/api/breadth/summary') {
@@ -455,9 +605,9 @@ export function createBreadthMiddleware() {
         return
       }
       if (!result) result = loadBestCached()
-      const started = startBreadthJob()
-      const { quotes: _q, ...light } = result ?? {}
-      sendJson(res, 202, { result: result ? light : null, job: started })
+      const full = url.searchParams.get('full') === '1'
+      const started = startBreadthJob({ full })
+      sendJson(res, 202, { result: toPublicResult(result, started), job: started })
       return
     }
     next()
