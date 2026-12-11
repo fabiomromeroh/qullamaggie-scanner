@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
+import { useUserWatchlist } from '../../hooks/useUserWatchlist'
 import type { EtfListId } from '../../lib/etfLists'
 import { fmtPrice } from '../../lib/pulseFormat'
 import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import { TickerLink } from '../TickerModal'
+import { WatchlistPinButton } from '../WatchlistPinButton'
 import { SortableTable, type Column } from './SortableTable'
 
 const LIST_NOTE: Partial<Record<EtfListId, string>> = {
@@ -39,6 +41,7 @@ interface Holdings {
 
 function HoldingsPanel({ ticker }: { ticker: string }) {
   const { data, error, loading } = useJson<Holdings>(`/api/pulse/holdings/${encodeURIComponent(ticker)}`)
+  const watchlist = useUserWatchlist()
   const holdings = data?.holdings
   const list = useMemo(
     () => normalizeTickerList((holdings ?? []).map((h) => h.symbol).filter((s): s is string => Boolean(s))),
@@ -61,7 +64,15 @@ function HoldingsPanel({ ticker }: { ticker: string }) {
       <div className="mb-1 text-[10px] uppercase tracking-wide text-terminal-dim">Top holdings (Yahoo)</div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
         {holdings.map((h, i) => (
-          <span key={`${h.symbol ?? h.name}-${i}`} className="inline-flex items-baseline gap-1">
+          <span key={`${h.symbol ?? h.name}-${i}`} className="inline-flex items-center gap-1">
+            {h.symbol ? (
+              <WatchlistPinButton
+                ticker={h.symbol}
+                isPinned={watchlist.isPinned}
+                isOnWatchlist={watchlist.isOnWatchlist}
+                onTogglePin={watchlist.toggle}
+              />
+            ) : null}
             {h.symbol ? <TickerLink ticker={h.symbol} name={h.name} list={list} names={names} /> : null}
             <span className="max-w-48 truncate text-terminal-muted">{h.name}</span>
             <span className="font-mono text-terminal-fg">{h.weightPct.toFixed(2)}%</span>
@@ -72,19 +83,32 @@ function HoldingsPanel({ ticker }: { ticker: string }) {
   )
 }
 
+function EtfTickerCell({ row, rows }: { row: EtfRow; rows: readonly EtfRow[] }) {
+  const watchlist = useUserWatchlist()
+  return (
+    <span className="inline-flex items-center gap-0.5" onClick={(event) => event.stopPropagation()}>
+      <WatchlistPinButton
+        ticker={row.ticker}
+        isPinned={watchlist.isPinned}
+        isOnWatchlist={watchlist.isOnWatchlist}
+        onTogglePin={watchlist.toggle}
+      />
+      <TickerLink
+        ticker={row.ticker}
+        name={row.name}
+        list={normalizeTickerList(rows.map((item) => item.ticker))}
+        names={tickerNamesMap(rows)}
+      />
+    </span>
+  )
+}
+
 const ETF_COLUMNS: Column<EtfRow>[] = [
   {
     key: 'ticker',
     label: 'Ticker',
     text: (r) => r.ticker,
-    render: (r, ctx) => (
-      <TickerLink
-        ticker={r.ticker}
-        name={r.name}
-        list={normalizeTickerList(ctx.rows.map((row) => row.ticker))}
-        names={tickerNamesMap(ctx.rows)}
-      />
-    ),
+    render: (r, ctx) => <EtfTickerCell row={r} rows={ctx.rows} />,
   },
   {
     key: 'name',

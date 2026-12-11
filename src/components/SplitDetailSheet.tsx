@@ -1,27 +1,41 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 import { useSplitLayout } from '../hooks/useSplitLayout'
+import { DEFAULT_LIQUIDITY_FILTERS, type LiquidityFilters } from '../lib/liquidityFilters'
 import {
   escClosesSheet,
   formatNarrowRow,
   isTypingTarget,
   narrowListShowsRvol,
 } from '../lib/splitLayout'
-import { stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
-import type { LiquidityFilters } from '../lib/liquidityFilters'
-import type { IdeaFilters, TradingIdea } from '../types'
+import { normalizeTickerList, stepTickerIndex, tickerListPosition } from '../lib/tickerListNav'
 import type { IdeaGroupRank } from '../lib/groupPeriod'
+import { DEFAULT_FILTERS, type IdeaFilters, type TradingIdea } from '../types'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
 import { DetailDrawer } from './DetailDrawer'
 import { ResizeHandle } from './ResizeHandle'
 import { ThemeBadges } from './ThemeBadges'
+import { WatchlistPinButton } from './WatchlistPinButton'
 
 const DailyChartPanel = lazy(() => import('./DailyChartPanel'))
 
 interface Props {
-  idea: TradingIdea
+  /** Null while metrics are loading or unavailable. Never pass invented numbers. */
+  idea: TradingIdea | null
   /** Ideas in the order currently shown in the results table. */
   ideas: readonly TradingIdea[]
+  /**
+   * Narrow scan-results list. Scanner leaves this on.
+   * Market Pulse passes false: there is no scan list, only optional prev/next.
+   */
+  scanList?: boolean
+  /** Prev/next order when `scanList` is false (a pulse member list). */
+  navTickers?: readonly string[]
+  /** Header ticker while `idea` is null. */
+  pendingTicker?: string
+  pendingName?: string
+  /** Ignored when `idea` is set. */
+  detailStatus?: 'loading' | 'unavailable'
   onSelectTicker: (ticker: string) => void
   onClose: () => void
   source?: 'live' | 'demo'
@@ -30,9 +44,9 @@ interface Props {
   /** Selected idea's group rank on the Leading groups period. */
   groupRank?: IdeaGroupRank | null
   /** IdeaFilters currently applied to the visible table (scan or group view). */
-  filters: IdeaFilters
+  filters?: IdeaFilters
   /** Shared liquidity toggles the table uses. */
-  liquidity: LiquidityFilters
+  liquidity?: LiquidityFilters
 }
 
 function cssEscape(value: string): string {
@@ -49,42 +63,65 @@ function visibleIdeaRow(ticker: string): HTMLElement | null {
   return null
 }
 
+/** Several sheets can be mounted (scanner stays up under Market Pulse). */
+let mobileDetailSheets = 0
+
+function syncMobileDetailLock(narrow: boolean): void {
+  const locked = narrow && mobileDetailSheets > 0
+  document.documentElement.classList.toggle('qm-detail-open', locked)
+  document.body.classList.toggle('qm-detail-open', locked)
+}
+
 export function SplitDetailSheet({
   idea,
   ideas,
+  scanList = true,
+  navTickers,
+  pendingTicker,
+  pendingName,
+  detailStatus,
   onSelectTicker,
   onClose,
   source = 'live',
   isPinned,
   onTogglePin,
   groupRank,
-  filters,
-  liquidity,
+  filters = DEFAULT_FILTERS,
+  liquidity = DEFAULT_LIQUIDITY_FILTERS,
 }: Props) {
   const [listOpen, setListOpen] = useState(true)
-  const { list, panel, resizeList, resizeDivider } = useSplitLayout(listOpen)
-  const tickers = useMemo(() => ideas.map((row) => row.ticker), [ideas])
+  const listShown = scanList && listOpen
+  const { list, panel, resizeList, resizeDivider } = useSplitLayout(listShown)
+  const displayTicker = idea?.ticker ?? pendingTicker ?? ''
+  const displayName = idea?.name ?? pendingName ?? ''
+  const tickers = useMemo(() => {
+    if (scanList) return ideas.map((row) => row.ticker)
+    const fromNav = normalizeTickerList(navTickers)
+    if (fromNav.length) return fromNav
+    const one = displayTicker.trim().toUpperCase()
+    return one ? [one] : []
+  }, [scanList, ideas, navTickers, displayTicker])
   const showRvol = narrowListShowsRvol(list)
 
   const tickersRef = useRef(tickers)
-  const tickerRef = useRef(idea.ticker)
+  const tickerRef = useRef(displayTicker)
   const onCloseRef = useRef(onClose)
   const onSelectRef = useRef(onSelectTicker)
   const selectedRowRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     tickersRef.current = tickers
-    tickerRef.current = idea.ticker
+    tickerRef.current = displayTicker
     onCloseRef.current = onClose
     onSelectRef.current = onSelectTicker
-  }, [tickers, idea.ticker, onClose, onSelectTicker])
+  }, [tickers, displayTicker, onClose, onSelectTicker])
 
   useEffect(() => {
     selectedRowRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [idea.ticker, listOpen])
+  }, [displayTicker, listShown])
 
   const close = () => {
-    const ticker = idea.ticker
+    const ticker = displayTicker
     onClose()
     requestAnimationFrame(() => {
       visibleIdeaRow(ticker)?.focus()
@@ -128,25 +165,22 @@ export function SplitDetailSheet({
   }, [])
 
   useEffect(() => {
-    const root = document.documentElement
-    const body = document.body
+    mobileDetailSheets += 1
     const mq = window.matchMedia('(max-width: 1023px)')
-    const apply = () => {
-      const locked = mq.matches
-      root.classList.toggle('qm-detail-open', locked)
-      body.classList.toggle('qm-detail-open', locked)
-    }
+    const apply = () => syncMobileDetailLock(mq.matches)
     apply()
     mq.addEventListener('change', apply)
     return () => {
+      mobileDetailSheets = Math.max(0, mobileDetailSheets - 1)
       mq.removeEventListener('change', apply)
-      root.classList.remove('qm-detail-open')
-      body.classList.remove('qm-detail-open')
+      syncMobileDetailLock(mq.matches)
     }
   }, [])
 
-  const position = tickerListPosition(tickers, idea.ticker)
-  const arrowsClass = listOpen ? 'lg:hidden' : ''
+  const position = tickerListPosition(tickers, displayTicker)
+  const arrowsClass = listShown ? 'lg:hidden' : ''
+  const metricsNote =
+    detailStatus === 'unavailable' ? 'Metrics unavailable' : 'Loading metrics…'
 
   return (
     <aside
@@ -157,7 +191,7 @@ export function SplitDetailSheet({
       }}
       role="dialog"
       aria-modal="false"
-      aria-label={`${idea.ticker} chart and details`}
+      aria-label={`${displayTicker} chart and details`}
     >
       <div className="flex w-full min-w-0 flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
         <div className="flex min-w-0 flex-1 flex-col lg:min-h-0">
@@ -172,7 +206,7 @@ export function SplitDetailSheet({
                       disabled={position.index <= 0}
                       className={`rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30 ${arrowsClass}`}
                       onClick={() => {
-                        const idx = stepTickerIndex(tickers, idea.ticker, -1)
+                        const idx = stepTickerIndex(tickers, displayTicker, -1)
                         if (idx < 0) return
                         const next = tickers[idx]
                         if (next) onSelectTicker(next)
@@ -186,7 +220,7 @@ export function SplitDetailSheet({
                       disabled={position.index >= tickers.length - 1}
                       className={`rounded px-1 py-0.5 text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg disabled:opacity-30 ${arrowsClass}`}
                       onClick={() => {
-                        const idx = stepTickerIndex(tickers, idea.ticker, 1)
+                        const idx = stepTickerIndex(tickers, displayTicker, 1)
                         if (idx < 0) return
                         const next = tickers[idx]
                         if (next) onSelectTicker(next)
@@ -197,33 +231,39 @@ export function SplitDetailSheet({
                   </>
                 ) : null}
                 <div className="truncate font-mono text-base font-bold text-terminal-fg">
-                  {idea.ticker}
+                  {displayTicker}
                 </div>
                 {tickers.length > 1 && position.index >= 0 ? (
                   <span className="shrink-0 font-mono text-[11px] text-terminal-dim">
                     {position.index + 1} / {tickers.length}
                   </span>
                 ) : null}
-                <span className="shrink-0 font-mono text-sm text-terminal-fg lg:hidden">
-                  {fmtPrice(idea.price)}
-                </span>
-                <span className={`shrink-0 font-mono text-sm lg:hidden ${pctClass(idea.dayPct)}`}>
-                  {fmtPct(idea.dayPct)}
-                </span>
+                {idea ? (
+                  <span className="shrink-0 font-mono text-sm text-terminal-fg lg:hidden">
+                    {fmtPrice(idea.price)}
+                  </span>
+                ) : null}
+                {idea ? (
+                  <span className={`shrink-0 font-mono text-sm lg:hidden ${pctClass(idea.dayPct)}`}>
+                    {fmtPct(idea.dayPct)}
+                  </span>
+                ) : null}
               </div>
-              <div className="truncate text-xs text-terminal-muted">{idea.name}</div>
-              <ThemeBadges themes={idea.themes} subthemes={idea.subthemes} />
+              <div className="truncate text-xs text-terminal-muted">{displayName}</div>
+              {idea ? <ThemeBadges themes={idea.themes} subthemes={idea.subthemes} /> : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                className="hidden min-h-11 min-w-11 items-center justify-center rounded text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg lg:inline-flex"
-                aria-pressed={listOpen}
-                aria-label={listOpen ? 'Hide ticker list' : 'Show ticker list'}
-                onClick={() => setListOpen((open) => !open)}
-              >
-                {listOpen ? <PanelLeftClose className="h-5 w-5" /> : <PanelLeftOpen className="h-5 w-5" />}
-              </button>
+              {scanList ? (
+                <button
+                  type="button"
+                  className="hidden min-h-11 min-w-11 items-center justify-center rounded text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg lg:inline-flex"
+                  aria-pressed={listOpen}
+                  aria-label={listOpen ? 'Hide ticker list' : 'Show ticker list'}
+                  onClick={() => setListOpen((open) => !open)}
+                >
+                  {listOpen ? <PanelLeftClose className="h-5 w-5" /> : <PanelLeftOpen className="h-5 w-5" />}
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded text-terminal-dim hover:bg-terminal-elevated hover:text-terminal-fg"
@@ -236,10 +276,10 @@ export function SplitDetailSheet({
           </header>
 
           <div className="qm-split-body">
-            {listOpen ? (
+            {listShown ? (
               <div className="qm-split-list" role="listbox" aria-label="Scan results">
                 {ideas.map((row) => {
-                  const selected = row.ticker === idea.ticker
+                  const selected = row.ticker === displayTicker
                   const text = formatNarrowRow(row, showRvol)
                   return (
                     <button
@@ -273,24 +313,30 @@ export function SplitDetailSheet({
                 })}
               </div>
             ) : null}
-            {listOpen ? (
+            {listShown ? (
               <ResizeHandle variant="panel" label="Resize ticker list" onDelta={resizeList} />
             ) : null}
             <div className="qm-split-chart">
-              <Suspense
-                fallback={
-                  <div className="flex h-full min-h-[280px] flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-muted">
-                    Loading chart…
-                  </div>
-                }
-              >
-                <DailyChartPanel
-                  symbol={idea.ticker}
-                  name={idea.name}
-                  price={idea.price}
-                  dayPct={idea.dayPct}
-                />
-              </Suspense>
+              {displayTicker ? (
+                <Suspense
+                  fallback={
+                    <div className="flex h-full min-h-[280px] flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-muted">
+                      Loading chart…
+                    </div>
+                  }
+                >
+                  <DailyChartPanel
+                    symbol={displayTicker}
+                    name={displayName || undefined}
+                    price={idea ? idea.price : null}
+                    dayPct={idea ? idea.dayPct : null}
+                  />
+                </Suspense>
+              ) : (
+                <div className="flex h-full min-h-[280px] flex-1 items-center justify-center bg-terminal-bg text-sm text-terminal-muted">
+                  Loading chart…
+                </div>
+              )}
             </div>
             <ResizeHandle
               variant="panel"
@@ -298,15 +344,29 @@ export function SplitDetailSheet({
               onDelta={resizeDivider}
             />
             <div className="qm-split-panel">
-              <DetailDrawer
-                idea={idea}
-                source={source}
-                isPinned={isPinned?.(idea.ticker) ?? false}
-                onTogglePin={onTogglePin ? () => onTogglePin(idea.ticker) : undefined}
-                groupRank={groupRank}
-                filters={filters}
-                liquidity={liquidity}
-              />
+              {idea ? (
+                <DetailDrawer
+                  idea={idea}
+                  source={source}
+                  isPinned={isPinned?.(idea.ticker) ?? false}
+                  onTogglePin={onTogglePin ? () => onTogglePin(idea.ticker) : undefined}
+                  groupRank={groupRank}
+                  filters={filters}
+                  liquidity={liquidity}
+                />
+              ) : (
+                <div className="flex flex-col gap-3 bg-terminal-panel px-4 py-4" aria-busy={detailStatus !== 'unavailable'}>
+                  <p className="text-sm text-terminal-muted">{metricsNote}</p>
+                  {displayTicker ? (
+                    <WatchlistPinButton
+                      ticker={displayTicker}
+                      isPinned={isPinned}
+                      isOnWatchlist={isPinned}
+                      onTogglePin={onTogglePin}
+                    />
+                  ) : null}
+                </div>
+              )}
             </div>
           </div>
         </div>
