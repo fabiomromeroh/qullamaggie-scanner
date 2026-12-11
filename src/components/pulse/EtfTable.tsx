@@ -10,6 +10,11 @@ import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import { TickerLink } from '../TickerModal'
 import { SortableTable, type Column } from './SortableTable'
 
+const LIST_NOTE: Partial<Record<EtfListId, string>> = {
+  group: 'Industry / group ETFs',
+  themeetfs: 'Thematic ETFs',
+}
+
 export interface EtfRow {
   ticker: string
   name: string
@@ -132,6 +137,7 @@ export function EtfTable({ list }: { list: EtfListId }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex w-0 min-w-full shrink-0 flex-wrap items-center gap-3 px-2 py-1 text-[10px] text-terminal-dim">
+        {LIST_NOTE[list] ? <span>{LIST_NOTE[list]}</span> : null}
         <span>
           Yahoo daily bars · windows in sessions (W 5, M 21, 3M 63, 6M 126, Y 252) · YTD from last close of prior year
         </span>

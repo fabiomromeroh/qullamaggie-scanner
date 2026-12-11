@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ThemesResponse } from '../lib/themePerformance'
 import type { GroupPeriod } from '../types'
 
@@ -9,13 +9,23 @@ const ERROR_MS = 15_000
 /**
  * Poll `GET /api/market/themes`. While the server is still filling member
  * returns, poll every few seconds. Otherwise match the groups panel cadence.
+ * `reload` fetches immediately and restarts that cadence. Callers that ignore
+ * it (Leading Themes) keep the previous poll behaviour.
  */
 export function useThemePerformance(period: GroupPeriod, enabled: boolean) {
   const [data, setData] = useState<ThemesResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fetchedKey, setFetchedKey] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [reloadNonce, setReloadNonce] = useState(0)
   const requestKey = enabled ? period : null
-  const loading = requestKey != null && fetchedKey !== requestKey
+  const loading = (requestKey != null && fetchedKey !== requestKey) || (enabled && refreshing)
+
+  const reload = useCallback(() => {
+    if (!enabled) return
+    setRefreshing(true)
+    setReloadNonce((n) => n + 1)
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled) return
@@ -47,6 +57,8 @@ export function useThemePerformance(period: GroupPeriod, enabled: boolean) {
         setError(err instanceof Error ? err.message : 'themes request failed')
         setFetchedKey(period)
         timer = setTimeout(() => void load(), ERROR_MS)
+      } finally {
+        if (!cancelled) setRefreshing(false)
       }
     }
 
@@ -55,11 +67,12 @@ export function useThemePerformance(period: GroupPeriod, enabled: boolean) {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [period, enabled])
+  }, [period, enabled, reloadNonce])
 
   return {
     data: data?.period === period ? data : null,
     loading,
     error: fetchedKey === requestKey ? error : null,
+    reload,
   }
 }

@@ -29,7 +29,7 @@ export interface MembershipFootnoteInput {
 }
 
 /**
- * Theme Tracker member line. Counts reflect the client-side liquidity toggles
+ * Expanded member line on Market Pulse. Counts reflect the client-side liquidity toggles
  * (Price > $5, Avg vol > 100K, $Vol > $20M), not a hard-coded rebuild filter.
  */
 export function membershipFilterFootnote(input: MembershipFootnoteInput): string {

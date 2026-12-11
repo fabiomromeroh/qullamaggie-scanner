@@ -1,11 +1,13 @@
 /**
  * Market Pulse API.
- *   GET /api/pulse/etfs?list=group|sectors|equal|country  ETF performance rows (Yahoo daily bars)
+ *   GET /api/pulse/etfs?list=group|themeetfs|sectors|equal|country  ETF performance rows (Yahoo daily bars)
  *   GET /api/pulse/tape                                     index ETFs + top gainers/losers
- *   GET /api/pulse/group-members/:slug                       membership-snapshot members + quotes
+ *   GET /api/pulse/group-members/:slug                       industry-group members + quotes
+ *   GET /api/pulse/theme-members/:slug                       Finviz theme members + quotes
  *   GET /api/pulse/themes/catalog                            Finviz Theme / Sub-theme catalog from the snapshot
  *   GET /api/pulse/themes/ticker/:symbol                     one ticker's theme / sub-theme slugs
  * Groups themselves come from the scanner's GET /api/groups (Finviz), not from here.
+ * Theme performance comes from GET /api/market/themes (median member return).
  */
 import { ETF_LISTS, isEtfListId, TAPE_INDEXES, type EtfListId } from '../src/lib/etfLists.ts'
 import { computePerfRow, pickMovers, type MoverInput, type PerfRow } from '../src/lib/perfWindows.ts'
@@ -186,6 +188,7 @@ async function memberChartQuotes(tickers: readonly string[]): Promise<{ rows: Ma
         const last = s.bars[s.bars.length - 1]
         rows.set(t, {
           ticker: t,
+          company: s.name,
           price: s.price,
           changePct: s.prevClose > 0 ? (s.price / s.prevClose - 1) * 100 : undefined,
           volume: last?.v,
@@ -201,7 +204,7 @@ async function memberChartQuotes(tickers: readonly string[]): Promise<{ rows: Ma
 
 const membersMemo = ttlMemo<BatchQuote[]>(5 * 60 * 1000)
 
-export async function getGroupMembers(slug: string): Promise<{
+export interface MemberListBody {
   slug: string
   name: string
   generatedAt: string
@@ -211,20 +214,26 @@ export async function getGroupMembers(slug: string): Promise<{
   totalMembers: number
   quotesSource?: string
   quotesError?: string
-} | null> {
-  const loaded = loadMembershipSnapshot()
-  if (!loaded.ok) throw new Error(loaded.error)
-  const group = loaded.snapshot.groups[slug]
-  if (!group) return null
+}
+
+/**
+ * Yahoo batch quotes, then breadth chart quotes, then per-ticker charts.
+ * `cacheKey` must distinguish industry groups from themes that share a slug.
+ */
+async function loadQuotedMembers(
+  cacheKey: string,
+  tickers: readonly string[],
+  companies?: Record<string, string>,
+): Promise<Pick<MemberListBody, 'members' | 'totalMembers' | 'quotesSource' | 'quotesError'>> {
   let quotes: BatchQuote[] = []
   let quotesError: string | undefined
   let quotesSource = 'Yahoo quotes'
   let chartRows: Map<string, GroupMemberRow> | null = null
   try {
-    quotes = await membersMemo(slug, () => getBatchQuotes(group.tickers))
+    quotes = await membersMemo(cacheKey, () => getBatchQuotes(tickers))
   } catch (err) {
     try {
-      const fb = await memberChartQuotes(group.tickers)
+      const fb = await memberChartQuotes(tickers)
       chartRows = fb.rows
       quotesSource = fb.source
     } catch {
@@ -232,13 +241,13 @@ export async function getGroupMembers(slug: string): Promise<{
     }
   }
   const bySym = new Map(quotes.map((q) => [q.symbol, q]))
-  const rows: GroupMemberRow[] = group.tickers.map((t) => {
+  const rows: GroupMemberRow[] = tickers.map((t) => {
     const q = bySym.get(t)
     const c = chartRows?.get(t)
-    if (c) return { ...c, company: group.companies?.[t] }
+    if (c) return { ...c, company: companies?.[t] ?? c.company }
     return {
       ticker: t,
-      company: group.companies?.[t] ?? q?.name,
+      company: companies?.[t] ?? q?.name,
       ...(q
         ? { price: q.price, changePct: q.changePct, volume: q.volume, avgVolume: q.avgVolume, marketCap: q.marketCap }
         : {}),
@@ -257,14 +266,41 @@ export async function getGroupMembers(slug: string): Promise<{
   // known; the UI liquidity toggles filter the list. Unknown values stay blank.
   const enriched = enrichMembersWithLiquidity(rows, dollarQuotes)
   return {
-    slug,
-    name: group.name,
-    generatedAt: loaded.snapshot.generatedAt,
-    filters: loaded.snapshot.filters,
     members: attachThemes(enriched.members),
     totalMembers: enriched.totalMembers,
     quotesSource,
     ...(quotesError ? { quotesError } : {}),
+  }
+}
+
+export async function getGroupMembers(slug: string): Promise<MemberListBody | null> {
+  const loaded = loadMembershipSnapshot()
+  if (!loaded.ok) throw new Error(loaded.error)
+  const group = loaded.snapshot.groups[slug]
+  if (!group) return null
+  const quoted = await loadQuotedMembers(`group:${slug}`, group.tickers, group.companies)
+  return {
+    slug,
+    name: group.name,
+    generatedAt: loaded.snapshot.generatedAt,
+    filters: loaded.snapshot.filters,
+    ...quoted,
+  }
+}
+
+/** Theme membership from `finviz-theme-members.json`. Same quote path as {@link getGroupMembers}. */
+export async function getThemeMembers(slug: string): Promise<MemberListBody | null> {
+  const loaded = loadThemeSnapshot()
+  if (!loaded.ok) throw new Error(loaded.error)
+  const theme = loaded.snapshot.themes[slug]
+  if (!theme) return null
+  const quoted = await loadQuotedMembers(`theme:${slug}`, theme.tickers)
+  return {
+    slug,
+    name: theme.name,
+    generatedAt: loaded.snapshot.generatedAt,
+    filters: loaded.snapshot.filters,
+    ...quoted,
   }
 }
 
@@ -314,7 +350,7 @@ export function createPulseMiddleware() {
       if (pathname === '/api/pulse/etfs') {
         const list = url.searchParams.get('list') ?? ''
         if (!isEtfListId(list)) {
-          sendJson(res, 400, { error: 'list must be one of group, sectors, equal, country' })
+          sendJson(res, 400, { error: `list must be one of ${Object.keys(ETF_LISTS).join(', ')}` })
           return
         }
         sendJson(res, 200, await getEtfList(list))
@@ -328,6 +364,13 @@ export function createPulseMiddleware() {
       if (m) {
         const body = await getGroupMembers(m[1]!.toLowerCase())
         if (!body) sendJson(res, 404, { error: 'Unknown group' })
+        else sendJson(res, 200, body)
+        return
+      }
+      const tm = pathname.match(/^\/api\/pulse\/theme-members\/([a-z0-9]+)$/i)
+      if (tm) {
+        const body = await getThemeMembers(tm[1]!.toLowerCase())
+        if (!body) sendJson(res, 404, { error: 'Unknown theme' })
         else sendJson(res, 200, body)
         return
       }

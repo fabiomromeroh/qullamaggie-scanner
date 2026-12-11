@@ -77,6 +77,21 @@ body.qm-resizing * {
   user-select: none !important;
 }
 
+/* Inactive Market Pulse sort hint: hidden until hover/focus when the device can hover,
+   always faintly visible on touch (no hover). The glyph stays in the layout either way. */
+.pulse-sort-hint {
+  opacity: 0.45;
+}
+@media (hover: hover) {
+  .pulse-sort-hint {
+    opacity: 0;
+  }
+  button:hover > .pulse-sort-hint,
+  button:focus-visible > .pulse-sort-hint {
+    opacity: 0.55;
+  }
+}
+
 /* --- Resize handles (desktop only; parent also toggles visibility) --- */
 .qm-resize-handle {
   touch-action: none;
