@@ -2,15 +2,22 @@
  * Qullamaggie scanner watchlist sync worker.
  *
  * Bindings (configured on Cloudflare, never committed):
- *   WATCHLIST  KV namespace holding one key, "watchlist"
+ *   WATCHLIST  KV namespace. Keys: "watchlist", "scan-snapshot:groups", "scan-snapshot:themes"
  *   SYNC_TOKEN secret: the Bearer token the scanner server presents
  *
  *   GET  /watchlist  -> { tickers: string[], updatedAt: string | null }
  *   PUT  /watchlist  body { tickers: string[] } -> same shape (updatedAt = now)
+ *
+ *   GET  /scan-snapshot?source=groups|themes -> stored scan cache JSON, or 404
+ *   PUT  /scan-snapshot?source=groups|themes -> { ok, source, bytes, savedAt }
+ *        Body is the raw scan payload (up to 10 MB). Rejected with 413 above that.
+ *        Same Bearer auth as /watchlist. No extra bindings.
  */
 const KEY = 'watchlist'
 const CAP = 200
 const SYMBOL_RE = /^[A-Z]{1,5}(?:[.-][A-Z]{1,2})?$/
+export const SCAN_SNAPSHOT_MAX_BYTES = 10 * 1024 * 1024
+const SNAPSHOT_SOURCES = new Set(['groups', 'themes'])
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -46,36 +53,79 @@ function clean(raw) {
   return out
 }
 
+function byteLength(text) {
+  return new TextEncoder().encode(text).length
+}
+
+function snapshotKey(source) {
+  return `scan-snapshot:${source}`
+}
+
+async function handleWatchlist(request, env) {
+  if (request.method === 'GET') {
+    const stored = await env.WATCHLIST.get(KEY, 'json')
+    return json({
+      tickers: clean(stored && stored.tickers) ?? [],
+      updatedAt: stored && typeof stored.updatedAt === 'string' ? stored.updatedAt : null,
+    })
+  }
+  if (request.method === 'PUT') {
+    const text = await request.text()
+    if (text.length > 16_384) return json({ error: 'Body too large' }, 413)
+    let body
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return json({ error: 'Invalid JSON' }, 400)
+    }
+    const tickers = clean(body && body.tickers)
+    if (!tickers) return json({ error: 'tickers must be an array' }, 400)
+    const updatedAt = new Date().toISOString()
+    await env.WATCHLIST.put(KEY, JSON.stringify({ version: 2, tickers, updatedAt }))
+    return json({ tickers, updatedAt })
+  }
+  return json({ error: 'Method not allowed' }, 405)
+}
+
+async function handleSnapshot(request, env, url) {
+  const source = url.searchParams.get('source')
+  if (!SNAPSHOT_SOURCES.has(source)) return json({ error: 'Invalid source' }, 400)
+  if (request.method === 'GET') {
+    const stored = await env.WATCHLIST.get(snapshotKey(source), 'text')
+    if (stored == null) return json({ error: 'Not found' }, 404)
+    return new Response(stored, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  }
+  if (request.method === 'PUT') {
+    const declared = Number(request.headers.get('Content-Length'))
+    if (Number.isFinite(declared) && declared > SCAN_SNAPSHOT_MAX_BYTES) {
+      return json({ error: 'Body too large' }, 413)
+    }
+    const text = await request.text()
+    const bytes = byteLength(text)
+    if (bytes > SCAN_SNAPSHOT_MAX_BYTES) return json({ error: 'Body too large' }, 413)
+    try {
+      JSON.parse(text)
+    } catch {
+      return json({ error: 'Invalid JSON' }, 400)
+    }
+    await env.WATCHLIST.put(snapshotKey(source), text)
+    return json({ ok: true, source, bytes, savedAt: new Date().toISOString() })
+  }
+  return json({ error: 'Method not allowed' }, 405)
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
-    if (url.pathname.replace(/\/+$/, '') !== '/watchlist') return json({ error: 'Not found' }, 404)
+    const path = url.pathname.replace(/\/+$/, '')
+    if (path !== '/watchlist' && path !== '/scan-snapshot') return json({ error: 'Not found' }, 404)
     if (!env.SYNC_TOKEN || !env.WATCHLIST) return json({ error: 'Worker not configured' }, 500)
     const auth = request.headers.get('Authorization') ?? ''
     if (!(await tokenMatches(auth, 'Bearer ' + env.SYNC_TOKEN))) return json({ error: 'Unauthorized' }, 401)
-
-    if (request.method === 'GET') {
-      const stored = await env.WATCHLIST.get(KEY, 'json')
-      return json({
-        tickers: clean(stored && stored.tickers) ?? [],
-        updatedAt: stored && typeof stored.updatedAt === 'string' ? stored.updatedAt : null,
-      })
-    }
-    if (request.method === 'PUT') {
-      const text = await request.text()
-      if (text.length > 16_384) return json({ error: 'Body too large' }, 413)
-      let body
-      try {
-        body = JSON.parse(text)
-      } catch {
-        return json({ error: 'Invalid JSON' }, 400)
-      }
-      const tickers = clean(body && body.tickers)
-      if (!tickers) return json({ error: 'tickers must be an array' }, 400)
-      const updatedAt = new Date().toISOString()
-      await env.WATCHLIST.put(KEY, JSON.stringify({ version: 2, tickers, updatedAt }))
-      return json({ tickers, updatedAt })
-    }
-    return json({ error: 'Method not allowed' }, 405)
+    if (path === '/watchlist') return handleWatchlist(request, env)
+    return handleSnapshot(request, env, url)
   },
 }

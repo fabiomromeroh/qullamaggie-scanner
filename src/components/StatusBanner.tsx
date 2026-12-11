@@ -6,9 +6,11 @@ interface Props {
   error: string | null
   scanning?: boolean
   scanMessage?: string | null
+  /** Non-blocking amber label while previous results stay on screen. */
+  refreshingBadge?: string | null
 }
 
-export function StatusBanner({ mode, source, error, scanning, scanMessage }: Props) {
+export function StatusBanner({ mode, source, error, scanning, scanMessage, refreshingBadge }: Props) {
   if (mode === 'demo' || source === 'demo') {
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-terminal-amber/30 bg-terminal-amber-dim px-3 py-1.5 text-xs sm:gap-3 sm:px-4">
@@ -16,6 +18,16 @@ export function StatusBanner({ mode, source, error, scanning, scanMessage }: Pro
           DEMO
         </span>
         <InfoTip id="statusDemoMode" />
+      </div>
+    )
+  }
+
+  if (refreshingBadge && (scanning || !error)) {
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-terminal-amber/40 bg-terminal-amber-dim px-3 py-1.5 text-xs sm:gap-3 sm:px-4">
+        <span className="max-w-full whitespace-normal rounded bg-terminal-amber px-1.5 py-0.5 font-mono font-bold tracking-wide text-terminal-bg">
+          {refreshingBadge}
+        </span>
       </div>
     )
   }

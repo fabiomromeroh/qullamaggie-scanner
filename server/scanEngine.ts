@@ -75,6 +75,9 @@ import {
   payloadScanSource,
   type ScanCachePayload,
 } from './scanCache.ts'
+import { ensureSnapshotPersistence } from './scanSnapshotStore.ts'
+
+ensureSnapshotPersistence()
 
 export const SCAN_STAGE2_DEFAULTS = {
   concurrency: 6,

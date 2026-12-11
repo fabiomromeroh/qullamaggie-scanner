@@ -466,6 +466,13 @@ export interface DashboardData {
   catalystMeta?: CatalystMeta
   /** Scan clock, bar session, universe size, and membership stamp. Same object as cache meta. */
   scanFreshness?: ScanFreshness | null
+  /**
+   * True when this payload was restored from the durable snapshot and no fresh
+   * scan has replaced it since this server boot.
+   */
+  restoredSnapshot?: boolean
+  /** True when the payload is from a previous session or older than the stale threshold. */
+  servedStale?: boolean
 }
 
 /** Near-highs presets (percent under the 52-week high). `null` on the filter is Any. */

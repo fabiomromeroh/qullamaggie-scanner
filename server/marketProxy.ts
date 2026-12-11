@@ -23,6 +23,12 @@ import { getScanRuntimeStatus, loadScanCache } from './scanCache.ts'
 import { DEFAULT_GROUP_PERIOD, parseGroupPeriod } from '../src/lib/groupPeriod.ts'
 import { parseScanSourceParam } from '../src/lib/scanSource.ts'
 import { kickScanOnBoot, triggerScan } from './scanEngine.ts'
+import {
+  scanServeFlags,
+  snapshotRestoreInFlight,
+  startSnapshotRestore,
+  waitForSnapshotRestore,
+} from './scanSnapshotStore.ts'
 import { fetchTickerNews } from './tickerNews.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
 import { fetchTickerProfile } from './tickerProfile.ts'
@@ -946,7 +952,11 @@ export function createMarketMiddleware() {
 
 
 if (url.pathname === '/api/market/dashboard') {
-        const cache = loadScanCache()
+        let cache = loadScanCache()
+        if (!cache && snapshotRestoreInFlight()) {
+          await waitForSnapshotRestore()
+          cache = loadScanCache()
+        }
         if (!cache) {
           void triggerScan('dashboard-miss')
           // 202 Accepted: scan kicked off — not a fatal error for the UI.
@@ -964,6 +974,7 @@ if (url.pathname === '/api/market/dashboard') {
         const { meta, ...dashboard } = cache
         const merged = mergeCatalystIntoIdeas(dashboard.ideas ?? [])
         scheduleCatalystEnrichment(dashboard.ideas ?? [])
+        const serveFlags = scanServeFlags(cache)
         res.statusCode = 200
         res.end(
           JSON.stringify({
@@ -986,6 +997,8 @@ if (url.pathname === '/api/market/dashboard') {
             stage15BelowSma50Count: meta?.stage15BelowSma50Count,
             stage15MissingSmaCount: meta?.stage15MissingSmaCount,
             scanFreshness: meta?.scanFreshness ?? null,
+            restoredSnapshot: serveFlags.restoredSnapshot,
+            servedStale: serveFlags.servedStale,
           }),
         )
         return
@@ -1155,5 +1168,8 @@ if (url.pathname === '/api/market/dashboard') {
 
 /** Call from prod server listen / Vite configureServer — not at import time. */
 export function startBackgroundScanIfNeeded(): void {
+  // Restore runs alongside the boot scan. A restored payload is stale, so
+  // kickScanOnBoot still refreshes it instead of treating the cache as hot.
+  void startSnapshotRestore()
   kickScanOnBoot()
 }

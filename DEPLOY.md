@@ -79,3 +79,12 @@ Without them `GET /api/watchlist` answers `{ "configured": false, "tickers": [] 
 app behaves exactly as before. Sync rules (see `src/lib/watchlistSync.ts`): the first sync
 on a device merges its local list with the server's (nothing is lost); after that the
 server copy wins, and every pin/unpin/add/remove/clear/undo is pushed.
+
+The same Worker and KV namespace also keep the last groups and themes scan so a
+Render cold start can show those results immediately. The server derives
+`/scan-snapshot` from `WATCHLIST_SYNC_URL` by replacing the trailing `/watchlist`
+path. No extra environment variables. KV keys are `scan-snapshot:groups` and
+`scan-snapshot:themes`. `PUT` stores the raw scan JSON (up to 10 MB; larger bodies
+are 413). `GET` returns that JSON, or 404 when none is stored. `/watchlist` is
+unchanged. After a restart the server serves the stored payload with its original
+`asOf` and still runs a fresh scan.
