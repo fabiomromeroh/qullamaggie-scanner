@@ -7,7 +7,7 @@ const SELECT_CLASS =
 
 /**
  * Theme and Sub-theme selects (default Any). Sub-theme options are scoped to the chosen
- * theme. Shared by the Scanner filter bar and the Market Pulse header.
+ * theme. Rendered by the Scanner filter bar. Market Pulse does not show these controls.
  */
 export function ThemeFilterSelects({
   className = '',

@@ -1,4 +1,4 @@
-import { useLayoutEffect, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Pin, PinOff } from 'lucide-react'
 import type { EarningsStatus, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
@@ -12,7 +12,16 @@ import { ResizeHandle } from './ResizeHandle'
 import { CopyForTradingView } from './CopyForTradingView'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
-import { metricTipAttrs } from '../lib/metricDefinitions'
+import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
+import {
+  ideaSortChoices,
+  selectIdeaSortColumn,
+  sortIdeas,
+  toggleIdeaSort,
+  toggleIdeaSortDir,
+  type IdeaSortKey,
+  type IdeaSortState,
+} from '../lib/ideaSort'
 
 function RvolReadout({ idea, className }: { idea: TradingIdea; className: string }) {
   return (
@@ -418,23 +427,146 @@ function IdeaCard({
 }
 
 
+function MobileIdeaSort({
+  sort,
+  onSortChange,
+}: {
+  sort: IdeaSortState
+  onSortChange: (update: (current: IdeaSortState) => IdeaSortState) => void
+}) {
+  const arrow = sort?.dir === 'asc' ? '▲' : sort?.dir === 'desc' ? '▼' : '▲/▼'
+  return (
+    <div className="flex min-w-0 max-w-full items-center gap-1.5 md:hidden">
+      <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-terminal-muted">
+        <span className="shrink-0">Sort</span>
+        <select
+          aria-label="Sort"
+          value={sort?.key ?? ''}
+          onChange={(event) => {
+            const value = event.target.value
+            onSortChange((current) => selectIdeaSortColumn(current, value))
+          }}
+          className="min-h-8 w-full min-w-0 flex-1 truncate rounded border border-terminal-border-bright bg-terminal-bg px-2 py-1 text-[11px] font-normal normal-case tracking-normal text-terminal-fg outline-none focus:border-terminal-blue"
+        >
+          {ideaSortChoices().map((choice) => (
+            <option key={choice.value || 'default'} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        aria-label="Toggle sort direction"
+        disabled={sort == null}
+        onClick={() => onSortChange(toggleIdeaSortDir)}
+        className="inline-flex h-8 shrink-0 items-center justify-center rounded border border-terminal-border-bright bg-terminal-bg px-2 font-mono text-xs text-terminal-fg hover:border-terminal-blue hover:text-terminal-blue disabled:opacity-40"
+      >
+        <span aria-hidden="true">{arrow}</span>
+      </button>
+    </div>
+  )
+}
+
+function columnAriaSort(sort: IdeaSortState, key: IdeaSortKey): 'ascending' | 'descending' | 'none' {
+  if (sort == null || sort.key !== key) return 'none'
+  return sort.dir === 'asc' ? 'ascending' : 'descending'
+}
+
+function SortHeader({
+  colKey,
+  metric,
+  label,
+  sort,
+  onSort,
+  align = 'left',
+  children,
+}: {
+  colKey: IdeaSortKey
+  metric: MetricId
+  label: string
+  sort: IdeaSortState
+  onSort: (key: IdeaSortKey) => void
+  align?: 'left' | 'right' | 'center'
+  children: ReactNode
+}) {
+  const pressed = useRef(false)
+  const dragged = useRef(false)
+  const startX = useRef(0)
+  const active = sort != null && sort.key === colKey
+  const justify =
+    align === 'right' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start'
+  return (
+    <button
+      type="button"
+      {...metricTipAttrs(metric)}
+      aria-label={`Sort by ${label}`}
+      className={`inline-flex w-full cursor-pointer items-center gap-0.5 whitespace-nowrap uppercase hover:text-terminal-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-terminal-blue ${justify} ${
+        active ? 'text-terminal-blue' : ''
+      }`}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return
+        pressed.current = true
+        dragged.current = false
+        startX.current = event.clientX
+      }}
+      onPointerMove={(event) => {
+        if (!pressed.current) return
+        if (Math.abs(event.clientX - startX.current) > 4) dragged.current = true
+      }}
+      onPointerUp={() => {
+        pressed.current = false
+      }}
+      onPointerCancel={() => {
+        pressed.current = false
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        dragged.current = false
+      }}
+      onClick={(event) => {
+        event.stopPropagation()
+        if (dragged.current) {
+          dragged.current = false
+          return
+        }
+        onSort(colKey)
+      }}
+    >
+      <span>{children}</span>
+      {active ? (
+        <span aria-hidden="true" className="shrink-0">
+          {sort.dir === 'asc' ? '▲' : '▼'}
+        </span>
+      ) : (
+        <span aria-hidden="true" className="pulse-sort-hint shrink-0">
+          ↕
+        </span>
+      )}
+    </button>
+  )
+}
+
 function ResizableTh({
   colKey,
   width,
   onResize,
+  sort,
   className = '',
   children,
   style,
 }: {
-  colKey: string
+  colKey: IdeaSortKey
   width: number
   onResize: (key: string, dx: number) => void
+  sort: IdeaSortState
   className?: string
   children: ReactNode
   style?: CSSProperties
 }) {
   return (
     <th
+      aria-sort={columnAriaSort(sort, colKey)}
       className={`qm-th-resizable px-2 py-2 font-medium ${className}`}
       style={{ width, minWidth: width, ...style }}
     >
@@ -524,7 +656,7 @@ function GroupBannerBar({ banner }: { banner: GroupViewBanner }) {
 }
 
 export function IdeasTable({
-  ideas,
+  ideas: sourceIdeas,
   selectedTicker,
   onSelect,
   source = 'live',
@@ -540,6 +672,19 @@ export function IdeasTable({
   resultsNotice = null,
   resultsDimmed = false,
 }: Props) {
+  // Kept on this mounted table so a refresh (dimmed rows, new data) does not clear it.
+  const [sort, setSort] = useState<IdeaSortState>(null)
+  const onSort = useCallback((key: IdeaSortKey) => {
+    setSort((current) => toggleIdeaSort(current, key))
+  }, [])
+  const starred = useCallback(
+    (ticker: string) => Boolean(isPinned?.(ticker) || isOnWatchlist?.(ticker)),
+    [isPinned, isOnWatchlist],
+  )
+  const ideas = useMemo(
+    () => sortIdeas(sourceIdeas, sort, { starred }),
+    [sourceIdeas, sort, starred],
+  )
   useLayoutEffect(() => {
     onDisplayedChange?.(ideas)
   }, [ideas, onDisplayedChange])
@@ -614,6 +759,7 @@ export function IdeasTable({
         <>
       {/* Mobile: card list in document flow (no nested scroll trapping results) */}
       <div className={resultsDimmed ? 'min-w-0 max-w-full space-y-2 p-2 opacity-50 md:hidden' : 'min-w-0 max-w-full space-y-2 p-2 md:hidden'}>
+        <MobileIdeaSort sort={sort} onSortChange={setSort} />
         {ideas.map((idea) => (
           <IdeaCard
             key={idea.ticker}
@@ -637,156 +783,241 @@ export function IdeasTable({
                 colKey="pin"
                 width={pinW}
                 onResize={resizeColumn}
+                sort={sort}
                 className="sticky left-0 z-20 bg-terminal-elevated"
-                style={{ left: 0 }}
+                style={{ left: 0, paddingLeft: 2, paddingRight: 8 }}
               >
-                <MetricTip id="watchlistPin">★</MetricTip>
+                <SortHeader colKey="pin" metric="watchlistPin" label="watchlist" sort={sort} onSort={onSort}>
+                  ★
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="ticker"
                 width={tickerW}
                 onResize={resizeColumn}
+                sort={sort}
                 className="sticky z-20 bg-terminal-elevated"
                 style={{ left: pinW }}
               >
-                <MetricTip id="ticker">Ticker</MetricTip>
+                <SortHeader colKey="ticker" metric="ticker" label="Ticker" sort={sort} onSort={onSort}>
+                  Ticker
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="name"
                 width={widthOf('name')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden xl:table-cell"
               >
-                <MetricTip id="name">Name</MetricTip>
+                <SortHeader colKey="name" metric="name" label="Name" sort={sort} onSort={onSort}>
+                  Name
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="group"
                 width={widthOf('group')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden lg:table-cell"
               >
-                <MetricTip id="ideaGroup">Group</MetricTip>
+                <SortHeader colKey="group" metric="ideaGroup" label="Group" sort={sort} onSort={onSort}>
+                  Group
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="price"
                 width={widthOf('price')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="text-right"
               >
-                <MetricTip id="price">Price</MetricTip>
+                <SortHeader colKey="price" metric="price" label="Price" sort={sort} onSort={onSort} align="right">
+                  Price
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="dayPct"
                 width={widthOf('dayPct')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="text-right"
               >
-                <MetricTip id="dayPct">Day%</MetricTip>
+                <SortHeader colKey="dayPct" metric="dayPct" label="Day%" sort={sort} onSort={onSort} align="right">
+                  Day%
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="rvol"
                 width={widthOf('rvol')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="text-right"
               >
-                <MetricTip id="rvol">RVOL</MetricTip>
+                <SortHeader colKey="rvol" metric="rvol" label="RVOL" sort={sort} onSort={onSort} align="right">
+                  RVOL
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="adr"
                 width={widthOf('adr')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right lg:table-cell"
               >
-                <MetricTip id="adrPct">ADR%</MetricTip>
+                <SortHeader colKey="adr" metric="adrPct" label="ADR%" sort={sort} onSort={onSort} align="right">
+                  ADR%
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="ext50"
                 width={widthOf('ext50')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="text-right"
               >
-                <MetricTip id="extensionAdr50">Ext50</MetricTip>
+                <SortHeader
+                  colKey="ext50"
+                  metric="extensionAdr50"
+                  label="Ext50"
+                  sort={sort}
+                  onSort={onSort}
+                  align="right"
+                >
+                  Ext50
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="hi52"
                 width={widthOf('hi52')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right lg:table-cell"
               >
-                <MetricTip id="pctFrom52wHigh">% 52w Hi</MetricTip>
+                <SortHeader
+                  colKey="hi52"
+                  metric="pctFrom52wHigh"
+                  label="% 52w Hi"
+                  sort={sort}
+                  onSort={onSort}
+                  align="right"
+                >
+                  % 52w Hi
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="trend"
                 width={widthOf('trend')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden xl:table-cell"
               >
-                <MetricTip id="trendGate">Trend</MetricTip>
+                <SortHeader colKey="trend" metric="trendGate" label="Trend" sort={sort} onSort={onSort}>
+                  Trend
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="priorRun"
                 width={widthOf('priorRun')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right xl:table-cell"
               >
-                <MetricTip id="priorRunPct">Prior run%</MetricTip>
+                <SortHeader
+                  colKey="priorRun"
+                  metric="priorRunPct"
+                  label="Prior run%"
+                  sort={sort}
+                  onSort={onSort}
+                  align="right"
+                >
+                  Prior run%
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="tight"
                 width={widthOf('tight')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right xl:table-cell"
               >
-                <MetricTip id="tightDays">Tight</MetricTip>
+                <SortHeader colKey="tight" metric="tightDays" label="Tight" sort={sort} onSort={onSort} align="right">
+                  Tight
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="m1"
                 width={widthOf('m1')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right xl:table-cell"
               >
-                <MetricTip id="perf1m">1M</MetricTip>
+                <SortHeader colKey="m1" metric="perf1m" label="1M" sort={sort} onSort={onSort} align="right">
+                  1M
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="m3"
                 width={widthOf('m3')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right xl:table-cell"
               >
-                <MetricTip id="perf3m">3M</MetricTip>
+                <SortHeader colKey="m3" metric="perf3m" label="3M" sort={sort} onSort={onSort} align="right">
+                  3M
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="dolVol"
                 width={widthOf('dolVol')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden text-right xl:table-cell"
               >
-                <MetricTip id="dolVol">DolVol</MetricTip>
+                <SortHeader colKey="dolVol" metric="dolVol" label="DolVol" sort={sort} onSort={onSort} align="right">
+                  DolVol
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="score"
                 width={widthOf('score')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="text-center"
               >
-                <MetricTip id="kyleScore">Score</MetricTip>
+                <SortHeader
+                  colKey="score"
+                  metric="kyleScore"
+                  label="Score"
+                  sort={sort}
+                  onSort={onSort}
+                  align="center"
+                >
+                  Score
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="earn"
                 width={earnW}
                 onResize={resizeColumn}
+                sort={sort}
                 className="sticky right-0 z-20 bg-terminal-elevated"
                 style={{ right: 0 }}
               >
-                <MetricTip id="earningsStatus">Earn</MetricTip>
+                <SortHeader colKey="earn" metric="earningsStatus" label="Earn" sort={sort} onSort={onSort}>
+                  Earn
+                </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="catalyst"
                 width={widthOf('catalyst')}
                 onResize={resizeColumn}
+                sort={sort}
                 className="hidden xl:table-cell"
               >
-                <MetricTip id="catalyst">Catalyst</MetricTip>
+                <SortHeader colKey="catalyst" metric="catalyst" label="Catalyst" sort={sort} onSort={onSort}>
+                  Catalyst
+                </SortHeader>
               </ResizableTh>
             </tr>
           </thead>
