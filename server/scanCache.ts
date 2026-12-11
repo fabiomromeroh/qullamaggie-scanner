@@ -4,7 +4,10 @@
  *
  * Disk cache is lost on Render free restart/sleep. We also keep the last
  * successful payload in process memory so a mid-process miss still serves
- * data until the next rescan finishes.
+ * data until the next rescan finishes. A previous process's payload can be
+ * installed from the durable snapshot (see scanSnapshotStore.ts). That copy
+ * keeps its original asOf and is marked restoredFromSnapshot so it is served
+ * immediately and still counts as stale.
  */
 import {
   existsSync,
@@ -94,6 +97,11 @@ export interface ScanCacheMeta {
   emergencyFallback: boolean
   /** Present on schema 11 scans. */
   scanFreshness: ScanFreshness
+  /**
+   * True only for a payload installed from the durable snapshot this process.
+   * The original asOf is unchanged. Fresh scans do not set this.
+   */
+  restoredFromSnapshot?: boolean
 }
 
 export type ScanCachePayload = DashboardData & {
@@ -208,11 +216,31 @@ export function loadScanCache(): ScanCachePayload | null {
   return memoryCache ? applyAfterLoad(memoryCache) : null
 }
 
+type ScanPersistedHook = (source: ScanSource, payload: ScanCachePayload) => void
+
+let onScanPersisted: ScanPersistedHook | null = null
+
+/** Register the durable-snapshot upload. A throw must not fail the scan. */
+export function setScanPersistedHook(hook: ScanPersistedHook | null): void {
+  onScanPersisted = hook
+}
+
+function notifyScanPersisted(source: ScanSource | null, payload: ScanCachePayload): void {
+  if (!source || !onScanPersisted) return
+  if (payload.meta?.emergencyFallback || payload.meta?.restoredFromSnapshot) return
+  try {
+    onScanPersisted(source, payload)
+  } catch {
+    /* snapshot upload must not fail the scan */
+  }
+}
+
 export function saveScanCache(payload: ScanCachePayload): void {
   payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
   memoryCache = payload
   writePayloadFile(cachePath(), payload)
   peekMemo = null
+  notifyScanPersisted(payloadScanSource(payload), payload)
 }
 
 export function cacheAgeMs(
@@ -227,6 +255,9 @@ export function cacheAgeMs(
 export function isCacheStale(
   cache: ScanCachePayload | null = loadScanCache(),
 ): boolean {
+  // Restored snapshots keep the previous session's asOf. Age alone can look
+  // fresh, and that would skip the boot rescan.
+  if (cache?.meta?.restoredFromSnapshot) return true
   const age = cacheAgeMs(cache)
   if (age == null) return true
   return age > STALE_MS
@@ -288,14 +319,19 @@ export function slotCachePath(source: ScanSource): string {
 const slotMemory = new Map<string, ScanCachePayload>()
 const slotPeek = new Map<string, { mtimeMs: number; size: number; payload: ScanCachePayload | null }>()
 
+/** Same checks as a scan-cache file: ideas array, asOf, current schema. */
+export function parseScanPayload(raw: unknown): ScanCachePayload | null {
+  if (!raw || typeof raw !== 'object') return null
+  const data = raw as ScanCachePayload
+  if (!Array.isArray(data.ideas) || !data.asOf) return null
+  if (data.meta?.schemaVersion !== SCAN_CACHE_SCHEMA) return null
+  return data
+}
+
 function readPayloadFile(path: string): ScanCachePayload | null {
   if (!existsSync(path)) return null
   try {
-    const raw = readFileSync(path, 'utf8')
-    const data = JSON.parse(raw) as ScanCachePayload
-    if (!data || !Array.isArray(data.ideas) || !data.asOf) return null
-    if (data.meta?.schemaVersion !== SCAN_CACHE_SCHEMA) return null
-    return data
+    return parseScanPayload(JSON.parse(readFileSync(path, 'utf8')))
   } catch {
     return null
   }
@@ -346,6 +382,27 @@ export function saveScanSlot(source: ScanSource, payload: ScanCachePayload): voi
   slotMemory.set(path, payload)
   writePayloadFile(path, payload)
   slotPeek.delete(path)
+  notifyScanPersisted(source, payload)
+}
+
+/**
+ * Put a durable snapshot into slot memory without writing disk and without
+ * uploading it again. The payload's asOf is left as stored.
+ */
+export function installRestoredScanPayload(source: ScanSource, payload: ScanCachePayload): void {
+  payload.meta.restoredFromSnapshot = true
+  payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
+  const path = slotCachePath(source)
+  slotMemory.set(path, payload)
+  slotPeek.delete(path)
+}
+
+/** Serve a restored payload from the active cache without writing disk. */
+export function publishRestoredMainCache(payload: ScanCachePayload): void {
+  payload.meta.restoredFromSnapshot = true
+  payload.meta.schemaVersion = SCAN_CACHE_SCHEMA
+  memoryCache = payload
+  peekMemo = null
 }
 
 /**
@@ -431,6 +488,8 @@ export function isSlotFresh(
 ): boolean {
   if (!payload?.asOf || !period) return false
   if (payload.meta?.emergencyFallback) return false
+  // Previous-session snapshots are shown immediately but never reused as a fresh slot.
+  if (payload.meta?.restoredFromSnapshot) return false
   const gotSource = payloadScanSource(payload)
   if (source) {
     if (gotSource !== source) return false

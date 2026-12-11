@@ -14,6 +14,7 @@ import { useThemePerformance } from '../hooks/useThemePerformance'
 import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
 import { formatScanClock, scanResultSourceName, scanResultsLabel } from '../lib/scanResultsLabel'
+import { shownScanCopy } from '../lib/refreshingScanLabel'
 import { formatScanProgressShort } from '../lib/scanProgress'
 import { countCatalystUnchecked, searchQuery } from '../lib/ideaFilters'
 import { useResizablePanels } from '../hooks/useResizablePanels'
@@ -30,6 +31,7 @@ export function ScannerModule() {
     scanning,
     scanMessage,
     scanProgress,
+    savedOnDevice,
     mode,
     filters,
     filtersBaseline,
@@ -99,6 +101,27 @@ export function ScannerModule() {
     return map
   }, [data?.ideas])
 
+  const scanCopy = useMemo(
+    () =>
+      shownScanCopy({
+        asOf: data?.asOf,
+        scanning,
+        hasData: Boolean(data),
+        restoredSnapshot: data?.restoredSnapshot,
+        servedStale: data?.servedStale,
+        savedOnDevice,
+      }),
+    [data, scanning, savedOnDevice],
+  )
+
+  const asOfExtra = savedOnDevice
+    ? 'Saved on this device'
+    : data?.restoredSnapshot || data?.servedStale
+      ? 'Previous scan'
+      : data?.source === 'live'
+        ? 'Live'
+        : data?.source
+
   const resultsLabel = useMemo(
     () =>
       scanResultsLabel({
@@ -121,9 +144,17 @@ export function ScannerModule() {
     /* Mobile: min-h-dvh + document scroll. Desktop (lg): locked h-dvh panel layout. */
     <>
     <div className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
-      <StatusBanner mode={mode} source={data?.source} error={error} scanning={scanning} scanMessage={scanMessage} />
+      <StatusBanner
+        mode={mode}
+        source={data?.source}
+        error={error}
+        scanning={scanning}
+        scanMessage={scanMessage}
+        refreshingBadge={scanCopy.refreshingBadge}
+      />
       <Header
-        asOf={data?.asOf ?? new Date().toISOString()}
+        asOfText={scanCopy.asOfText}
+        asOfExtra={asOfExtra}
         ideaCount={filteredIdeas.length}
         onRefresh={() => void reload({ refreshScan: true })}
         loading={loading}

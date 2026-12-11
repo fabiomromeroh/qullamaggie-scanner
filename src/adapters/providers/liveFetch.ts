@@ -138,41 +138,62 @@ export type DashboardCacheResult =
   | { kind: 'ready'; body: unknown }
   | { kind: 'scanning'; message: string; status?: ScanStatusPayload }
 
-function isScanningBody(body: unknown): body is {
+function isRecord(body: unknown): body is {
   scanning?: boolean
   message?: string
   error?: string
+  ideas?: unknown
   status?: ScanStatusPayload
 } {
   return Boolean(body) && typeof body === 'object'
+}
+
+export type DashboardResponseClass =
+  | { kind: 'ready' }
+  | { kind: 'scanning'; message: string }
+  | { kind: 'error'; message: string }
+
+/**
+ * A 2xx body that already has ideas is ready, even if a scan is still running.
+ * 202 and a scanning flag with no ideas stay on the cold-start path.
+ */
+export function classifyDashboardResponse(status: number, body: unknown): DashboardResponseClass {
+  const record = isRecord(body) ? body : null
+  const ideas = record && Array.isArray(record.ideas) ? record.ideas : null
+  const hasIdeas = Boolean(ideas && ideas.length > 0)
+  if (hasIdeas && status >= 200 && status < 300 && status !== 202) return { kind: 'ready' }
+  const warming =
+    status === 503 &&
+    typeof record?.error === 'string' &&
+    /scan cache empty|warming/i.test(record.error)
+  if (status === 202 || record?.scanning === true || warming) {
+    const message =
+      (typeof record?.message === 'string' && record.message) ||
+      (typeof record?.error === 'string' && record.error) ||
+      'Scanning US market…'
+    return { kind: 'scanning', message }
+  }
+  if (status < 200 || status >= 300) {
+    const message =
+      (typeof record?.error === 'string' && record.error) || `Dashboard cache failed (${status})`
+    return { kind: 'error', message }
+  }
+  return { kind: 'ready' }
 }
 
 /** Read server scan cache (Stage-1 Yahoo + Stage-2 deep metrics). */
 export async function fetchDashboardCache(): Promise<DashboardCacheResult> {
   const res = await fetch('/api/market/dashboard')
   const body = await res.json()
-  // Cold start: cache empty, background scan started (202) — or legacy 503.
-  if (
-    res.status === 202 ||
-    (isScanningBody(body) && body.scanning === true) ||
-    (res.status === 503 &&
-      isScanningBody(body) &&
-      typeof body.error === 'string' &&
-      /scan cache empty|warming/i.test(body.error))
-  ) {
-    const msg =
-      (isScanningBody(body) && (body.message || body.error)) ||
-      'Scanning US market…'
+  const classified = classifyDashboardResponse(res.status, body)
+  if (classified.kind === 'scanning') {
     return {
       kind: 'scanning',
-      message: msg,
-      status: isScanningBody(body) ? body.status : undefined,
+      message: classified.message,
+      status: isRecord(body) ? body.status : undefined,
     }
   }
-  if (!res.ok) {
-    const err = body as { error?: string }
-    throw new Error(err.error || `Dashboard cache failed (${res.status})`)
-  }
+  if (classified.kind === 'error') throw new Error(classified.message)
   return { kind: 'ready', body }
 }
 

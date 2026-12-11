@@ -4,7 +4,9 @@ import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
 interface HeaderProps {
-  asOf: string
+  /** Full clock line, including the "As of" prefix. Never a fabricated timestamp. */
+  asOfText: string
+  asOfExtra?: string
   ideaCount: number
   onRefresh: () => void
   loading: boolean
@@ -18,7 +20,8 @@ interface HeaderProps {
 }
 
 export function Header({
-  asOf,
+  asOfText,
+  asOfExtra,
   ideaCount,
   onRefresh,
   loading,
@@ -31,17 +34,7 @@ export function Header({
   emergencyFallback,
 }: HeaderProps) {
   const downtrend = marketRegime?.stDirection === 'Downtrend'
-  const asOfLabel = (() => {
-    try {
-      return new Date(asOf).toLocaleString('en-IE', {
-        timeZone: 'Europe/Dublin',
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      })
-    } catch {
-      return asOf
-    }
-  })()
+  const asOfTip = asOfExtra ?? (source === 'live' ? 'Live' : source)
 
   return (
     <header className="qm-header shrink-0 border-b border-terminal-border bg-terminal-panel px-3 py-2 sm:px-4">
@@ -63,7 +56,7 @@ export function Header({
         </div>
 
         <div className="qm-header-cluster flex items-center gap-2 sm:gap-4 text-xs">
-          <div className="qm-header-stats hidden sm:flex items-center gap-3 font-mono text-terminal-muted">
+          <div className="qm-header-stats hidden sm:flex flex-wrap items-center gap-3 font-mono text-terminal-muted">
             {marketRegime ? (
               <>
                 <MetricTip
@@ -143,8 +136,8 @@ export function Header({
               Shown <span className="text-terminal-fg">{ideaCount}</span>
             </MetricTip>
             <span className="text-terminal-border-bright">|</span>
-            <MetricTip id="asOf" extra={source === 'live' ? 'Live' : source}>
-              As of {asOfLabel} IST
+            <MetricTip id="asOf" extra={asOfTip} className="whitespace-normal">
+              {asOfText}
             </MetricTip>
           </div>
           <button
@@ -222,8 +215,8 @@ export function Header({
         <MetricTip id="shownCount">
           Shown <span className="text-terminal-fg">{ideaCount}</span>
         </MetricTip>
-        <MetricTip id="asOf" extra={source === 'live' ? 'Live' : source} className="qm-asof">
-          As of {asOfLabel} IST
+        <MetricTip id="asOf" extra={asOfTip} className="qm-asof block max-w-full whitespace-normal text-left">
+          {asOfText}
         </MetricTip>
       </div>
     </header>

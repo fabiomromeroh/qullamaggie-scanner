@@ -4,6 +4,7 @@ name = "qullamaggie-watchlist"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
+# Same namespace stores the watchlist and scan-snapshot:groups / scan-snapshot:themes.
 [[kv_namespaces]]
 binding = "WATCHLIST"
 id = "233e8018a1804133b054820197e1eb81"

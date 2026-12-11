@@ -19,6 +19,13 @@ import { formatScanProgressBanner } from '../lib/scanProgress'
 import { afterDashboardRead, decidePoll, type FollowPhase } from '../lib/scanFollowState'
 import type { ScanProgress } from '../lib/scanProgress'
 import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
+import {
+  dashboardWhileScanning,
+  loadDashboardSnapshot,
+  saveDashboardSnapshot,
+  type ShownOrigin,
+} from '../lib/dashboardSnapshotStore'
+import type { KeyValueStore } from '../lib/persist'
 import { scanResultSourceName } from '../lib/scanResultsLabel'
 import { reconcileScanSource, sourceMismatchNotice } from '../lib/scanSourceSync'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
@@ -89,11 +96,33 @@ const SCAN_POLL_MS = 3000
 const SCAN_POLL_CAP_MS = 3 * 60 * 1000
 const CATALYST_BACKOFF_MS = [4000, 8000, 12000, 20000, 30000, 45000]
 
+function browserStore(): KeyValueStore | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    return localStorage
+  } catch {
+    return null
+  }
+}
+
+function readBootSnapshot(): DashboardData | null {
+  const store = browserStore()
+  if (!store) return null
+  try {
+    return loadDashboardSnapshot(store, readStoredScanSource(), readStoredPeriod())?.payload ?? null
+  } catch {
+    return null
+  }
+}
+
 export function useDashboard() {
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [bootData] = useState<DashboardData | null>(() => readBootSnapshot())
+
+  const [data, setData] = useState<DashboardData | null>(bootData)
+  const [loading, setLoading] = useState(!bootData)
   const [error, setError] = useState<string | null>(null)
-  const [scanning, setScanning] = useState(false)
+  const [scanning, setScanning] = useState(Boolean(bootData))
+  const [savedOnDevice, setSavedOnDevice] = useState(Boolean(bootData))
   const [scanMessage, setScanMessage] = useState<string | null>(null)
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null)
   const [mode, setMode] = useState<'live' | 'demo'>('live')
@@ -121,6 +150,8 @@ export function useDashboard() {
   const { payload: groupsPayload, loading: groupsFetchLoading } = useGroups()
   const pollStartedAt = useRef<number | null>(null)
   const periodRef = useRef<GroupPeriod>(period)
+  const dataRef = useRef<DashboardData | null>(bootData)
+  const originRef = useRef<ShownOrigin>(bootData ? 'device' : null)
   const sourceRef = useRef<ScanSource>(scanSource)
   /** The one-time "restore the stored source" attempt after the first settled load. */
   const sourceRestoreTried = useRef(false)
@@ -138,6 +169,28 @@ export function useDashboard() {
       reuse?: boolean
     }) => Promise<void>
   >(async () => undefined)
+
+  const rememberOrigin = (next: ShownOrigin) => {
+    originRef.current = next
+    setSavedOnDevice(next === 'device')
+  }
+
+  const readSaved = (): DashboardData | null => {
+    const store = browserStore()
+    if (!store) return null
+    try {
+      return loadDashboardSnapshot(store, sourceRef.current, periodRef.current)?.payload ?? null
+    } catch {
+      return null
+    }
+  }
+
+  const showKept = (kept: { data: DashboardData | null; origin: ShownOrigin }) => {
+    dataRef.current = kept.data
+    setData(kept.data)
+    rememberOrigin(kept.origin)
+    if (!kept.data) setSelectedTicker(null)
+  }
 
   /** Server scanning flag, or null when the status read failed. */
   const readServerScanning = async (): Promise<boolean | null> => {
@@ -212,8 +265,11 @@ export function useDashboard() {
       modeRef.current = result.mode
       setMode(result.mode)
       if (result.ok) {
+        dataRef.current = result.data
         setData(result.data)
+        rememberOrigin('server')
         setError(null)
+        if (result.mode === 'live') saveDashboardSnapshot(browserStore(), result.data)
         // The dashboard read returns the previous cache while a refresh runs, so it
         // does not prove the scan finished. Ask the status endpoint.
         // Also on first load: a boot scan can be running while the previous cache is served.
@@ -236,25 +292,51 @@ export function useDashboard() {
           pollStartedAt.current = null
         }
       } else if (result.scanning) {
-        // Cold start: do not treat as fatal LIVE ERROR — poll until cache is ready.
-        setData(null)
+        // Cold start: keep the last rows (server or this device). The full-page
+        // scoring state is only for when there is nothing to show.
+        const kept = dashboardWhileScanning({
+          onScreen: dataRef.current,
+          onScreenOrigin: originRef.current,
+          saved: readSaved(),
+        })
+        showKept(kept)
         setError(null)
         setScanning(true)
         followPhase.current = 'following'
         setScanMessage(result.error || 'Scanning US market…')
-        setSelectedTicker(null)
         if (pollStartedAt.current == null) {
           pollStartedAt.current = Date.now()
         }
+      } else if (!opts?.refreshScan) {
+        const kept = dashboardWhileScanning({
+          onScreen: originRef.current === 'server' ? null : dataRef.current,
+          onScreenOrigin: originRef.current === 'server' ? null : originRef.current,
+          saved: readSaved(),
+        })
+        if (kept.data && kept.origin === 'device') {
+          showKept(kept)
+          setError(null)
+          setScanning(true)
+          followPhase.current = 'following'
+          setScanMessage('Refreshing…')
+          if (pollStartedAt.current == null) pollStartedAt.current = Date.now()
+        } else {
+          showKept({ data: null, origin: null })
+          setError(result.error)
+          followPhase.current = 'idle'
+          setScanning(false)
+          setScanProgress(null)
+          setScanMessage(null)
+          pollStartedAt.current = null
+        }
       } else {
-        setData(null)
+        showKept({ data: null, origin: null })
         setError(result.error)
         followPhase.current = 'idle'
         setScanning(false)
         setScanProgress(null)
         setScanMessage(null)
         pollStartedAt.current = null
-        setSelectedTicker(null)
       }
       if (!opts?.soft) setLoading(false)
     },
@@ -264,8 +346,10 @@ export function useDashboard() {
   reloadRef.current = reload
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    // Device rows are already on screen. Don't flip the page into a blocking load.
+    if (bootData && pollStartedAt.current == null) pollStartedAt.current = Date.now()
+    void reload(bootData ? { soft: true } : undefined)
+  }, [reload, bootData])
 
   // Poll scan status while warming; cap ~3 min then surface a clear retry.
   useEffect(() => {
@@ -302,6 +386,10 @@ export function useDashboard() {
       try {
         const status = await fetchScanStatus()
         if (cancelled) return
+        if (status.hasCache && originRef.current !== 'server') {
+          await reloadRef.current({ soft: true })
+          if (cancelled) return
+        }
         const decision = decidePoll({ status, elapsedMs: 0, capMs: Number.POSITIVE_INFINITY })
         if (decision.kind === 'load-results') {
           followPhase.current = 'idle'
@@ -706,6 +794,7 @@ export function useDashboard() {
     scanning,
     scanMessage,
     scanProgress,
+    savedOnDevice,
     mode,
     filters,
     filtersBaseline,
