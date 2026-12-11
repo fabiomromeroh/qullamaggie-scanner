@@ -1,9 +1,6 @@
 import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
-import { membershipFilterFootnote } from '../../lib/membershipFootnote'
-import { useLiquidityFilters, passesLiquidityFilters } from '../../lib/liquidityFilters'
-import { useEffectiveThemeFilters } from '../../lib/themeCatalog'
-import { passesThemeFilters, themeFiltersActive } from '../../lib/themeFilters'
+import { memberCountLabel } from '../../lib/membershipFootnote'
 import { fmtCompact, fmtPct, fmtPrice, pctClass } from '../../lib/pulseFormat'
 import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import { TickerLink } from '../TickerModal'
@@ -38,23 +35,13 @@ function UnknownMark() {
   )
 }
 
-/** Expanded group or theme row: snapshot members, client liquidity and theme filters. */
+/** Expanded group or theme row: every snapshot member, sorted by day % descending. */
 export function MemberList({ url }: { url: string }) {
-  const { filters } = useLiquidityFilters()
-  const themeFilters = useEffectiveThemeFilters()
   const { data, error, loading } = useJson<MembersResponse>(url)
   const visible = useMemo(() => {
     if (!data) return []
-    return [...data.members]
-      .filter((m) =>
-        passesLiquidityFilters(
-          { price: m.price, avgVolume: m.avgVolume, dollarVolume20: m.dollarVolume20 },
-          filters,
-        ),
-      )
-      .filter((m) => passesThemeFilters(m, themeFilters))
-      .sort((a, b) => (b.changePct ?? -1e9) - (a.changePct ?? -1e9))
-  }, [data, filters, themeFilters])
+    return [...data.members].sort((a, b) => (b.changePct ?? -1e9) - (a.changePct ?? -1e9))
+  }, [data])
   const list = useMemo(() => normalizeTickerList(visible.map((m) => m.ticker)), [visible])
   const names = useMemo(
     () => tickerNamesMap(visible.map((m) => ({ ticker: m.ticker, name: m.company }))),
@@ -63,13 +50,11 @@ export function MemberList({ url }: { url: string }) {
   if (loading && !data) return <span className="text-[11px] text-terminal-muted">Loading members…</span>
   if (error) return <span className="text-[11px] text-terminal-red">Members unavailable: {error}</span>
   if (!data) return null
-  const total = data.totalMembers ?? data.members.length
   return (
     <div>
       <div className="mb-1 text-[10px] text-terminal-dim">
-        {membershipFilterFootnote({ shown: visible.length, total, filters })}
-        {themeFiltersActive(themeFilters) ? ' · Theme filter on' : ''} · Finviz snapshot{' '}
-        {data.generatedAt.slice(0, 10)} (size floor only) · {data.quotesSource ?? 'Yahoo quotes'}
+        {memberCountLabel(visible.length)} · Finviz snapshot {data.generatedAt.slice(0, 10)} (size floor only) ·{' '}
+        {data.quotesSource ?? 'Yahoo quotes'}
         {data.quotesError ? <span className="text-terminal-red"> · quotes unavailable: {data.quotesError}</span> : null}
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-4 gap-y-0.5 text-[11px]">
