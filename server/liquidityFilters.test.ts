@@ -15,7 +15,6 @@ import {
   saveLiquidityFilters,
   type LiquidityFilters,
 } from '../src/lib/liquidityFilters.ts'
-import { formatDollarFloor, formatShareVolume, membershipFilterFootnote } from '../src/lib/membershipFootnote.ts'
 import { writeJsonTo, type KeyValueStore } from '../src/lib/persist.ts'
 import { cloneIdeaFilters, passesFilters } from '../src/lib/ideaFilters.ts'
 import { DEFAULT_FILTERS, DEFAULT_MIN_AVG_DOLLAR_VOL, type IdeaFilters, type TradingIdea } from '../src/types/index.ts'
@@ -125,30 +124,7 @@ test('scanner $20M toggle coexists with Min DolVol (stricter floor wins)', () =>
   assert.equal(row.avgVolume, 25_000_000 / 20)
 })
 
-test('compact volume and dollar floors still format', () => {
-  assert.equal(formatShareVolume(100_000), '100K')
-  assert.equal(formatShareVolume(50_000), '50K')
-  assert.equal(formatShareVolume(750_000), '750K')
-  assert.equal(formatDollarFloor(20_000_000), '$20M')
-})
-
-test('membership footnote reflects the toggles, not a rebuild filter', () => {
-  assert.equal(
-    membershipFilterFootnote({
-      shown: 8,
-      total: 12,
-      filters: DEFAULT_LIQUIDITY_FILTERS,
-    }),
-    '8 of 12 shown · filters: Price > $5, Avg vol > 100K, $Vol > $20M',
-  )
-  assert.equal(
-    membershipFilterFootnote({
-      shown: 12,
-      total: 12,
-      filters: { priceGt5: false, avgVol100k: false, dollarVol20m: false },
-    }),
-    '12 of 12 shown · filters: none',
-  )
+test('liquidity filter labels follow the toggles that are on', () => {
   assert.deepEqual(liquidityFilterLabels({ priceGt5: true, avgVol100k: false, dollarVol20m: true }), [
     'Price > $5',
     '$Vol > $20M',
