@@ -308,13 +308,15 @@ describe('theme member stale-while-revalidate', { concurrency: false }, () => {
   })
 
   test('a null ticker is retried in the background without flipping the theme pending', async () => {
-    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    // Not real symbols. A breadth quote for CCC is reused and never fetched.
+    const tickers = ['ZZQA', 'ZZQB', 'ZZQC']
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers } })
     let calls = 0
     setThemeMemberFetcher(async () => {
       calls += 1
       return MEMBER_PERF
     })
-    for (const ticker of ['AAA', 'BBB', 'CCC']) {
+    for (const ticker of tickers) {
       seedThemeMember(ticker, null, NOW - MEMBER_NULL_RETRY_MS - 1_000)
     }
     const body = assembleThemes({

@@ -8,8 +8,9 @@ export interface EtfEntry {
   name: string
 }
 
-export type EtfListId = 'group' | 'sectors' | 'equal' | 'country'
+export type EtfListId = 'group' | 'themeetfs' | 'sectors' | 'equal' | 'country'
 
+/** Industry / group funds. Russell 2000 growth and value sit at the end (style, not a theme). */
 export const GROUP_ETFS: EtfEntry[] = [
   { ticker: 'KBE', name: 'SPDR S&P Bank' },
   { ticker: 'KRE', name: 'SPDR S&P Regional Banking' },
@@ -19,20 +20,6 @@ export const GROUP_ETFS: EtfEntry[] = [
   { ticker: 'XSD', name: 'SPDR S&P Semiconductor' },
   { ticker: 'SOXX', name: 'iShares Semiconductor' },
   { ticker: 'IGV', name: 'iShares Expanded Tech-Software' },
-  { ticker: 'CLOU', name: 'Global X Cloud Computing' },
-  { ticker: 'SKYY', name: 'First Trust Cloud Computing' },
-  { ticker: 'WCLD', name: 'WisdomTree Cloud Computing' },
-  { ticker: 'HACK', name: 'Amplify Cybersecurity' },
-  { ticker: 'CIBR', name: 'First Trust Nasdaq Cybersecurity' },
-  { ticker: 'BOTZ', name: 'Global X Robotics & AI' },
-  { ticker: 'AIQ', name: 'Global X AI & Technology' },
-  { ticker: 'ARKK', name: 'ARK Innovation' },
-  { ticker: 'FDN', name: 'First Trust Dow Jones Internet' },
-  { ticker: 'SOCL', name: 'Global X Social Media' },
-  { ticker: 'ESPO', name: 'VanEck Video Gaming & eSports' },
-  { ticker: 'IBUY', name: 'Amplify Online Retail' },
-  { ticker: 'IPAY', name: 'Amplify Mobile Payments' },
-  { ticker: 'BLOK', name: 'Amplify Transformational Data Sharing' },
   { ticker: 'IBB', name: 'iShares Biotechnology' },
   { ticker: 'XBI', name: 'SPDR S&P Biotech' },
   { ticker: 'IHI', name: 'iShares US Medical Devices' },
@@ -47,29 +34,47 @@ export const GROUP_ETFS: EtfEntry[] = [
   { ticker: 'XTN', name: 'SPDR S&P Transportation' },
   { ticker: 'ITA', name: 'iShares US Aerospace & Defense' },
   { ticker: 'XAR', name: 'SPDR S&P Aerospace & Defense' },
-  { ticker: 'PAVE', name: 'Global X US Infrastructure' },
-  { ticker: 'GRID', name: 'First Trust Smart Grid Infrastructure' },
   { ticker: 'XME', name: 'SPDR S&P Metals & Mining' },
   { ticker: 'COPX', name: 'Global X Copper Miners' },
   { ticker: 'GDX', name: 'VanEck Gold Miners' },
   { ticker: 'GDXJ', name: 'VanEck Junior Gold Miners' },
   { ticker: 'SIL', name: 'Global X Silver Miners' },
-  { ticker: 'LIT', name: 'Global X Lithium & Battery Tech' },
   { ticker: 'REMX', name: 'VanEck Rare Earth & Strategic Metals' },
+  { ticker: 'XOP', name: 'SPDR S&P Oil & Gas E&P' },
+  { ticker: 'OIH', name: 'VanEck Oil Services' },
+  { ticker: 'AMLP', name: 'Alerian MLP' },
+  { ticker: 'MOO', name: 'VanEck Agribusiness' },
+  { ticker: 'PBJ', name: 'Invesco Food & Beverage' },
+  { ticker: 'VNQ', name: 'Vanguard Real Estate' },
+  { ticker: 'IWO', name: 'iShares Russell 2000 Growth' },
+  { ticker: 'IWN', name: 'iShares Russell 2000 Value' },
+]
+
+/** Thematic funds. Same tickers as before; nothing added or removed from the old combined list. */
+export const THEME_ETFS: EtfEntry[] = [
+  { ticker: 'CLOU', name: 'Global X Cloud Computing' },
+  { ticker: 'SKYY', name: 'First Trust Cloud Computing' },
+  { ticker: 'WCLD', name: 'WisdomTree Cloud Computing' },
+  { ticker: 'HACK', name: 'Amplify Cybersecurity' },
+  { ticker: 'CIBR', name: 'First Trust Nasdaq Cybersecurity' },
+  { ticker: 'BOTZ', name: 'Global X Robotics & AI' },
+  { ticker: 'AIQ', name: 'Global X AI & Technology' },
+  { ticker: 'ARKK', name: 'ARK Innovation' },
+  { ticker: 'FDN', name: 'First Trust Dow Jones Internet' },
+  { ticker: 'SOCL', name: 'Global X Social Media' },
+  { ticker: 'ESPO', name: 'VanEck Video Gaming & eSports' },
+  { ticker: 'IBUY', name: 'Amplify Online Retail' },
+  { ticker: 'IPAY', name: 'Amplify Mobile Payments' },
+  { ticker: 'BLOK', name: 'Amplify Transformational Data Sharing' },
+  { ticker: 'PAVE', name: 'Global X US Infrastructure' },
+  { ticker: 'GRID', name: 'First Trust Smart Grid Infrastructure' },
+  { ticker: 'LIT', name: 'Global X Lithium & Battery Tech' },
   { ticker: 'URA', name: 'Global X Uranium' },
   { ticker: 'NLR', name: 'VanEck Uranium & Nuclear' },
   { ticker: 'TAN', name: 'Invesco Solar' },
   { ticker: 'ICLN', name: 'iShares Global Clean Energy' },
-  { ticker: 'XOP', name: 'SPDR S&P Oil & Gas E&P' },
-  { ticker: 'OIH', name: 'VanEck Oil Services' },
-  { ticker: 'AMLP', name: 'Alerian MLP' },
   { ticker: 'KWEB', name: 'KraneShares CSI China Internet' },
-  { ticker: 'IWO', name: 'iShares Russell 2000 Growth' },
-  { ticker: 'IWN', name: 'iShares Russell 2000 Value' },
   { ticker: 'IPO', name: 'Renaissance IPO' },
-  { ticker: 'MOO', name: 'VanEck Agribusiness' },
-  { ticker: 'PBJ', name: 'Invesco Food & Beverage' },
-  { ticker: 'VNQ', name: 'Vanguard Real Estate' },
   { ticker: 'UFO', name: 'Procure Space' },
 ]
 
@@ -160,6 +165,7 @@ export const TAPE_INDEXES: { ticker: string; label: string }[] = [
 
 export const ETF_LISTS: Record<EtfListId, EtfEntry[]> = {
   group: GROUP_ETFS,
+  themeetfs: THEME_ETFS,
   sectors: SECTOR_ETFS,
   equal: EQUAL_WEIGHT_ETFS,
   country: COUNTRY_ETFS,

@@ -1,14 +1,14 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
-import { compareNullable } from '../../lib/perfWindows'
 import { fmtPct, pctClass } from '../../lib/pulseFormat'
+import { sortByColumn, toggleSort, type SortDir } from '../../lib/tableSort'
 
 export interface Column<T> {
   key: string
   label: string
   /** Numeric value used for sorting; percent columns are also rendered from it. */
   value?: (row: T) => number | null | undefined
-  /** Text sort key for non-numeric columns. */
-  text?: (row: T) => string
+  /** Text sort key for non-numeric columns. Blank and null sort last. */
+  text?: (row: T) => string | null | undefined
   render?: (row: T, ctx: { rows: readonly T[]; index: number }) => ReactNode
   pct?: boolean
   align?: 'left' | 'right'
@@ -26,7 +26,7 @@ export function SortableTable<T>({
   rows: readonly T[]
   columns: Column<T>[]
   rowKey: (row: T) => string
-  defaultSort: { key: string; dir: 'asc' | 'desc' }
+  defaultSort: { key: string; dir: SortDir }
   renderExpanded?: (row: T) => ReactNode
   emptyText?: string
 }) {
@@ -35,15 +35,7 @@ export function SortableTable<T>({
 
   const sorted = useMemo(() => {
     const col = columns.find((c) => c.key === sort.key)
-    if (!col) return [...rows]
-    return [...rows].sort((a, b) => {
-      if (col.value) return compareNullable(col.value(a), col.value(b), sort.dir)
-      if (col.text) {
-        const cmp = col.text(a).localeCompare(col.text(b))
-        return sort.dir === 'asc' ? cmp : -cmp
-      }
-      return 0
-    })
+    return sortByColumn(rows, col, sort.dir)
   }, [rows, columns, sort])
 
   return (
@@ -56,28 +48,32 @@ export function SortableTable<T>({
             {columns.map((c) => {
               const active = sort.key === c.key
               const sortable = Boolean(c.value || c.text)
+              const right = (c.align ?? (c.pct || c.value ? 'right' : 'left')) === 'right'
               return (
                 <th
                   key={c.key}
                   aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-                  className={`whitespace-nowrap px-1.5 py-1.5 font-medium ${
-                    (c.align ?? (c.pct || c.value ? 'right' : 'left')) === 'right' ? 'text-right' : 'text-left'
-                  }`}
+                  className={`whitespace-nowrap px-1.5 py-1.5 font-medium ${right ? 'text-right' : 'text-left'}`}
                 >
                   {sortable ? (
                     <button
                       type="button"
-                      onClick={() =>
-                        setSort((s) =>
-                          s.key === c.key
-                            ? { key: c.key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
-                            : { key: c.key, dir: c.value ? 'desc' : 'asc' },
-                        )
-                      }
-                      className={`uppercase hover:text-terminal-fg ${active ? 'text-terminal-blue' : ''}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setSort((s) => toggleSort(s, c.key, c.value ? 'number' : 'text'))
+                      }}
+                      className={`flex w-full cursor-pointer items-center gap-1 uppercase hover:text-terminal-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-terminal-blue ${
+                        right ? 'justify-end' : 'justify-start'
+                      } ${active ? 'text-terminal-blue' : ''}`}
                     >
-                      {c.label}
-                      {active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                      <span>{c.label}</span>
+                      {active ? (
+                        <span aria-hidden="true">{sort.dir === 'asc' ? '▲' : '▼'}</span>
+                      ) : (
+                        <span aria-hidden="true" className="pulse-sort-hint">
+                          ↕
+                        </span>
+                      )}
                     </button>
                   ) : (
                     c.label

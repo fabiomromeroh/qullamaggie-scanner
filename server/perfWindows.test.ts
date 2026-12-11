@@ -7,7 +7,15 @@ import {
   ytdBaseClose,
   type PerfBar,
 } from '../src/lib/perfWindows.ts'
-import { COUNTRY_ETFS, EQUAL_WEIGHT_ETFS, ETF_LISTS, GROUP_ETFS, SECTOR_ETFS } from '../src/lib/etfLists.ts'
+import {
+  COUNTRY_ETFS,
+  EQUAL_WEIGHT_ETFS,
+  ETF_LISTS,
+  GROUP_ETFS,
+  isEtfListId,
+  SECTOR_ETFS,
+  THEME_ETFS,
+} from '../src/lib/etfLists.ts'
 
 /** n bars, one per weekday-ish day ending 2026-10-20 16:00 ET, close = start + i. */
 function bars(n: number, start = 100, endSec = Date.UTC(2026, 9, 20, 20) / 1000): PerfBar[] {
@@ -75,14 +83,26 @@ test('movers apply the dollar-volume floor', () => {
   assert.deepEqual(losers.map((g) => g.ticker), ['DOWN'])
 })
 
+/** Tickers in the combined group list before the industry / theme split. */
+const FORMER_GROUP_ETFS = [
+  'KBE', 'KRE', 'KIE', 'IAI', 'SMH', 'XSD', 'SOXX', 'IGV', 'CLOU', 'SKYY', 'WCLD', 'HACK', 'CIBR', 'BOTZ', 'AIQ',
+  'ARKK', 'FDN', 'SOCL', 'ESPO', 'IBUY', 'IPAY', 'BLOK', 'IBB', 'XBI', 'IHI', 'XPH', 'IHF', 'ITB', 'XHB', 'XRT',
+  'PEJ', 'JETS', 'IYT', 'XTN', 'ITA', 'XAR', 'PAVE', 'GRID', 'XME', 'COPX', 'GDX', 'GDXJ', 'SIL', 'LIT', 'REMX',
+  'URA', 'NLR', 'TAN', 'ICLN', 'XOP', 'OIH', 'AMLP', 'KWEB', 'IWO', 'IWN', 'IPO', 'MOO', 'PBJ', 'VNQ', 'UFO',
+]
+
 test('ETF lists are non-empty, unique per list, and the requested names are present', () => {
   for (const [id, list] of Object.entries(ETF_LISTS)) {
     const tickers = list.map((e) => e.ticker)
     assert.equal(new Set(tickers).size, tickers.length, id)
   }
-  assert.ok(GROUP_ETFS.length >= 40 && GROUP_ETFS.length <= 80)
-  for (const t of ['KBE', 'KRE', 'IWO', 'ESPO', 'CLOU', 'KIE', 'SKYY', 'XSD', 'SMH', 'IBB', 'XBI', 'ITB', 'XHB', 'TAN', 'URA', 'JETS']) {
+  assert.equal(GROUP_ETFS.length + THEME_ETFS.length, 60)
+  for (const t of ['KBE', 'KRE', 'IWO', 'IWN', 'KIE', 'XSD', 'SMH', 'IBB', 'XBI', 'ITB', 'XHB', 'JETS']) {
     assert.ok(GROUP_ETFS.some((e) => e.ticker === t), t)
+  }
+  for (const t of ['ESPO', 'CLOU', 'SKYY', 'TAN', 'URA', 'ARKK', 'UFO', 'HACK', 'PAVE']) {
+    assert.ok(THEME_ETFS.some((e) => e.ticker === t), t)
+    assert.equal(GROUP_ETFS.some((e) => e.ticker === t), false, t)
   }
   for (const t of ['XLK', 'XLF', 'XLV', 'XLE', 'XLI', 'XLY', 'XLP', 'XLU', 'XLB', 'XLRE', 'XLC', 'IJT', 'IJS', 'IJH', 'IJJ', 'IJK', 'MDY', 'SPY', 'QQQ', 'IWM']) {
     assert.ok(SECTOR_ETFS.some((e) => e.ticker === t), t)
@@ -93,4 +113,21 @@ test('ETF lists are non-empty, unique per list, and the requested names are pres
   for (const t of ['EWJ', 'EWZ', 'EWG', 'EWU', 'FXI', 'MCHI', 'INDA', 'EWW', 'EWC', 'EWA', 'EWY', 'EWT']) {
     assert.ok(COUNTRY_ETFS.some((e) => e.ticker === t), t)
   }
+})
+
+test('group and theme ETF lists partition the former 60 group tickers', () => {
+  assert.equal(FORMER_GROUP_ETFS.length, 60)
+  assert.equal(new Set(FORMER_GROUP_ETFS).size, 60)
+  const group = GROUP_ETFS.map((e) => e.ticker)
+  const theme = THEME_ETFS.map((e) => e.ticker)
+  const union = [...group, ...theme]
+  assert.equal(union.length, 60)
+  assert.equal(new Set(union).size, 60)
+  assert.deepEqual([...union].sort(), [...FORMER_GROUP_ETFS].sort())
+  assert.deepEqual(group.slice(-2), ['IWO', 'IWN'])
+  assert.equal(theme.includes('IWO') || theme.includes('IWN'), false)
+  assert.equal(isEtfListId('themeetfs'), true)
+  assert.equal(isEtfListId('groups'), false)
+  assert.equal(ETF_LISTS.themeetfs, THEME_ETFS)
+  assert.equal(ETF_LISTS.group, GROUP_ETFS)
 })

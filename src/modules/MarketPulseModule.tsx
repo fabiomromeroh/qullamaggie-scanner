@@ -3,21 +3,12 @@ import { DockedTickerPanel } from '../components/DockedTickerPanel'
 import { LiquidityFilterBar } from '../components/LiquidityFilterBar'
 import { ThemeFilterSelects } from '../components/ThemeFilterSelects'
 import { EtfTable } from '../components/pulse/EtfTable'
-import { ThemeTracker } from '../components/pulse/ThemeTracker'
+import { GroupTracker } from '../components/pulse/GroupTracker'
+import { ThemesTable } from '../components/pulse/ThemesTable'
 import { TickerTape } from '../components/pulse/TickerTape'
-import { subFromHash } from '../lib/modules'
+import { PULSE_TABS, pulseTabFromHash, type PulseTab } from '../lib/pulseTabs'
 import { normalizeTickerList } from '../lib/tickerListNav'
 import { TickerModalContext, useTickerModal, type TickerModalTarget } from '../lib/tickerModalContext'
-
-const PULSE_TABS = [
-  { id: 'themes', label: 'Theme Tracker' },
-  { id: 'group', label: 'Group ETFs' },
-  { id: 'sectors', label: 'S&P Sectors' },
-  { id: 'equal', label: 'Equal Weight' },
-  { id: 'country', label: 'Country ETFs' },
-] as const
-
-type PulseTab = (typeof PULSE_TABS)[number]['id']
 
 /** Tailwind `lg`. Below this the dock falls back to the centred ticker modal. */
 const LG_MEDIA = '(min-width: 1024px)'
@@ -37,8 +28,8 @@ function clampGridWidth(width: number, parentWidth: number): number {
 }
 
 function tabFromHash(): PulseTab {
-  const sub = typeof window === 'undefined' ? null : subFromHash(window.location.hash)
-  return PULSE_TABS.find((t) => t.id === sub)?.id ?? 'themes'
+  if (typeof window === 'undefined') return 'themes'
+  return pulseTabFromHash(window.location.hash)
 }
 
 export function MarketPulseModule() {
@@ -123,7 +114,14 @@ export function MarketPulseModule() {
   }, [])
 
   const dockOpen = Boolean(docked && wide)
-  const table = tab === 'themes' ? <ThemeTracker /> : <EtfTable key={tab} list={tab} />
+  const table =
+    tab === 'themes' ? (
+      <ThemesTable />
+    ) : tab === 'groups' ? (
+      <GroupTracker />
+    ) : (
+      <EtfTable key={tab} list={tab} />
+    )
 
   return (
     <TickerModalContext.Provider value={api}>
