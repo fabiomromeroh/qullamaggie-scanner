@@ -19,6 +19,7 @@ import { formatScanProgressBanner } from '../lib/scanProgress'
 import { afterDashboardRead, decidePoll, type FollowPhase } from '../lib/scanFollowState'
 import type { ScanProgress } from '../lib/scanProgress'
 import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
+import { publishDashboardIdeas } from '../lib/dashboardIdeas'
 import {
   dashboardWhileScanning,
   loadDashboardSnapshot,
@@ -750,6 +751,11 @@ export function useDashboard() {
   useEffect(() => {
     saveStoredScanFilters(scanFilters)
   }, [scanFilters])
+
+  useEffect(() => {
+    if (!data || !Array.isArray(data.ideas)) return
+    publishDashboardIdeas(data.ideas, data.source === 'demo' ? 'demo' : 'live')
+  }, [data])
 
   const setFilters = useCallback((next: IdeaFilters) => {
     const result = applyFilterChange(

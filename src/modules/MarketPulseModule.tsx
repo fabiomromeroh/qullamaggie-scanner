@@ -1,29 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { DockedTickerPanel } from '../components/DockedTickerPanel'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { PulseDetailSheet } from '../components/pulse/PulseDetailSheet'
 import { EtfTable } from '../components/pulse/EtfTable'
 import { GroupTracker } from '../components/pulse/GroupTracker'
 import { ThemesTable } from '../components/pulse/ThemesTable'
 import { TickerTape } from '../components/pulse/TickerTape'
+import { useUserWatchlist } from '../hooks/useUserWatchlist'
 import { PULSE_TABS, pulseTabFromHash, type PulseTab } from '../lib/pulseTabs'
 import { normalizeTickerList } from '../lib/tickerListNav'
-import { TickerModalContext, useTickerModal, type TickerModalTarget } from '../lib/tickerModalContext'
-
-/** Tailwind `lg`. Below this the dock falls back to the centred ticker modal. */
-const LG_MEDIA = '(min-width: 1024px)'
-/** Matches `min-w-[420px]` on the docked chart. The grid keeps the rest only up to its content. */
-const CHART_MIN_PX = 420
-const GRID_MIN_PX = 220
-
-function isLgUp(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia(LG_MEDIA).matches
-}
-
-function clampGridWidth(width: number, parentWidth: number): number {
-  const room = Math.floor(parentWidth - CHART_MIN_PX)
-  if (room <= 0) return Math.max(0, Math.round(width))
-  const min = Math.min(GRID_MIN_PX, room)
-  return Math.min(room, Math.max(min, Math.round(width)))
-}
+import { TickerModalContext, type TickerModalTarget } from '../lib/tickerModalContext'
 
 function tabFromHash(): PulseTab {
   if (typeof window === 'undefined') return 'themes'
@@ -31,15 +15,10 @@ function tabFromHash(): PulseTab {
 }
 
 export function MarketPulseModule() {
-  const parent = useTickerModal()
-  const [wide, setWide] = useState(isLgUp)
   const [tab, setTab] = useState<PulseTab>(tabFromHash)
-  const [docked, setDocked] = useState<TickerModalTarget | null>(null)
-  /** null = grid sizes to the table. A number is the width chosen by dragging the split. */
-  const [gridWidth, setGridWidth] = useState<number | null>(null)
-  const splitRef = useRef<HTMLDivElement>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
-  const gridWidthRef = useRef<number | null>(null)
+  const [target, setTarget] = useState<TickerModalTarget | null>(null)
+  // Keeps the shared watchlist sync alive while Pulse is open, including before a list expands.
+  useUserWatchlist()
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash())
@@ -47,71 +26,40 @@ export function MarketPulseModule() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const open = useCallback(
-    (t: TickerModalTarget) => {
-      const ticker = t.ticker.toUpperCase()
-      const list = normalizeTickerList(t.list)
-      const names: Record<string, string> = {}
-      if (t.names) {
-        for (const [key, value] of Object.entries(t.names)) {
-          if (!value) continue
-          names[key.trim().toUpperCase()] = value
-        }
-      }
-      if (t.name) names[ticker] = t.name
-      const target: TickerModalTarget = {
-        ticker,
-        name: names[ticker] ?? t.name,
-        ...(list.length ? { list } : {}),
-        ...(Object.keys(names).length ? { names } : {}),
-      }
-      if (isLgUp()) {
-        parent.close()
-        setDocked(target)
-      } else {
-        setDocked(null)
-        parent.open(target)
-      }
-    },
-    [parent],
-  )
-
-  useEffect(() => {
-    const mq = window.matchMedia(LG_MEDIA)
-    const onChange = () => {
-      const next = mq.matches
-      setWide(next)
-      if (!next && docked) {
-        parent.open(docked)
-        gridWidthRef.current = null
-        setGridWidth(null)
-        setDocked(null)
+  const open = useCallback((t: TickerModalTarget) => {
+    const ticker = t.ticker.trim().toUpperCase()
+    const list = normalizeTickerList(t.list)
+    const names: Record<string, string> = {}
+    if (t.names) {
+      for (const [key, value] of Object.entries(t.names)) {
+        if (!value) continue
+        names[key.trim().toUpperCase()] = value
       }
     }
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [parent, docked])
+    if (t.name) names[ticker] = t.name
+    setTarget({
+      ticker,
+      name: names[ticker] ?? t.name,
+      ...(list.length ? { list } : {}),
+      ...(Object.keys(names).length ? { names } : {}),
+    })
+  }, [])
+
+  const close = useCallback(() => setTarget(null), [])
+
+  const onSelectTicker = useCallback((ticker: string) => {
+    const key = ticker.trim().toUpperCase()
+    setTarget((current) => {
+      if (!current) return current
+      return { ...current, ticker: key, name: current.names?.[key] }
+    })
+  }, [])
 
   const select = (id: PulseTab) => {
     window.history.replaceState(null, '', `#pulse/${id}`)
     setTab(id)
   }
-  const close = useCallback(() => {
-    gridWidthRef.current = null
-    setGridWidth(null)
-    setDocked(null)
-  }, [])
   const api = useMemo(() => ({ open, close }), [open, close])
-  const resizeDock = useCallback((deltaX: number) => {
-    const measured = gridRef.current?.getBoundingClientRect().width ?? 0
-    const parent = splitRef.current?.getBoundingClientRect().width ?? 0
-    if (gridWidthRef.current == null) gridWidthRef.current = measured
-    const next = clampGridWidth(gridWidthRef.current + deltaX, parent || measured + CHART_MIN_PX)
-    gridWidthRef.current = next
-    setGridWidth(next)
-  }, [])
-
-  const dockOpen = Boolean(docked && wide)
   const table =
     tab === 'themes' ? (
       <ThemesTable />
@@ -123,69 +71,37 @@ export function MarketPulseModule() {
 
   return (
     <TickerModalContext.Provider value={api}>
-      <div ref={splitRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <TickerTape />
         <div
-          ref={gridRef}
-          style={
-            dockOpen
-              ? {
-                  maxWidth: `calc(100% - ${CHART_MIN_PX}px)`,
-                  ...(gridWidth != null ? { width: gridWidth } : {}),
-                }
-              : undefined
-          }
-          className={
-            dockOpen
-              ? 'flex min-h-0 w-max min-w-0 shrink-0 flex-col overflow-hidden'
-              : 'flex min-h-0 min-w-0 flex-1 flex-col'
-          }
+          role="tablist"
+          className="flex shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1"
         >
-          <div className={dockOpen ? 'w-0 min-w-full shrink-0 [contain:inline-size]' : undefined}>
-            <TickerTape />
-          </div>
-          <div
-            role="tablist"
-            className={`flex shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1 ${
-              dockOpen ? 'w-0 min-w-full [contain:inline-size]' : ''
-            }`}
-          >
-            {PULSE_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                onClick={() => select(t.id)}
-                className={`whitespace-nowrap rounded-t px-3 py-1 text-xs ${
-                  tab === t.id
-                    ? 'border border-b-0 border-terminal-border-bright bg-terminal-elevated text-terminal-fg'
-                    : 'text-terminal-muted hover:text-terminal-fg'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <div
-            className={
-              dockOpen
-                ? 'min-h-0 min-w-0 flex-1 overflow-x-auto bg-terminal-panel'
-                : 'flex min-h-0 flex-1 flex-col bg-terminal-panel'
-            }
-          >
-            {/* `contents` when undocked keeps the table mounted in the original flex column. */}
-            <div className={dockOpen ? 'flex h-full w-max shrink-0 flex-col' : 'contents'}>{table}</div>
-          </div>
-          <footer
-            className={`shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim ${
-              dockOpen ? 'w-0 min-w-full overflow-hidden [contain:inline-size]' : ''
-            }`}
-          >
-            Market Pulse · Finviz groups + Yahoo (unofficial, delayed) · Not investment advice
-          </footer>
+          {PULSE_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => select(t.id)}
+              className={`whitespace-nowrap rounded-t px-3 py-1 text-xs ${
+                tab === t.id
+                  ? 'border border-b-0 border-terminal-border-bright bg-terminal-elevated text-terminal-fg'
+                  : 'text-terminal-muted hover:text-terminal-fg'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        {dockOpen && docked ? (
-          <DockedTickerPanel target={docked} onResize={resizeDock} onClose={close} />
+        <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
+          <div className="contents">{table}</div>
+        </div>
+        <footer className="shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim">
+          Market Pulse · Finviz groups + Yahoo (unofficial, delayed) · Not investment advice
+        </footer>
+        {target ? (
+          <PulseDetailSheet target={target} onClose={close} onSelectTicker={onSelectTicker} />
         ) : null}
       </div>
     </TickerModalContext.Provider>

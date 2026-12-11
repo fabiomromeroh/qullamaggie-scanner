@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
+import { useUserWatchlist } from '../../hooks/useUserWatchlist'
 import { memberCountLabel } from '../../lib/membershipFootnote'
 import { fmtCompact, fmtPct, fmtPrice, pctClass } from '../../lib/pulseFormat'
 import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import { TickerLink } from '../TickerModal'
+import { WatchlistPinButton } from '../WatchlistPinButton'
 
 interface MembersResponse {
   slug: string
@@ -47,6 +49,7 @@ export function MemberList({ url }: { url: string }) {
     () => tickerNamesMap(visible.map((m) => ({ ticker: m.ticker, name: m.company }))),
     [visible],
   )
+  const watchlist = useUserWatchlist()
   if (loading && !data) return <span className="text-[11px] text-terminal-muted">Loading members…</span>
   if (error) return <span className="text-[11px] text-terminal-red">Members unavailable: {error}</span>
   if (!data) return null
@@ -59,7 +62,13 @@ export function MemberList({ url }: { url: string }) {
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-4 gap-y-0.5 text-[11px]">
         {visible.map((m) => (
-          <div key={m.ticker} className="flex items-baseline gap-2">
+          <div key={m.ticker} className="flex items-center gap-2">
+            <WatchlistPinButton
+              ticker={m.ticker}
+              isPinned={watchlist.isPinned}
+              isOnWatchlist={watchlist.isOnWatchlist}
+              onTogglePin={watchlist.toggle}
+            />
             <TickerLink ticker={m.ticker} name={m.company} list={list} names={names} className="w-14 text-left" />
             <span className={`w-16 text-right font-mono ${pctClass(m.changePct)}`}>{fmtPct(m.changePct)}</span>
             <span className="w-14 text-right font-mono text-terminal-muted">

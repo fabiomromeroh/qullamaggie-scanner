@@ -1,5 +1,4 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { Pin, PinOff } from 'lucide-react'
 import type { EarningsStatus, TradingIdea } from '../types'
 import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
@@ -12,6 +11,7 @@ import { ResizeHandle } from './ResizeHandle'
 import { CopyForTradingView } from './CopyForTradingView'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
+import { WatchlistPinButton } from './WatchlistPinButton'
 import { metricTipAttrs, type MetricId } from '../lib/metricDefinitions'
 import {
   ideaSortChoices,
@@ -284,43 +284,6 @@ function finvizPerfTitle(
   return `${periodLabel ?? 'Period'} performance from snapshot members via Yahoo/Finnhub, not Finviz's live screener: ${shown}`
 }
 
-function PinButton({
-  ticker,
-  isPinned,
-  isOnWatchlist,
-  onTogglePin,
-}: {
-  ticker: string
-  isPinned?: (ticker: string) => boolean
-  isOnWatchlist?: (ticker: string) => boolean
-  onTogglePin?: (ticker: string) => void
-}) {
-  if (!onTogglePin) return <span className="text-terminal-dim">·</span>
-  return (
-    <button
-      type="button"
-      title={isPinned?.(ticker) ? 'Unpin' : 'Pin to watchlist'}
-      aria-label={isPinned?.(ticker) ? 'Remove from watchlist' : 'Pin to watchlist'}
-      {...metricTipAttrs('watchlistPin')}
-      onClick={(e) => {
-        e.stopPropagation()
-        onTogglePin(ticker)
-      }}
-      className={`rounded p-1.5 min-h-9 min-w-9 inline-flex items-center justify-center ${
-        isOnWatchlist?.(ticker)
-          ? 'text-terminal-amber'
-          : 'text-terminal-dim hover:text-terminal-amber'
-      }`}
-    >
-      {isPinned?.(ticker) ? (
-        <Pin className="h-4 w-4" />
-      ) : (
-        <PinOff className="h-4 w-4" />
-      )}
-    </button>
-  )
-}
-
 function IdeaCard({
   idea,
   selected,
@@ -388,7 +351,7 @@ function IdeaCard({
             <MetricTip id="dayPct">{fmtPct(idea.dayPct)}</MetricTip>
           </div>
         </div>
-        <PinButton
+        <WatchlistPinButton
           ticker={idea.ticker}
           isPinned={isPinned}
           isOnWatchlist={isOnWatchlist}
@@ -1042,7 +1005,7 @@ export function IdeasTable({
                     className={`sticky z-[5] overflow-hidden px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
                     style={{ left: 0, width: pinW, minWidth: pinW }}
                   >
-                    <PinButton
+                    <WatchlistPinButton
                       ticker={idea.ticker}
                       isPinned={isPinned}
                       isOnWatchlist={isOnWatchlist}
