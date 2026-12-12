@@ -870,11 +870,41 @@ th.qm-th-resizable {
 /* iOS Home Screen (standalone) with apple-mobile-web-app-status-bar-style=black-translucent draws the
    status bar / Dynamic Island over the page, so the top Scanner nav needs to start below it.
    Padding (not margin) keeps the nav's solid background painted behind the status bar.
-   env() is 0px in desktop browsers and in normal mobile Safari, so nothing changes there. */
+   Left/right use the same padding so landscape (notch on the side, inset-top often 0) keeps
+   the switcher off the rounded corners. env() is 0px on desktop and in normal mobile Safari. */
 .qm-app-nav {
+  background: var(--color-terminal-panel);
   padding-top: calc(0.125rem + env(safe-area-inset-top, 0px));
   padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
   padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+/* iOS 26 Home Screen draws a progressive blur over the top of an installed app (about 40pt
+   past the status bar) even at rest. Safe-area padding puts the label under the clock, but
+   the nav is an in-flow flex child, so WebKit still blurs it. WebKit skips the blur when the
+   box ~4px under the middle of the top edge is position:fixed or sticky, nearly full width,
+   and has a background. This strip is that box. It stays display:none everywhere except
+   installed WebKit apps (standalone/fullscreen), so desktop and Android are unchanged.
+   background-clip:text with no text paints nothing: the nav's own background still fills the
+   status-bar area. pointer-events:none so it never takes taps. z-index is above sticky table
+   headers (z-20) and below sheets and dialogs (z-40 and up). */
+.qm-ios-edge-strip {
+  display: none;
+}
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    .qm-ios-edge-strip {
+      display: block;
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 30;
+      height: max(env(safe-area-inset-top, 0px), 11px);
+      background: var(--color-terminal-panel);
+      -webkit-background-clip: text;
+      background-clip: text;
+      pointer-events: none;
+    }
+  }
 }
 
 /* Full-screen fixed dialogs: keep clear of the status bar and the home indicator. */
