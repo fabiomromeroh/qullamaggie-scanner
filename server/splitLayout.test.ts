@@ -17,6 +17,7 @@ import {
   isTypingTarget,
   narrowListShowsRvol,
   nextTickerIndex,
+  splitFrameWidth,
 } from '../src/lib/splitLayout.ts'
 
 const MINS = { chart: SPLIT_MIN_CHART, panel: SPLIT_MIN_PANEL }
@@ -178,4 +179,15 @@ test('escClosesSheet skips native popups and still closes from plain text fields
   for (const type of ['date', 'datetime-local', 'month', 'time', 'week', 'color']) {
     assert.equal(escClosesSheet({ tagName: 'INPUT', type }), false, type)
   }
+})
+
+test('splitFrameWidth uses a dock pane and otherwise the viewport', () => {
+  assert.equal(splitFrameWidth(undefined, 1440), 1440)
+  assert.equal(splitFrameWidth(null, 1440), 1440)
+  assert.equal(splitFrameWidth(720, 1440), 720)
+  assert.equal(splitFrameWidth(720.4, 1440), 720)
+  assert.equal(splitFrameWidth(0, 1440), 1440)
+  assert.equal(splitFrameWidth(Number.NaN, 800), 800)
+  assert.equal(splitFrameWidth(undefined, 0), 0)
+  assert.equal(splitFrameWidth(-10, Number.NaN), 0)
 })

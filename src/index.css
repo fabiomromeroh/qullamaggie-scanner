@@ -343,6 +343,49 @@ body.qm-resizing .qm-resize-handle--panel::after {
   }
 }
 
+/* Market Pulse list + detail. Phones keep the children in the module column. */
+.qm-pulse-split,
+.qm-pulse-main {
+  display: contents;
+}
+
+@media (min-width: 1024px) {
+  .qm-pulse-split {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: row;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .qm-pulse-main {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 280px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* In-flow right pane. Does not use inset:0, so the list stays clickable. */
+  .qm-split-sheet.qm-split-sheet--dock {
+    position: relative;
+    inset: auto;
+    z-index: 1;
+    width: var(--pulse-dock, 720px);
+    flex: 0 0 var(--pulse-dock, 720px);
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    max-width: calc(100% - 286px);
+    overflow: hidden;
+    padding-bottom: 0;
+    border-left: 1px solid var(--color-terminal-border);
+    box-shadow: none;
+  }
+}
+
 /* Table header cells that host column resize handles */
 th.qm-th-resizable {
   position: relative;

@@ -10,7 +10,9 @@ import { SplitDetailSheet } from '../components/SplitDetailSheet'
 import { StatusBanner } from '../components/StatusBanner'
 import { WatchlistPanel } from '../components/WatchlistPanel'
 import { useDashboard } from '../hooks/useDashboard'
+import { usePulseIdea } from '../hooks/usePulseIdea'
 import { useThemePerformance } from '../hooks/useThemePerformance'
+import { resolveScannerDetail } from '../lib/scannerDetail'
 import { groupViewFilterNote } from '../lib/groupView'
 import { ideaGroupRank } from '../lib/groupPeriod'
 import { formatScanClock, scanResultSourceName, scanResultsLabel } from '../lib/scanResultsLabel'
@@ -22,7 +24,7 @@ import { formatCatalystCoverage } from '../lib/scanStatsText'
 import type { TradingIdea } from '../types'
 import { InfoTip } from '../components/InfoTip'
 
-/** The original scanner view, unchanged in behaviour; now one module of the app shell. */
+/** Scanner view: groups, results, watchlist, and the chart sheet. */
 export function ScannerModule() {
   const {
     data,
@@ -58,6 +60,16 @@ export function ScannerModule() {
     liquidity,
   } = useDashboard()
   const themePerf = useThemePerformance(period, scanSource === 'themes')
+  // A watchlist ticker missing from the scan is not a selectedIdea. Look it up
+  // the same way Market Pulse does, and still open the sheet while that runs.
+  const lookupTicker = selectedIdea || !selectedTicker ? null : selectedTicker
+  const lookupView = usePulseIdea(lookupTicker)
+  const detail = resolveScannerDetail({
+    selectedTicker,
+    selectedIdea,
+    lookup: lookupView,
+  })
+  const detailIdea = detail.open ? detail.idea : null
 
   const { widths: panelWidths, resizeGroups, resizeWatchlist, resetGroupsWidth } = useResizablePanels()
   const [tableOrder, setTableOrder] = useState<TradingIdea[] | null>(null)
@@ -73,8 +85,8 @@ export function ScannerModule() {
 
   // Same ranking as the Leading groups panel (rankGroups on the selected period).
   const selectedGroupRank = useMemo(
-    () => (selectedIdea ? ideaGroupRank(selectedIdea, groups, period) : null),
-    [selectedIdea, groups, period],
+    () => (detailIdea ? ideaGroupRank(detailIdea, groups, period) : null),
+    [detailIdea, groups, period],
   )
 
   const catalystMeta = groupView?.catalystMeta ?? data?.catalystMeta ?? null
@@ -337,13 +349,15 @@ export function ScannerModule() {
         Not investment advice · Kyle-style reference only
       </footer>
 
-      {selectedIdea ? (
+      {detail.open ? (
         <SplitDetailSheet
-          idea={selectedIdea}
+          idea={detail.idea}
           ideas={orderedIdeas}
+          pendingTicker={detail.pendingTicker}
+          detailStatus={detail.status === 'ready' ? undefined : detail.status}
           onSelectTicker={setSelectedTicker}
           onClose={() => setSelectedTicker(null)}
-          source={data?.source}
+          source={detail.idea === selectedIdea ? data?.source : lookupView.source}
           isPinned={userWatchlist.isPinned}
           onTogglePin={userWatchlist.toggle}
           groupRank={selectedGroupRank}

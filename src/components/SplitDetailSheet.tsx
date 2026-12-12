@@ -13,6 +13,7 @@ import type { IdeaGroupRank } from '../lib/groupPeriod'
 import { DEFAULT_FILTERS, type IdeaFilters, type TradingIdea } from '../types'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
 import { DetailDrawer } from './DetailDrawer'
+import { MetricTip } from './MetricTip'
 import { ResizeHandle } from './ResizeHandle'
 import { ThemeBadges } from './ThemeBadges'
 import { WatchlistPinButton } from './WatchlistPinButton'
@@ -36,6 +37,13 @@ interface Props {
   pendingName?: string
   /** Ignored when `idea` is set. */
   detailStatus?: 'loading' | 'unavailable'
+  /**
+   * `overlay` covers the module (scanner). `dock` is an in-flow right pane
+   * from 1024px up and the same full-screen sheet below that.
+   */
+  placement?: 'overlay' | 'dock'
+  /** Dock pane width. The overlay sheet fits itself to the viewport. */
+  frameWidth?: number
   onSelectTicker: (ticker: string) => void
   onClose: () => void
   source?: 'live' | 'demo'
@@ -80,6 +88,8 @@ export function SplitDetailSheet({
   pendingTicker,
   pendingName,
   detailStatus,
+  placement = 'overlay',
+  frameWidth,
   onSelectTicker,
   onClose,
   source = 'live',
@@ -91,7 +101,10 @@ export function SplitDetailSheet({
 }: Props) {
   const [listOpen, setListOpen] = useState(true)
   const listShown = scanList && listOpen
-  const { list, panel, resizeList, resizeDivider } = useSplitLayout(listShown)
+  const { list, panel, resizeList, resizeDivider } = useSplitLayout(
+    listShown,
+    placement === 'dock' ? frameWidth : undefined,
+  )
   const displayTicker = idea?.ticker ?? pendingTicker ?? ''
   const displayName = idea?.name ?? pendingName ?? ''
   const tickers = useMemo(() => {
@@ -184,10 +197,13 @@ export function SplitDetailSheet({
 
   return (
     <aside
-      className="qm-split-sheet"
+      className={placement === 'dock' ? 'qm-split-sheet qm-split-sheet--dock' : 'qm-split-sheet'}
       style={{
         ['--split-list' as string]: `${list}px`,
         ['--split-panel' as string]: `${panel}px`,
+        ...(placement === 'dock'
+          ? { ['--pulse-dock' as string]: `${Math.round(frameWidth ?? 0)}px` }
+          : {}),
       }}
       role="dialog"
       aria-modal="false"
@@ -251,6 +267,16 @@ export function SplitDetailSheet({
               </div>
               <div className="truncate text-xs text-terminal-muted">{displayName}</div>
               {idea ? <ThemeBadges themes={idea.themes} subthemes={idea.subthemes} /> : null}
+              {idea?.outsideScan ? (
+                <div className="mt-0.5">
+                  <MetricTip
+                    id="outsideScan"
+                    className="rounded px-1 text-[9px] font-normal uppercase tracking-wide text-terminal-dim"
+                  >
+                    outside scanned groups
+                  </MetricTip>
+                </div>
+              ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {scanList ? (
