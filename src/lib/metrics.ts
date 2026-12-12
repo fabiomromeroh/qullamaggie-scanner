@@ -110,7 +110,7 @@ export function dailyRvolFromVolumes(volumes: readonly number[]): { rvol20: numb
   }
 }
 
-/** Periods passed to {@link smaClose} for idea metrics and the QQQ regime. */
+/** Periods passed to {@link smaClose} for idea metrics and the QQQ/SPY regime. */
 export const SMA_PERIODS = { sma10: 10, sma20: 20, sma50: 50, sma200: 200 } as const
 
 /** Session windows used by {@link computeIdeaMetrics}. */
@@ -207,7 +207,7 @@ export const NEAR_ATH_PCT = 5
  */
 export const NEAR_ATH_MAX_PCT = NEAR_ATH_PCT
 
-/** computeMarketRegime thresholds on QQQ daily bars. */
+/** computeMarketRegime / index10gt20 thresholds on QQQ and SPY daily bars. */
 export const REGIME_CONFIG = {
   minBars: 55,
   /** SMA50 slope compares the current SMA50 with SMA50 on closes dropping this many sessions. */
@@ -424,6 +424,35 @@ export function deriveCharacteristics(m: {
 }
 
 /**
+ * SMA10 > SMA20 on daily closes.
+ * Null when there are fewer than {@link REGIME_CONFIG.minBars} bars or either
+ * average cannot be computed. The same rule as QQQ 10>20. A tie is false (not above),
+ * not null.
+ */
+export function index10gt20(bars: DailyBar[]): boolean | null {
+  if (bars.length < REGIME_CONFIG.minBars) return null
+  const closes = [...bars].sort((a, b) => a.t - b.t).map((b) => b.c)
+  const sma10 = smaClose(closes, SMA_PERIODS.sma10)
+  const sma20 = smaClose(closes, SMA_PERIODS.sma20)
+  if (sma10 == null || sma20 == null) return null
+  return sma10 > sma20
+}
+
+/**
+ * Copy a QQQ regime and set SPY 10>20 from SPY daily bars.
+ * Null bars, a failed fetch, or short history become `spy10gt20: null` (unknown, not OFF).
+ * A null regime stays null. Does not invent a QQQ reading.
+ */
+export function attachSpy10gt20(
+  regime: MarketRegime | null,
+  spyBars: DailyBar[] | null | undefined,
+): MarketRegime | null {
+  if (!regime) return null
+  if (!spyBars) return { ...regime, spy10gt20: null }
+  return { ...regime, spy10gt20: index10gt20(spyBars) }
+}
+
+/**
  * QQQ regime: 10>20 from SMA10 vs SMA20; ST direction from price vs SMA50 + SMA50 slope.
  */
 export function computeMarketRegime(bars: DailyBar[]): MarketRegime | null {
@@ -434,9 +463,8 @@ export function computeMarketRegime(bars: DailyBar[]): MarketRegime | null {
   const sma10 = smaClose(closes, SMA_PERIODS.sma10)
   const sma20 = smaClose(closes, SMA_PERIODS.sma20)
   const sma50 = smaClose(closes, SMA_PERIODS.sma50)
-  if (sma10 == null || sma20 == null || sma50 == null) return null
-
-  const qqq10gt20 = sma10 > sma20
+  const qqq10gt20 = index10gt20(bars)
+  if (qqq10gt20 == null || sma10 == null || sma20 == null || sma50 == null) return null
   const sma50Prev = smaClose(closes.slice(0, -REGIME_CONFIG.slopeLookbackSessions), 50)
   const slopePct = sma50Prev != null ? pctChange(sma50Prev, sma50) : 0
   const vs50 = pctChange(sma50, price)

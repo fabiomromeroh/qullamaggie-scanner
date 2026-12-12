@@ -12,6 +12,12 @@ export type StDirection = 'Uptrend' | 'Sideways' | 'Downtrend'
 export interface MarketRegime {
   /** QQQ SMA10 > SMA20 */
   qqq10gt20: boolean
+  /**
+   * SPY SMA10 > SMA20, same bars rule as `qqq10gt20`.
+   * Omitted on older snapshots. Null when the SPY fetch failed or history was short.
+   * Missing and null are unknown, not OFF.
+   */
+  spy10gt20?: boolean | null
   /** Heuristic: Uptrend / Sideways / Downtrend from QQQ vs SMA50 / slope */
   stDirection: StDirection
   /** Optional detail for tooltips */
@@ -416,7 +422,7 @@ export interface DashboardData {
   asOf: string
   groups: IndustryGroup[]
   ideas: TradingIdea[]
-  /** Optional QQQ-derived regime (live when available). */
+  /** Optional QQQ regime, plus SPY 10>20 when that fetch succeeded. */
   marketRegime?: MarketRegime | null
   /** Scan universe size attempted (live). */
   scanUniverseSize?: number

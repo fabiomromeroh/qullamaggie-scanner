@@ -1,5 +1,13 @@
 import { RefreshCw } from 'lucide-react'
 import type { MarketRegime } from '../types'
+import { useIndexQuotes, type IndexQuoteMap } from '../hooks/useIndexQuotes'
+import {
+  format10gt20,
+  formatIndexChip,
+  INDEX_CHIP_SYMBOLS,
+  indexChipSelection,
+  tone10gt20,
+} from '../lib/indexChips'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
@@ -17,6 +25,61 @@ interface HeaderProps {
   stage15Count?: number
   shortlistCount?: number
   emergencyFallback?: boolean
+  /** Opens the scanner chart the same way an off-scan watchlist ticker does. */
+  onSelectTicker: (ticker: string) => void
+  selectedTicker?: string | null
+}
+
+function SpyTenTwenty({ value }: { value: boolean | null | undefined }) {
+  const text = format10gt20(value)
+  const known = value === true || value === false
+  return (
+    <MetricTip id="marketRegimeSpy10gt20" className={tone10gt20(value)}>
+      SPY 10&gt;20 <span className={known ? 'text-terminal-fg' : 'text-terminal-dim'}>{text}</span>
+    </MetricTip>
+  )
+}
+
+function IndexChipRow({
+  quotes,
+  selectedTicker,
+  onSelectTicker,
+}: {
+  quotes: IndexQuoteMap
+  selectedTicker: string | null
+  onSelectTicker: (ticker: string) => void
+}) {
+  const selected = selectedTicker?.trim().toUpperCase() ?? ''
+  return (
+    <>
+      {INDEX_CHIP_SYMBOLS.map((symbol) => {
+        const model = formatIndexChip(symbol, quotes[symbol])
+        const open = selected === symbol
+        return (
+          <button
+            key={symbol}
+            type="button"
+            data-index-chip={symbol}
+            aria-label={model.ariaLabel}
+            aria-pressed={open}
+            onClick={() => {
+              const next = indexChipSelection(symbol)
+              if (next) onSelectTicker(next)
+            }}
+            className={`qm-index-chip inline-flex max-w-full min-w-0 flex-wrap items-baseline gap-x-1 whitespace-normal rounded border px-1.5 py-0.5 text-left font-mono text-[11px] leading-tight focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-terminal-blue sm:text-xs ${
+              open
+                ? 'border-terminal-blue bg-terminal-elevated text-terminal-fg'
+                : 'border-terminal-border-bright bg-terminal-elevated/70 text-terminal-muted hover:border-terminal-blue hover:text-terminal-fg'
+            }`}
+          >
+            <span className="font-semibold text-terminal-fg">{model.symbol}</span>
+            <span className={model.dayPctClass || 'text-terminal-dim'}>{model.dayPctText}</span>
+            <span className={model.ready ? 'text-terminal-fg' : 'text-terminal-dim'}>{model.priceText}</span>
+          </button>
+        )
+      })}
+    </>
+  )
 }
 
 export function Header({
@@ -32,7 +95,10 @@ export function Header({
   stage15Count,
   shortlistCount,
   emergencyFallback,
+  onSelectTicker,
+  selectedTicker = null,
 }: HeaderProps) {
+  const indexQuotes = useIndexQuotes()
   const downtrend = marketRegime?.stDirection === 'Downtrend'
   const asOfTip = asOfExtra ?? (source === 'live' ? 'Live' : source)
 
@@ -67,6 +133,16 @@ export function Header({
                   QQQ 10&gt;20{' '}
                   <span className="text-terminal-fg">{marketRegime.qqq10gt20 ? 'ON' : 'OFF'}</span>
                 </MetricTip>
+                <SpyTenTwenty value={marketRegime.spy10gt20} />
+              </>
+            ) : null}
+            <IndexChipRow
+              quotes={indexQuotes}
+              selectedTicker={selectedTicker}
+              onSelectTicker={onSelectTicker}
+            />
+            {marketRegime ? (
+              <>
                 <span className="text-terminal-border-bright">|</span>
                 <MetricTip
                   id="marketRegimeSt"
@@ -164,6 +240,16 @@ export function Header({
               QQQ 10&gt;20{' '}
               <span className="text-terminal-fg">{marketRegime.qqq10gt20 ? 'ON' : 'OFF'}</span>
             </MetricTip>
+            <SpyTenTwenty value={marketRegime.spy10gt20} />
+          </>
+        ) : null}
+        <IndexChipRow
+          quotes={indexQuotes}
+          selectedTicker={selectedTicker}
+          onSelectTicker={onSelectTicker}
+        />
+        {marketRegime ? (
+          <>
             <MetricTip
               id="marketRegimeSt"
               extra={marketRegime.detail}

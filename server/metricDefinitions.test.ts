@@ -271,6 +271,8 @@ test('tooltip text is built from the live scanner constants', () => {
   includes('earningsAvoid', `${EARNINGS_PROXIMITY.avoidMaxTradingDays}`)
   includes('earningsAlert', `${EARNINGS_PROXIMITY.alertTradingDays}`)
   includes('marketRegime10gt20', `${REGIME_CONFIG.minBars}`)
+  includes('marketRegimeSpy10gt20', `${REGIME_CONFIG.minBars}`)
+  includes('marketRegimeSpy10gt20', 'SPY')
   includes('marketRegimeSt', `${REGIME_CONFIG.upSlopeMinPct}`)
   includes('marketRegimeSt', `${REGIME_CONFIG.downSlopeMaxPct}`)
   includes('marketRegimeSt', `${REGIME_CONFIG.slopeLookbackSessions}`)

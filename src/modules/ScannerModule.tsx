@@ -177,6 +177,8 @@ export function ScannerModule() {
         stage15Count={data?.stage15Count}
         shortlistCount={data?.shortlistCount}
         emergencyFallback={data?.emergencyFallback}
+        selectedTicker={selectedTicker}
+        onSelectTicker={setSelectedTicker}
       />
 
       {data ? (

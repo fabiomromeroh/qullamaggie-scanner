@@ -443,6 +443,15 @@ th.qm-th-resizable {
     align-items: center;
   }
 
+  .qm-header-mobile-stats > * {
+    min-width: 0;
+  }
+
+  .qm-header-mobile-stats .qm-index-chip {
+    justify-self: start;
+    max-width: 100%;
+  }
+
   .qm-header-mobile-stats .qm-header-span,
   .qm-header-mobile-stats .qm-asof {
     grid-column: 1 / -1;

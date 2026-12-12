@@ -662,6 +662,12 @@ export const METRIC_DEFS = {
     "Whether QQQ's 10-day average is above its 20-day average.",
     `Needs at least ${REGIME_CONFIG.minBars} QQQ daily bars. On when the 10-day average is above the 20-day average.`,
   ),
+  marketRegimeSpy10gt20: d(
+    'SPY 10>20',
+    "Whether SPY's 10-day average is above its 20-day average.",
+    `Needs at least ${REGIME_CONFIG.minBars} SPY daily bars. On when the 10-day average is above the 20-day average.`,
+    'Blank when SPY bars are unavailable. That is not an OFF reading.',
+  ),
   marketRegimeSt: d(
     'ST direction',
     "QQQ's trend versus its 50-day average.",
