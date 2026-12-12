@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
+import { usePulseCompact } from '../../hooks/usePulseCompact'
 import { useUserWatchlist } from '../../hooks/useUserWatchlist'
 import { memberCountLabel } from '../../lib/membershipFootnote'
+import { memberCompactCells } from '../../lib/pulseCompact'
 import { fmtCompact, fmtPct, fmtPrice, pctClass } from '../../lib/pulseFormat'
 import { normalizeTickerList, tickerNamesMap } from '../../lib/tickerListNav'
 import { TickerLink } from '../TickerModal'
@@ -50,34 +52,46 @@ export function MemberList({ url }: { url: string }) {
     [visible],
   )
   const watchlist = useUserWatchlist()
+  const { compact, listWidth } = usePulseCompact()
+  const cells = memberCompactCells(compact, listWidth)
   if (loading && !data) return <span className="text-[11px] text-terminal-muted">Loading members…</span>
   if (error) return <span className="text-[11px] text-terminal-red">Members unavailable: {error}</span>
   if (!data) return null
   return (
     <div>
-      <div className="mb-1 text-[10px] text-terminal-dim">
+      <div className="qm-pulse-note mb-1 text-[10px] text-terminal-dim">
         {memberCountLabel(visible.length)} · Finviz snapshot {data.generatedAt.slice(0, 10)} (size floor only) ·{' '}
         {data.quotesSource ?? 'Yahoo quotes'}
         {data.quotesError ? <span className="text-terminal-red"> · quotes unavailable: {data.quotesError}</span> : null}
       </div>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-4 gap-y-0.5 text-[11px]">
+      <div
+        className={
+          cells.company
+            ? 'grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-x-4 gap-y-0.5 text-[11px]'
+            : 'flex flex-col gap-y-0.5 text-[11px]'
+        }
+      >
         {visible.map((m) => (
-          <div key={m.ticker} className="flex items-center gap-2">
+          <div key={m.ticker} className="flex min-w-0 items-center gap-2">
             <WatchlistPinButton
               ticker={m.ticker}
               isPinned={watchlist.isPinned}
               isOnWatchlist={watchlist.isOnWatchlist}
               onTogglePin={watchlist.toggle}
             />
-            <TickerLink ticker={m.ticker} name={m.company} list={list} names={names} className="w-14 text-left" />
-            <span className={`w-16 text-right font-mono ${pctClass(m.changePct)}`}>{fmtPct(m.changePct)}</span>
-            <span className="w-14 text-right font-mono text-terminal-muted">
-              {m.price != null && Number.isFinite(m.price) ? fmtPrice(m.price) : <UnknownMark />}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-terminal-dim" title={m.company}>
-              {m.company}
-              {m.marketCap ? ` · ${fmtCompact(m.marketCap)}` : ''}
-            </span>
+            <TickerLink ticker={m.ticker} name={m.company} list={list} names={names} className="w-14 shrink-0 text-left" />
+            <span className={`w-16 shrink-0 text-right font-mono ${pctClass(m.changePct)}`}>{fmtPct(m.changePct)}</span>
+            {cells.price ? (
+              <span className="w-14 shrink-0 text-right font-mono text-terminal-muted">
+                {m.price != null && Number.isFinite(m.price) ? fmtPrice(m.price) : <UnknownMark />}
+              </span>
+            ) : null}
+            {cells.company ? (
+              <span className="min-w-0 flex-1 truncate text-terminal-dim" title={m.company}>
+                {m.company}
+                {m.marketCap ? ` · ${fmtCompact(m.marketCap)}` : ''}
+              </span>
+            ) : null}
           </div>
         ))}
       </div>

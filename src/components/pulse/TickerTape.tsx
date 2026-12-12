@@ -78,14 +78,14 @@ export function TickerTape() {
   }, [data, filters])
   if (!tape) {
     return (
-      <div className="shrink-0 border-b border-terminal-border bg-terminal-bg px-3 py-1 text-[11px] text-terminal-dim">
+      <div className="min-w-0 shrink-0 border-b border-terminal-border bg-terminal-bg px-3 py-1 text-[11px] text-terminal-dim">
         {error ? `Ticker tape unavailable: ${error}` : 'Loading ticker tape…'}
       </div>
     )
   }
   return (
     <div
-      className="qm-tape group shrink-0 overflow-hidden border-b border-terminal-border bg-terminal-bg py-1 text-[11px]"
+      className="qm-tape group min-w-0 shrink-0 overflow-hidden border-b border-terminal-border bg-terminal-bg py-1 text-[11px]"
       title={
         data?.moversError
           ? `Movers unavailable: ${data.moversError}`

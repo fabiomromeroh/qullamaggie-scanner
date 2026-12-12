@@ -4,7 +4,9 @@ import { EtfTable } from '../components/pulse/EtfTable'
 import { GroupTracker } from '../components/pulse/GroupTracker'
 import { ThemesTable } from '../components/pulse/ThemesTable'
 import { TickerTape } from '../components/pulse/TickerTape'
+import { usePulseDockWidth } from '../hooks/usePulseDockWidth'
 import { useUserWatchlist } from '../hooks/useUserWatchlist'
+import { PulseLayoutContext } from '../lib/pulseLayoutContext'
 import { PULSE_TABS, pulseTabFromHash, type PulseTab } from '../lib/pulseTabs'
 import { normalizeTickerList } from '../lib/tickerListNav'
 import { TickerModalContext, type TickerModalTarget } from '../lib/tickerModalContext'
@@ -60,6 +62,11 @@ export function MarketPulseModule() {
     setTab(id)
   }
   const api = useMemo(() => ({ open, close }), [open, close])
+  const dock = usePulseDockWidth()
+  const pulseLayout = useMemo(
+    () => ({ detailOpen: target != null, listWidth: dock.listWidth }),
+    [target, dock.listWidth],
+  )
   const table =
     tab === 'themes' ? (
       <ThemesTable />
@@ -71,15 +78,23 @@ export function MarketPulseModule() {
 
   return (
     <TickerModalContext.Provider value={api}>
+      <PulseLayoutContext.Provider value={pulseLayout}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* contents below 1024px so the phone stack matches the undocked module.
-            At lg this is a row: list (tape, tabs, tables) | detail. */}
-        <div className="qm-pulse-split">
+            At lg with a stock open: narrow list | detail dock filling the rest. */}
+        <div
+          className={target ? 'qm-pulse-split qm-pulse-split--open' : 'qm-pulse-split'}
+          style={
+            target
+              ? { ['--pulse-list' as string]: `${dock.listWidth}px` }
+              : undefined
+          }
+        >
           <div className="qm-pulse-main">
             <TickerTape />
             <div
               role="tablist"
-              className="flex shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1"
+              className="flex min-w-0 shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1"
             >
               {PULSE_TABS.map((t) => (
                 <button
@@ -98,18 +113,26 @@ export function MarketPulseModule() {
                 </button>
               ))}
             </div>
-            <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-terminal-panel">
               <div className="contents">{table}</div>
             </div>
-            <footer className="shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim">
+            <footer className="min-w-0 shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim">
               Market Pulse · Finviz groups + Yahoo (unofficial, delayed) · Not investment advice
             </footer>
           </div>
           {target ? (
-            <PulseDetailSheet target={target} onClose={close} onSelectTicker={onSelectTicker} />
+            <PulseDetailSheet
+              target={target}
+              onClose={close}
+              onSelectTicker={onSelectTicker}
+              dockWidth={dock.dockWidth}
+              onResizeList={dock.resize}
+              onResetList={dock.reset}
+            />
           ) : null}
         </div>
       </div>
+      </PulseLayoutContext.Provider>
     </TickerModalContext.Provider>
   )
 }

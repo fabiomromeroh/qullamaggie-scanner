@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
+import { selectPulseCompactKeys } from '../../lib/pulseCompact'
 import { fmtPct, pctClass } from '../../lib/pulseFormat'
 import { sortByColumn, toggleSort, type SortDir } from '../../lib/tableSort'
 
@@ -13,6 +14,12 @@ export interface Column<T> {
   pct?: boolean
   align?: 'left' | 'right'
   className?: string
+  /** Identity column kept while the desktop detail dock is open. */
+  compactName?: boolean
+  /** Period column eligible to be the compact active percent. */
+  compactPeriod?: boolean
+  /** Extra compact column when the narrow list is wide enough. */
+  compactExtra?: boolean
 }
 
 export function SortableTable<T>({
@@ -22,6 +29,8 @@ export function SortableTable<T>({
   defaultSort,
   renderExpanded,
   emptyText = 'No rows.',
+  compact = false,
+  showExtra = false,
 }: {
   rows: readonly T[]
   columns: Column<T>[]
@@ -29,24 +38,49 @@ export function SortableTable<T>({
   defaultSort: { key: string; dir: SortDir }
   renderExpanded?: (row: T) => ReactNode
   emptyText?: string
+  /** Desktop detail dock is open: keep the name and the active period. */
+  compact?: boolean
+  /** List is wide enough for one extra small column. */
+  showExtra?: boolean
 }) {
   const [sort, setSort] = useState(defaultSort)
   const [expanded, setExpanded] = useState<string | null>(null)
 
+  const visibleColumns = useMemo(() => {
+    if (!compact) return columns
+    const keys = selectPulseCompactKeys(
+      columns.map((column) => ({
+        key: column.key,
+        name: column.compactName,
+        period: column.compactPeriod,
+        extra: column.compactExtra,
+      })),
+      sort.key,
+      showExtra,
+      defaultSort.key,
+    )
+    const picked = keys
+      .map((key) => columns.find((column) => column.key === key))
+      .filter((column): column is Column<T> => column != null)
+    return picked.length > 0 ? picked : columns
+  }, [columns, compact, showExtra, sort.key, defaultSort.key])
+
+  const effectiveSort = visibleColumns.some((column) => column.key === sort.key) ? sort : defaultSort
+
   const sorted = useMemo(() => {
-    const col = columns.find((c) => c.key === sort.key)
-    return sortByColumn(rows, col, sort.dir)
-  }, [rows, columns, sort])
+    const col = columns.find((column) => column.key === effectiveSort.key)
+    return sortByColumn(rows, col, effectiveSort.dir)
+  }, [rows, columns, effectiveSort])
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    <div className="min-h-0 min-w-0 flex-1 overflow-auto">
       {/* Auto-width table: columns size to content instead of stretching across wide screens. */}
       <table className="w-max min-w-0 border-collapse text-[12px]">
         <thead className="sticky top-0 z-10 bg-terminal-panel">
           <tr className="border-b border-terminal-border text-[11px] uppercase tracking-wide text-terminal-dim">
             {renderExpanded ? <th className="w-6" /> : null}
-            {columns.map((c) => {
-              const active = sort.key === c.key
+            {visibleColumns.map((c) => {
+              const active = effectiveSort.key === c.key
               const sortable = Boolean(c.value || c.text)
               const right = (c.align ?? (c.pct || c.value ? 'right' : 'left')) === 'right'
               return (
@@ -68,7 +102,7 @@ export function SortableTable<T>({
                     >
                       <span>{c.label}</span>
                       {active ? (
-                        <span aria-hidden="true">{sort.dir === 'asc' ? '▲' : '▼'}</span>
+                        <span aria-hidden="true">{effectiveSort.dir === 'asc' ? '▲' : '▼'}</span>
                       ) : (
                         <span aria-hidden="true" className="pulse-sort-hint">
                           ↕
@@ -86,7 +120,7 @@ export function SortableTable<T>({
         <tbody>
           {sorted.length === 0 ? (
             <tr>
-              <td colSpan={columns.length + 1} className="px-2 py-6 text-center text-terminal-muted">
+              <td colSpan={visibleColumns.length + 1} className="px-2 py-6 text-center text-terminal-muted">
                 {emptyText}
               </td>
             </tr>
@@ -107,7 +141,7 @@ export function SortableTable<T>({
                       {isOpen ? '▾' : '▸'}
                     </td>
                   ) : null}
-                  {columns.map((c) => {
+                  {visibleColumns.map((c) => {
                     const v = c.value?.(row)
                     const right = (c.align ?? (c.pct || c.value ? 'right' : 'left')) === 'right'
                     return (
@@ -124,7 +158,7 @@ export function SortableTable<T>({
                 </tr>
                 {isOpen && renderExpanded ? (
                   <tr className="border-b border-terminal-border bg-terminal-bg">
-                    <td colSpan={columns.length + 1} className="px-3 py-2">
+                    <td colSpan={visibleColumns.length + 1} className="px-3 py-2">
                       {/* width 0 + min-width 100%: fills the table width without widening it. */}
                       <div className="w-0 min-w-full">{renderExpanded(row)}</div>
                     </td>
