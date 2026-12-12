@@ -401,10 +401,21 @@ body.qm-resizing .qm-resize-handle--panel::after {
   }
 }
 
-/* Table header cells that host column resize handles */
+/* Table header cells that host column resize handles.
+   The handle is position:absolute, so the cell has to be a positioning context.
+   Sticky cells must stay position:sticky. This rule is an element plus a class,
+   which beats Tailwind's `.sticky`, so a ticker header with left set to the pin
+   width was position:relative and painted 36px onto the company column.
+   The earn header had the same override, so it never stuck to the right edge.
+   Sticky is itself a positioning context, so the resize handle still anchors
+   to the cell. */
 th.qm-th-resizable {
   position: relative;
   overflow: visible;
+}
+
+th.qm-th-resizable.sticky {
+  position: sticky;
 }
 
 /* Market Pulse ticker tape: two copies of the content scroll left; hover pauses. */

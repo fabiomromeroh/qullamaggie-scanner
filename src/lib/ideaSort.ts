@@ -1,6 +1,8 @@
 import type { EarningsStatus, TradingIdea } from '../types'
 import { compareNullable } from './perfWindows'
 import { sortByColumn, toggleSort, type SortColumn, type SortDir, type SortKind } from './tableSort'
+import { THEME_CELL_EMPTY, themeColumnText } from './themeColumn'
+import type { ThemeCatalogData } from './themeFilters'
 
 /**
  * Scan-results columns. Numeric columns start descending; text columns start ascending.
@@ -11,6 +13,7 @@ export const IDEA_SORT_KEYS = [
   'ticker',
   'name',
   'group',
+  'theme',
   'price',
   'dayPct',
   'rvol',
@@ -34,8 +37,9 @@ export type IdeaSortKey = (typeof IDEA_SORT_KEYS)[number]
 const IDEA_SORT_LABEL: Record<IdeaSortKey, string> = {
   pin: 'Watchlist',
   ticker: 'Ticker',
-  name: 'Name',
+  name: 'Company',
   group: 'Group',
+  theme: 'Theme',
   price: 'Price',
   dayPct: 'Day%',
   rvol: 'RVOL',
@@ -80,6 +84,7 @@ export const IDEA_SORT_KIND: Record<IdeaSortKey, SortKind> = {
   ticker: 'text',
   name: 'text',
   group: 'text',
+  theme: 'text',
   price: 'number',
   dayPct: 'number',
   rvol: 'number',
@@ -100,6 +105,11 @@ export const IDEA_SORT_KIND: Record<IdeaSortKey, SortKind> = {
 export interface IdeaSortOptions {
   /** Pinned or on the watchlist. Both count as the starred state. */
   starred?: (ticker: string) => boolean
+  /**
+   * Labels for the Theme column. Missing catalog sorts by slug, the same
+   * fallback `themeLabel` uses, so the order still matches the cell.
+   */
+  themeCatalog?: ThemeCatalogData | null
 }
 
 /**
@@ -227,7 +237,18 @@ function compareTight(a: TradingIdea, b: TradingIdea, dir: SortDir): number {
   return compareNullable(finite(a.baseLengthDays), finite(b.baseLengthDays), dir)
 }
 
-function simpleColumn(key: IdeaSortKey, starred: (ticker: string) => boolean): SortColumn<TradingIdea> | null {
+/** Same string the Theme cell paints. The em dash and blanks sort last. */
+function displayedTheme(idea: TradingIdea, catalog: ThemeCatalogData | null | undefined): string | null {
+  const text = themeColumnText(idea, catalog).text
+  if (text === THEME_CELL_EMPTY) return null
+  return foldText(text)
+}
+
+function simpleColumn(
+  key: IdeaSortKey,
+  starred: (ticker: string) => boolean,
+  catalog: ThemeCatalogData | null | undefined,
+): SortColumn<TradingIdea> | null {
   switch (key) {
     case 'pin':
       return { value: (row) => (starred(row.ticker) ? 1 : 0) }
@@ -237,6 +258,8 @@ function simpleColumn(key: IdeaSortKey, starred: (ticker: string) => boolean): S
       return { text: (row) => foldText(row.name) }
     case 'group':
       return { text: (row) => displayedGroup(row) }
+    case 'theme':
+      return { text: (row) => displayedTheme(row, catalog) }
     case 'price':
       return { value: (row) => finite(row.price) }
     case 'dayPct':
@@ -280,7 +303,8 @@ export function sortIdeas(
 ): TradingIdea[] {
   if (sort == null) return [...rows]
   const starred = options?.starred ?? (() => false)
+  const catalog = options?.themeCatalog ?? null
   if (sort.key === 'tight') return [...rows].sort((a, b) => compareTight(a, b, sort.dir))
   if (sort.key === 'earn') return [...rows].sort((a, b) => compareEarn(a, b, sort.dir))
-  return sortByColumn(rows, simpleColumn(sort.key, starred) ?? undefined, sort.dir)
+  return sortByColumn(rows, simpleColumn(sort.key, starred, catalog) ?? undefined, sort.dir)
 }

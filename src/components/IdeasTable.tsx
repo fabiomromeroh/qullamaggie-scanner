@@ -7,6 +7,9 @@ import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
 import { tightBadgeTitle } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { useResizableColumns } from '../hooks/useResizableColumns'
+import { useThemeCatalog } from '../lib/themeCatalog'
+import { themeColumnText, THEME_CELL_EMPTY, type ThemeColumnText } from '../lib/themeColumn'
+import type { ThemeCatalogData } from '../lib/themeFilters'
 import { ResizeHandle } from './ResizeHandle'
 import { CopyForTradingView } from './CopyForTradingView'
 import { InfoTip } from './InfoTip'
@@ -38,6 +41,7 @@ const DEFAULT_IDEAS_COLS: Record<string, number> = {
   ticker: 72,
   name: 120,
   group: 100,
+  theme: 172,
   price: 64,
   dayPct: 56,
   rvol: 88,
@@ -284,6 +288,46 @@ function finvizPerfTitle(
   return `${periodLabel ?? 'Period'} performance from snapshot members via Yahoo/Finnhub, not Finviz's live screener: ${shown}`
 }
 
+function groupTitle(idea: TradingIdea): string {
+  const group = idea.groupName?.trim() ?? ''
+  const theme = idea.universeThemeName?.trim() ?? ''
+  if (group && theme) return `${group} · ${theme}`
+  return group || theme
+}
+
+function Ellipsis({ title, children }: { title?: string; children: ReactNode }) {
+  const tip = title?.trim() ? title : undefined
+  return (
+    <span className="block truncate" title={tip}>
+      {children}
+    </span>
+  )
+}
+
+function ThemeTd({
+  idea,
+  catalog,
+  width,
+}: {
+  idea: TradingIdea
+  catalog: ThemeCatalogData | null
+  width: number
+}) {
+  const shown = themeColumnText(idea, catalog)
+  const tip = shown.title || undefined
+  return (
+    <td
+      className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted lg:table-cell"
+      style={{ width, minWidth: width }}
+      title={tip}
+    >
+      <Ellipsis title={shown.title}>
+        <MetricTip id="ideaTheme">{shown.text}</MetricTip>
+      </Ellipsis>
+    </td>
+  )
+}
+
 function IdeaCard({
   idea,
   selected,
@@ -292,6 +336,7 @@ function IdeaCard({
   isOnWatchlist,
   onTogglePin,
   rowTitle,
+  themeText,
 }: {
   idea: TradingIdea
   selected: boolean
@@ -300,6 +345,7 @@ function IdeaCard({
   isOnWatchlist?: (ticker: string) => boolean
   onTogglePin?: (ticker: string) => void
   rowTitle?: string
+  themeText: ThemeColumnText
 }) {
   const avoid = idea.earningsStatus === 'avoid'
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -329,7 +375,7 @@ function IdeaCard({
             <OriginTags idea={idea} />
             <EarningsBadge idea={idea} />
           </div>
-          <p className="mt-0.5 truncate text-[11px] text-terminal-muted">
+          <p className="mt-0.5 truncate text-[11px] text-terminal-muted" title={idea.name}>
             <MetricTip id="name">{idea.name}</MetricTip>
             <span className="text-terminal-dim">
               {' '}
@@ -342,6 +388,11 @@ function IdeaCard({
               ) : null}
             </span>
           </p>
+          {themeText.text !== THEME_CELL_EMPTY ? (
+            <p className="truncate text-[11px] text-terminal-muted" title={themeText.title || undefined}>
+              <MetricTip id="ideaTheme">{themeText.text}</MetricTip>
+            </p>
+          ) : null}
         </div>
         <div className="shrink-0 text-right">
           <div className="font-mono text-sm text-terminal-fg">
@@ -644,9 +695,10 @@ export function IdeasTable({
     (ticker: string) => Boolean(isPinned?.(ticker) || isOnWatchlist?.(ticker)),
     [isPinned, isOnWatchlist],
   )
+  const { catalog } = useThemeCatalog()
   const ideas = useMemo(
-    () => sortIdeas(sourceIdeas, sort, { starred }),
-    [sourceIdeas, sort, starred],
+    () => sortIdeas(sourceIdeas, sort, { starred, themeCatalog: catalog }),
+    [sourceIdeas, sort, starred, catalog],
   )
   useLayoutEffect(() => {
     onDisplayedChange?.(ideas)
@@ -657,6 +709,9 @@ export function IdeasTable({
   })
   const pinW = widthOf('pin')
   const tickerW = widthOf('ticker')
+  const nameW = widthOf('name')
+  const groupW = widthOf('group')
+  const themeW = widthOf('theme')
   const earnW = widthOf('earn')
 
   const tickers = ideas.map((i) => i.ticker)
@@ -733,6 +788,7 @@ export function IdeasTable({
             isOnWatchlist={isOnWatchlist}
             onTogglePin={onTogglePin}
             rowTitle={finvizPerfTitle(idea, finvizPerf, groupBanner?.periodLabel, groupBanner?.source)}
+            themeText={themeColumnText(idea, catalog)}
           />
         ))}
       </div>
@@ -768,24 +824,35 @@ export function IdeasTable({
               </ResizableTh>
               <ResizableTh
                 colKey="name"
-                width={widthOf('name')}
+                width={nameW}
                 onResize={resizeColumn}
                 sort={sort}
                 className="hidden xl:table-cell"
               >
-                <SortHeader colKey="name" metric="name" label="Name" sort={sort} onSort={onSort}>
-                  Name
+                <SortHeader colKey="name" metric="name" label="Company" sort={sort} onSort={onSort}>
+                  Company
                 </SortHeader>
               </ResizableTh>
               <ResizableTh
                 colKey="group"
-                width={widthOf('group')}
+                width={groupW}
                 onResize={resizeColumn}
                 sort={sort}
                 className="hidden lg:table-cell"
               >
                 <SortHeader colKey="group" metric="ideaGroup" label="Group" sort={sort} onSort={onSort}>
                   Group
+                </SortHeader>
+              </ResizableTh>
+              <ResizableTh
+                colKey="theme"
+                width={themeW}
+                onResize={resizeColumn}
+                sort={sort}
+                className="hidden lg:table-cell"
+              >
+                <SortHeader colKey="theme" metric="ideaTheme" label="Theme" sort={sort} onSort={onSort}>
+                  Theme
                 </SortHeader>
               </ResizableTh>
               <ResizableTh
@@ -1021,18 +1088,31 @@ export function IdeasTable({
                     </MetricTip>
                     <OriginTags idea={idea} />
                   </td>
-                  <td className="hidden truncate px-2 py-1.5 text-terminal-muted xl:table-cell">
-                    <MetricTip id="name">{idea.name}</MetricTip>
+                  <td
+                    className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted xl:table-cell"
+                    style={{ width: nameW, minWidth: nameW }}
+                    title={idea.name}
+                  >
+                    <Ellipsis title={idea.name}>
+                      <MetricTip id="name">{idea.name}</MetricTip>
+                    </Ellipsis>
                   </td>
-                  <td className="hidden truncate px-2 py-1.5 text-terminal-muted lg:table-cell">
-                    <MetricTip id="ideaGroup">{idea.groupName}</MetricTip>
-                    {idea.universeThemeName ? (
-                      <>
-                        <span className="text-terminal-dim"> · </span>
-                        <MetricTip id="universeTheme">{idea.universeThemeName}</MetricTip>
-                      </>
-                    ) : null}
+                  <td
+                    className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted lg:table-cell"
+                    style={{ width: groupW, minWidth: groupW }}
+                    title={groupTitle(idea) || undefined}
+                  >
+                    <Ellipsis title={groupTitle(idea)}>
+                      <MetricTip id="ideaGroup">{idea.groupName}</MetricTip>
+                      {idea.universeThemeName ? (
+                        <>
+                          <span className="text-terminal-dim"> · </span>
+                          <MetricTip id="universeTheme">{idea.universeThemeName}</MetricTip>
+                        </>
+                      ) : null}
+                    </Ellipsis>
                   </td>
+                  <ThemeTd idea={idea} catalog={catalog} width={themeW} />
                   <td className="overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-fg">
                     <MetricTip id="price">{fmtPrice(idea.price)}</MetricTip>
                   </td>

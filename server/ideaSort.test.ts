@@ -12,6 +12,8 @@ import {
   toggleIdeaSortDir,
   type IdeaSortKey,
 } from '../src/lib/ideaSort.ts'
+import { THEME_CELL_COMPACT_MAX, THEME_CELL_EMPTY, themeColumnText } from '../src/lib/themeColumn.ts'
+import type { ThemeCatalogData } from '../src/lib/themeFilters.ts'
 import type { TradingIdea } from '../src/types/index.ts'
 
 function row(partial: Partial<TradingIdea> & { ticker: string }): TradingIdea {
@@ -231,8 +233,9 @@ test('mobile sort lists default order and every column, and shares header direct
       'Default order',
       'Watchlist',
       'Ticker',
-      'Name',
+      'Company',
       'Group',
+      'Theme',
       'Price',
       'Day%',
       'RVOL',
@@ -285,4 +288,99 @@ test('the mobile card list has a sort select above the cards and hides it with n
   assert.match(control, /toggleIdeaSortDir/)
   assert.match(control, /▲\/▼/)
   assert.match(control, /disabled=\{sort == null\}/)
+})
+
+const THEME_CATALOG: ThemeCatalogData = {
+  generatedAt: '2026-01-01T00:00:00.000Z',
+  themes: [
+    { slug: 'cybersecurity', name: 'Cybersecurity', count: 2 },
+    { slug: 'wearables', name: 'Wearables', count: 1 },
+    { slug: 'alpha', name: 'Alpha', count: 1 },
+  ],
+  subthemes: [
+    { slug: 'network', name: 'Network', theme: 'cybersecurity', count: 1 },
+    { slug: 'longsub', name: 'X'.repeat(30), theme: 'wearables', count: 1 },
+    { slug: 'other', name: 'Other', theme: 'alpha', count: 1 },
+  ],
+}
+
+test('theme column text uses the first slug, a compact child sub-theme, and lists the rest', () => {
+  assert.equal(THEME_CELL_COMPACT_MAX, 40)
+  assert.equal('Cybersecurity · Network'.length <= THEME_CELL_COMPACT_MAX, true)
+  const shown = themeColumnText(
+    { themes: ['cybersecurity', 'wearables'], subthemes: ['network', 'other'] },
+    THEME_CATALOG,
+  )
+  assert.equal(shown.text, 'Cybersecurity · Network')
+  assert.match(shown.title, /Cybersecurity, Wearables/)
+  assert.match(shown.title, /Sub-themes: Network, Other/)
+
+  const long = themeColumnText({ themes: ['wearables'], subthemes: ['longsub'] }, THEME_CATALOG)
+  assert.equal(long.text, 'Wearables')
+  assert.match(long.title, /Wearables/)
+  assert.match(long.title, /X{30}/)
+
+  const foreign = themeColumnText({ themes: ['wearables'], subthemes: ['other'] }, THEME_CATALOG)
+  assert.equal(foreign.text, 'Wearables')
+  assert.match(foreign.title, /Sub-themes: Other/)
+
+  assert.deepEqual(themeColumnText({}, THEME_CATALOG), { text: THEME_CELL_EMPTY, title: '' })
+  assert.deepEqual(themeColumnText({ themes: [], subthemes: [] }, null), { text: THEME_CELL_EMPTY, title: '' })
+  assert.equal(
+    themeColumnText({ themes: ['  '], subthemes: [''], universeThemeName: 'Cybersecurity' } as never, THEME_CATALOG)
+      .text,
+    THEME_CELL_EMPTY,
+  )
+  assert.equal(themeColumnText({ themes: ['cybersecurity'] }, null).text, 'cybersecurity')
+  assert.equal(
+    themeColumnText({ themes: ['cybersecurity'], subthemes: ['network'] }, null).text,
+    'cybersecurity',
+  )
+})
+
+test('theme sorts by the displayed label and keeps blanks last both ways', () => {
+  assert.equal(IDEA_SORT_KIND.theme, 'text')
+  assert.deepEqual(IDEA_SORT_KEYS.slice(0, 6), ['pin', 'ticker', 'name', 'group', 'theme', 'price'])
+  assert.deepEqual(toggleIdeaSort(null, 'theme'), { key: 'theme', dir: 'asc' })
+  assert.deepEqual(toggleIdeaSort({ key: 'theme', dir: 'asc' }, 'theme'), { key: 'theme', dir: 'desc' })
+  assert.equal(toggleIdeaSort({ key: 'theme', dir: 'desc' }, 'theme'), null)
+
+  const rows = [
+    row({ ticker: 'Z', themes: [] }),
+    row({ ticker: 'B', themes: ['cybersecurity'], subthemes: ['network'] }),
+    row({ ticker: 'A', themes: ['wearables'], subthemes: ['longsub'] }),
+    row({ ticker: 'N' }),
+    row({ ticker: 'C', themes: ['wearables'] }),
+    row({ ticker: 'M', themes: ['cybersecurity', 'alpha'], subthemes: ['network'] }),
+  ]
+  // Visible text: B and M "Cybersecurity · Network", A and C "Wearables", Z and N blank.
+  assert.deepEqual(ids(sortIdeas(rows, { key: 'theme', dir: 'asc' }, { themeCatalog: THEME_CATALOG })), [
+    'B',
+    'M',
+    'A',
+    'C',
+    'Z',
+    'N',
+  ])
+  assert.deepEqual(ids(sortIdeas(rows, { key: 'theme', dir: 'desc' }, { themeCatalog: THEME_CATALOG })), [
+    'A',
+    'C',
+    'B',
+    'M',
+    'Z',
+    'N',
+  ])
+  assert.deepEqual(ids(sortIdeas(rows, { key: 'theme', dir: 'asc' })), ['B', 'M', 'A', 'C', 'Z', 'N'])
+})
+
+test('scan results headers are Company then Group then Theme, and sticky headers stay sticky', () => {
+  const table = readFileSync(resolve(process.cwd(), 'src/components/IdeasTable.tsx'), 'utf8')
+  const keys = [...table.matchAll(/<ResizableTh[\s\S]*?colKey="([A-Za-z0-9]+)"/g)].map((match) => match[1])
+  assert.deepEqual(keys, [...IDEA_SORT_KEYS])
+  assert.match(table, /label="Company"/)
+  assert.match(table, />\s*Company\s*</)
+  assert.doesNotMatch(table, /label="Name"/)
+  assert.match(table, /colKey="theme"[\s\S]*hidden lg:table-cell/)
+  const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8')
+  assert.match(css, /th\.qm-th-resizable\.sticky\s*\{[^}]*position:\s*sticky/)
 })
