@@ -232,7 +232,7 @@ const dollarDefaults = `Defaults to ${dollarVolFloorM(DEFAULT_MIN_AVG_DOLLAR_VOL
 export const METRIC_DEFS = {
   ticker: d('Ticker', 'The symbol on this row.', 'The ticker from the scan or the group drill-down.'),
   name: d(
-    'Name',
+    'Company',
     'The company name on this row.',
     'The quote name when the feed sent one, otherwise the name stored with the universe.',
   ),
@@ -240,6 +240,11 @@ export const METRIC_DEFS = {
     'Finviz group',
     'The Finviz industry on this name.',
     'Taken from the membership snapshot. A ticker in more than one group uses the better-ranked group in the current top 12.',
+  ),
+  ideaTheme: d(
+    'Theme',
+    'The Finviz theme on this name.',
+    'The first theme slug stored for the ticker, labeled from the theme snapshot. A sub-theme is added after a dot when it belongs to that theme and the combined label is short. The cell tooltip lists every theme and sub-theme. A name Finviz does not tag is blank.',
   ),
   ideaGroupRank: d(
     'Group rank',
