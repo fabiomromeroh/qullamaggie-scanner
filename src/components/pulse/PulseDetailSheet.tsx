@@ -1,6 +1,5 @@
 import { SplitDetailSheet } from '../SplitDetailSheet'
 import { ResizeHandle } from '../ResizeHandle'
-import { usePulseDockWidth } from '../../hooks/usePulseDockWidth'
 import { usePulseIdea } from '../../hooks/usePulseIdea'
 import { useUserWatchlist } from '../../hooks/useUserWatchlist'
 import { loadStoredScanFilters } from '../../lib/ideaFilters'
@@ -13,20 +12,26 @@ const NO_SCAN_IDEAS: TradingIdea[] = []
 /**
  * Scanner detail sheet for a Market Pulse ticker.
  * No narrow scan list — prev/next walks the member list the click came from.
- * The fragment keeps the resize handle and the sheet as siblings of the list,
- * so a desktop row can put the list on the left and this pane on the right.
+ * The fragment keeps the resize handle and the sheet as siblings of the list.
+ * The handle sizes the list (scanner list limits). The sheet fills the rest
+ * and splits chart vs metrics with the scanner's frame width.
  */
 export function PulseDetailSheet({
   target,
   onClose,
   onSelectTicker,
+  dockWidth,
+  onResizeList,
+  onResetList,
 }: {
   target: TickerModalTarget
   onClose: () => void
   onSelectTicker: (ticker: string) => void
+  dockWidth: number
+  onResizeList: (deltaPx: number) => void
+  onResetList: () => void
 }) {
   const view = usePulseIdea(target.ticker)
-  const dock = usePulseDockWidth()
   const watchlist = useUserWatchlist()
   const { filters: liquidity } = useLiquidityFilters()
   const filters = loadStoredScanFilters()
@@ -36,14 +41,13 @@ export function PulseDetailSheet({
     <>
       <ResizeHandle
         variant="panel"
-        invert
-        label="Resize detail panel"
-        onDelta={dock.resize}
-        onReset={dock.reset}
+        label="Resize pulse list"
+        onDelta={onResizeList}
+        onReset={onResetList}
       />
       <SplitDetailSheet
         placement="dock"
-        frameWidth={dock.width}
+        frameWidth={dockWidth}
         idea={idea}
         ideas={NO_SCAN_IDEAS}
         scanList={false}

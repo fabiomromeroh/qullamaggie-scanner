@@ -363,9 +363,24 @@ body.qm-resizing .qm-resize-handle--panel::after {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    min-width: 280px;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
+  }
+
+  /* Stock open: scanner narrow list. The dock flexes into the remaining width. */
+  .qm-pulse-split--open .qm-pulse-main {
+    width: var(--pulse-list, 260px);
+    flex: 0 0 var(--pulse-list, 260px);
+    min-width: 0;
+  }
+
+  .qm-pulse-split--open .qm-pulse-note {
+    display: none;
+  }
+
+  .qm-pulse-split--open .qm-pulse-name {
+    max-width: 8rem;
   }
 
   /* In-flow right pane. Does not use inset:0, so the list stays clickable. */
@@ -373,12 +388,12 @@ body.qm-resizing .qm-resize-handle--panel::after {
     position: relative;
     inset: auto;
     z-index: 1;
-    width: var(--pulse-dock, 720px);
-    flex: 0 0 var(--pulse-dock, 720px);
+    width: auto;
+    flex: 1 1 auto;
     height: 100%;
     min-width: 0;
     min-height: 0;
-    max-width: calc(100% - 286px);
+    max-width: none;
     overflow: hidden;
     padding-bottom: 0;
     border-left: 1px solid var(--color-terminal-border);

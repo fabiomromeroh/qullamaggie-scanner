@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { usePulseCompact } from '../../hooks/usePulseCompact'
 import { useThemePerformance } from '../../hooks/useThemePerformance'
 import { fmtPct } from '../../lib/pulseFormat'
 import type { ThemePerf, ThemePerfRow } from '../../lib/themePerformance'
@@ -18,8 +19,9 @@ const BASE_COLUMNS: Column<ThemePerfRow>[] = [
     key: 'name',
     label: 'Theme',
     text: (row) => row.name,
+    compactName: true,
     render: (row) => (
-      <span className="block max-w-[16rem] truncate text-terminal-fg" title={row.name}>
+      <span className="qm-pulse-name block max-w-[16rem] truncate text-terminal-fg" title={row.name}>
         {row.name}
       </span>
     ),
@@ -27,6 +29,7 @@ const BASE_COLUMNS: Column<ThemePerfRow>[] = [
   {
     key: 'members',
     label: 'Members',
+    compactExtra: true,
     value: (row) => row.members,
     render: (row) => `${row.covered}/${row.members}`,
   },
@@ -59,6 +62,7 @@ function periodText(value: number | null, settled: boolean, computing: boolean):
  */
 export function ThemesTable() {
   const { data, error, loading, reload } = useThemePerformance('3m', true)
+  const { compact, showExtra } = usePulseCompact()
   const computing = Boolean(data?.computing)
   const columns = useMemo<Column<ThemePerfRow>[]>(
     () => [
@@ -66,6 +70,7 @@ export function ThemesTable() {
       ...PERIODS.map(({ key, label }) => ({
         key,
         label,
+        compactPeriod: true,
         value: (row: ThemePerfRow) => row.perf[key],
         pct: true,
         render: (row: ThemePerfRow) => periodText(row.perf[key], row.settled, computing),
@@ -74,16 +79,16 @@ export function ThemesTable() {
     [computing],
   )
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex w-0 min-w-full shrink-0 flex-wrap items-center gap-3 px-2 py-1 text-[10px] text-terminal-dim">
-        <span>
+        <span className="qm-pulse-note">
           Finviz themes · median member return (Yahoo) · same ranking as Leading Themes
           {data?.asOf ? ` · as of ${new Date(data.asOf).toLocaleTimeString()}` : ''}
         </span>
         {computing ? <span>computing…</span> : null}
         {data?.error ? <span className="text-terminal-amber">{data.error}</span> : null}
         {error ? <span className="text-terminal-red">{error}</span> : null}
-        <span>Click a theme for its members</span>
+        <span className="qm-pulse-note">Click a theme for its members</span>
         <button
           type="button"
           onClick={() => void reload()}
@@ -102,6 +107,8 @@ export function ThemesTable() {
           rowKey={(row) => row.slug}
           defaultSort={{ key: 'm3', dir: 'desc' }}
           emptyText="No themes."
+          compact={compact}
+          showExtra={showExtra}
           renderExpanded={(row) => (
             <MemberList url={`/api/pulse/theme-members/${encodeURIComponent(row.slug)}`} />
           )}
