@@ -72,37 +72,43 @@ export function MarketPulseModule() {
   return (
     <TickerModalContext.Provider value={api}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <TickerTape />
-        <div
-          role="tablist"
-          className="flex shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1"
-        >
-          {PULSE_TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => select(t.id)}
-              className={`whitespace-nowrap rounded-t px-3 py-1 text-xs ${
-                tab === t.id
-                  ? 'border border-b-0 border-terminal-border-bright bg-terminal-elevated text-terminal-fg'
-                  : 'text-terminal-muted hover:text-terminal-fg'
-              }`}
+        {/* contents below 1024px so the phone stack matches the undocked module.
+            At lg this is a row: list (tape, tabs, tables) | detail. */}
+        <div className="qm-pulse-split">
+          <div className="qm-pulse-main">
+            <TickerTape />
+            <div
+              role="tablist"
+              className="flex shrink-0 gap-1 overflow-x-auto border-b border-terminal-border px-2 pt-1"
             >
-              {t.label}
-            </button>
-          ))}
+              {PULSE_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => select(t.id)}
+                  className={`whitespace-nowrap rounded-t px-3 py-1 text-xs ${
+                    tab === t.id
+                      ? 'border border-b-0 border-terminal-border-bright bg-terminal-elevated text-terminal-fg'
+                      : 'text-terminal-muted hover:text-terminal-fg'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
+              <div className="contents">{table}</div>
+            </div>
+            <footer className="shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim">
+              Market Pulse · Finviz groups + Yahoo (unofficial, delayed) · Not investment advice
+            </footer>
+          </div>
+          {target ? (
+            <PulseDetailSheet target={target} onClose={close} onSelectTicker={onSelectTicker} />
+          ) : null}
         </div>
-        <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
-          <div className="contents">{table}</div>
-        </div>
-        <footer className="shrink-0 border-t border-terminal-border px-2 py-1 text-center text-[10px] text-terminal-dim">
-          Market Pulse · Finviz groups + Yahoo (unofficial, delayed) · Not investment advice
-        </footer>
-        {target ? (
-          <PulseDetailSheet target={target} onClose={close} onSelectTicker={onSelectTicker} />
-        ) : null}
       </div>
     </TickerModalContext.Provider>
   )

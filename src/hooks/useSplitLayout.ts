@@ -10,6 +10,7 @@ import {
   clampListPref,
   clampListWidth,
   clampSplitWidths,
+  splitFrameWidth,
 } from '../lib/splitLayout'
 
 const SPLIT_MINS = { chart: SPLIT_MIN_CHART, panel: SPLIT_MIN_PANEL }
@@ -30,8 +31,9 @@ function viewportWidth(): number {
 /**
  * Full-width detail view. The narrow list and the detail panel persist.
  * Chart takes whatever width is left. `listOpen` collapses the list to 0.
+ * `frameWidth` fits the split into a docked pane instead of the viewport.
  */
-export function useSplitLayout(listOpen: boolean) {
+export function useSplitLayout(listOpen: boolean, frameWidth?: number) {
   const [viewport, setViewport] = useState(viewportWidth)
   const [listPref, setListPref] = useState(
     () => readWidth(SPLIT_LIST_WIDTH_KEY) ?? SPLIT_LIST_DEFAULT,
@@ -54,8 +56,9 @@ export function useSplitLayout(listOpen: boolean) {
     writeJson(SPLIT_PANEL_WIDTH_KEY, panelPref)
   }, [panelPref])
 
-  const list = clampListWidth(listPref, viewport, listOpen)
-  const rest = Math.max(0, viewport - list)
+  const total = splitFrameWidth(frameWidth, viewport)
+  const list = clampListWidth(listPref, total, listOpen)
+  const rest = Math.max(0, total - list)
   const split = clampSplitWidths(rest, rest - panelPref, panelPref, SPLIT_MINS)
 
   const resizeList = useCallback((deltaPx: number) => {
@@ -65,14 +68,14 @@ export function useSplitLayout(listOpen: boolean) {
   const resizeDivider = useCallback(
     (deltaPx: number) => {
       setPanelPref((prev) => {
-        const vp = window.innerWidth
+        const vp = splitFrameWidth(frameWidth, window.innerWidth)
         const shownList = clampListWidth(listPref, vp, listOpen)
-        const total = Math.max(0, vp - shownList)
+        const totalWidth = Math.max(0, vp - shownList)
         const nextPanel = prev - deltaPx
-        return clampSplitWidths(total, total - nextPanel, nextPanel, SPLIT_MINS).panel
+        return clampSplitWidths(totalWidth, totalWidth - nextPanel, nextPanel, SPLIT_MINS).panel
       })
     },
-    [listOpen, listPref],
+    [frameWidth, listOpen, listPref],
   )
 
   return {

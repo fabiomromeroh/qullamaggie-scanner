@@ -126,6 +126,21 @@ export function narrowListShowsRvol(listWidth: number): boolean {
   return listWidth >= NARROW_LIST_RVOL_MIN
 }
 
+/**
+ * Width the chart/metrics split is fitted into.
+ * A docked sheet passes its own pane width. The overlay sheet passes nothing
+ * and uses the viewport, which is the full-screen scanner layout.
+ */
+export function splitFrameWidth(frameWidth: number | null | undefined, viewport: number): number {
+  if (typeof frameWidth === 'number' && Number.isFinite(frameWidth) && frameWidth > 0) {
+    return Math.round(frameWidth)
+  }
+  if (typeof viewport === 'number' && Number.isFinite(viewport) && viewport > 0) {
+    return Math.round(viewport)
+  }
+  return 0
+}
+
 export interface NarrowRowInput {
   ticker: string
   price?: number | null

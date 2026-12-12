@@ -39,6 +39,6 @@ test('formatIdeaGroupRank and the header wiring', () => {
   const drawer = readFileSync(resolve(process.cwd(), 'src/components/DetailDrawer.tsx'), 'utf8')
   assert.match(drawer, /<MetricTip id="ideaGroupRank"[^>]*>\s*\{formatIdeaGroupRank\(groupRank\)\}/)
   const app = readFileSync(resolve(process.cwd(), 'src/modules/ScannerModule.tsx'), 'utf8')
-  assert.match(app, /ideaGroupRank\(selectedIdea, groups, period\)/)
+  assert.match(app, /ideaGroupRank\(detailIdea, groups, period\)/)
   assert.match(app, /groupRank=\{selectedGroupRank\}/)
 })
