@@ -14,6 +14,7 @@ import type {
   IndustryGroup,
   LeadingGroupsMeta,
   LeadingThemesMeta,
+  MarketRegime,
   ScanFreshness,
   TradingIdea,
 } from '../src/types/index.ts'
@@ -22,6 +23,7 @@ import { waitForThemeRanking, type ThemeRankCounts } from '../src/lib/scanProgre
 import {
   aboveBothSma,
   applyEarningsToIdea,
+  attachSpy10gt20,
   computeIdeaMetrics,
   computeMarketRegime,
   type SymbolBars,
@@ -575,12 +577,22 @@ export async function runFullScan(
     errors.push(`earnings: ${scored.earningsError}`)
   }
 
-  let marketRegime = null
+  let marketRegime: MarketRegime | null = null
   try {
     const qqq = await fetchSymbolSnapshot('QQQ', { preferYahoo: true })
     marketRegime = computeMarketRegime(qqq.bars)
   } catch (err) {
     errors.push(`qqq regime: ${err instanceof Error ? err.message : String(err)}`)
+  }
+
+  if (marketRegime) {
+    try {
+      const spy = await fetchSymbolSnapshot('SPY', { preferYahoo: true })
+      marketRegime = attachSpy10gt20(marketRegime, spy.bars)
+    } catch (err) {
+      errors.push(`spy regime: ${err instanceof Error ? err.message : String(err)}`)
+      marketRegime = attachSpy10gt20(marketRegime, null)
+    }
   }
 
   if (!ideas.length) {
