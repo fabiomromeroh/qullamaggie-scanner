@@ -7,6 +7,7 @@ import { attachThemes } from './themeMembers.ts'
 import type { TradingIdea } from '../src/types/index.ts'
 import { IDEA_LOOKUP_TTL_MS } from '../src/lib/ideaLookup.ts'
 import { mergeCatalystIntoIdeas } from './catalystService.ts'
+import { applySetupGrade } from '../src/lib/setupGrade.ts'
 import {
   loadMembershipSnapshot,
   type MembershipSnapshot,
@@ -150,6 +151,7 @@ export async function getIdeaForSymbol(
     }
     idea = applyGroupLabel(idea, label)
     idea = attachThemes([idea])[0] ?? idea
+    idea = applySetupGrade(idea)
     return {
       ok: true,
       idea,

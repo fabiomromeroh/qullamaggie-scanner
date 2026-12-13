@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Pin, PinOff } from 'lucide-react'
 import { formatExtensionAdr50 } from '../lib/extensionAdr'
+import { formatSetupGrade } from '../lib/setupGrade'
 import type { LiquidityFilters } from '../lib/liquidityFilters'
 import {
   metricHighlightSurfaceClass,
@@ -236,6 +237,12 @@ export function DetailDrawer({
               className="rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] font-mono text-terminal-amber"
             >
               ★ {idea.kyleScore}
+            </MetricTip>
+            <MetricTip
+              id="setupGrade"
+              className="rounded border border-terminal-border px-1.5 py-0.5 text-[10px] font-mono text-terminal-fg"
+            >
+              {formatSetupGrade(idea)}
             </MetricTip>
             {idea.aboveSma200 ? (
               <MetricTip

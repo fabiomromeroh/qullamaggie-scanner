@@ -249,6 +249,7 @@ test('mobile sort lists default order and every column, and shares header direct
       '3M',
       'DolVol',
       'Score',
+      'Grade',
       'Earn',
       'Catalyst',
     ],

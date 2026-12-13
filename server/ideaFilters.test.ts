@@ -7,6 +7,7 @@ import {
   ABOVE_200_DMA_LABEL,
   ABOVE_200_DMA_TOOLTIP,
   FILTERS_STORAGE_KEY,
+  FILTERS_STORAGE_V6_KEY,
   FILTERS_STORAGE_V5_KEY,
   FILTERS_STORAGE_V1_KEY,
   FILTERS_STORAGE_V2_KEY,
@@ -35,6 +36,7 @@ import {
 import { BAR_WINDOWS } from '../src/lib/metrics.ts'
 import {
   ALL_EARNINGS_STATUSES,
+  DEFAULT_EARNINGS_STATUSES,
   DEFAULT_FILTERS,
   DEFAULT_MIN_AVG_DOLLAR_VOL,
   GROUP_VIEW_DEFAULT_FILTERS,
@@ -713,8 +715,8 @@ test('active-filter counter and reset include > 200 SMA', () => {
   assert.equal(showAll.search, '')
   assert.equal(showAll.earningsStatuses.length, ALL_EARNINGS_STATUSES.length)
   assert.equal(showAll.minAdrPct, null)
-  // > 200 SMA off, Min DolVol 0, Max ADR ext Any, ADR% Any.
-  assert.equal(countActiveFilters(showAll, GROUP_VIEW_DEFAULT_FILTERS), 4)
+  // > 200 SMA off, Min DolVol 0, Max ADR ext Any, ADR% Any, earnings Avoid on.
+  assert.equal(countActiveFilters(showAll, GROUP_VIEW_DEFAULT_FILTERS), 5)
 })
 
 test('group edits do not clobber scan filters; reset and show-all are separate', () => {
@@ -1017,8 +1019,8 @@ test('v5 scan filters drop grade chips so they cannot stay active', () => {
   assert.equal(loaded.requireAbove200, true)
   assert.equal(loaded.requireSma50, true)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
-  assert.equal(saved.filtersVersion, 6)
-  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v6')
+  assert.equal(saved.filtersVersion, 7)
+  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v7')
   assert.equal(saved.requireA, undefined)
   assert.equal(saved.requireAPlus, undefined)
   assert.equal(saved.requireAPlusPlus, undefined)
@@ -1084,8 +1086,8 @@ test('stored scan filters promote v2 and v4 to v5 and ignore retired keys', () =
   assert.equal(store.getItem(FILTERS_STORAGE_V2_KEY), null)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as Record<string, unknown>
   assert.equal(saved.filtersVersion, FILTERS_STORAGE_VERSION)
-  assert.equal(FILTERS_STORAGE_VERSION, 6)
-  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v6')
+  assert.equal(FILTERS_STORAGE_VERSION, 7)
+  assert.equal(FILTERS_STORAGE_KEY, 'qm.scanFilters.v7')
   assert.equal(saved.showAllSetups, undefined)
   assert.equal(saved.setupTypes, undefined)
 
@@ -1188,11 +1190,120 @@ test('stored filters older than v4 take Min ADR% default; v4 and v5 keep explici
   assert.equal(loaded.minRvol, 1.5)
   assert.equal(store.getItem(FILTERS_STORAGE_V3_KEY), null)
   const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as { filtersVersion: number; minAdrPct: number | null }
-  assert.equal(saved.filtersVersion, 6)
+  assert.equal(saved.filtersVersion, 7)
   assert.equal(saved.minAdrPct, 3)
 
   saveStoredScanFilters({ ...loaded, minAdrPct: null }, store)
   assert.equal(loadStoredScanFilters(store).minAdrPct, null)
+})
+
+test('earnings default is Clear+Alert, and only the old all-three default migrates', () => {
+  assert.deepEqual([...DEFAULT_EARNINGS_STATUSES], ['clear', 'alert'])
+  assert.deepEqual(DEFAULT_FILTERS.earningsStatuses, ['clear', 'alert'])
+  assert.deepEqual(GROUP_VIEW_DEFAULT_FILTERS.earningsStatuses, ['clear', 'alert'])
+  assert.equal(DEFAULT_FILTERS.minGrade, 'any')
+  assert.equal(countActiveFilters(DEFAULT_FILTERS), 0)
+  assert.deepEqual(
+    resetFilters({ ...DEFAULT_FILTERS, earningsStatuses: ['avoid'], minGrade: 'A++' }).earningsStatuses,
+    ['clear', 'alert'],
+  )
+  assert.equal(
+    resetFilters({ ...DEFAULT_FILTERS, earningsStatuses: ['avoid'], minGrade: 'A++' }).minGrade,
+    'any',
+  )
+  assert.equal(
+    countActiveFilters({ ...DEFAULT_FILTERS, earningsStatuses: [...ALL_EARNINGS_STATUSES] }),
+    1,
+  )
+  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, earningsStatuses: ['clear'] }), 1)
+  assert.equal(countActiveFilters({ ...DEFAULT_FILTERS, minGrade: 'A+' }), 1)
+  assert.equal(passesFilters(idea({ earningsStatus: 'avoid' }), DEFAULT_FILTERS), false)
+  assert.equal(passesFilters(idea({ earningsStatus: 'alert' }), DEFAULT_FILTERS), true)
+  assert.equal(
+    passesFilters(
+      idea({ earningsStatus: 'avoid' }),
+      { ...DEFAULT_FILTERS, earningsStatuses: [...ALL_EARNINGS_STATUSES] },
+    ),
+    true,
+  )
+
+  const oldDefault = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['clear', 'alert', 'avoid'],
+    filtersVersion: 6,
+  })
+  assert.deepEqual(oldDefault.earningsStatuses, ['clear', 'alert'])
+
+  const unordered = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['avoid', 'clear', 'alert'],
+  })
+  assert.deepEqual(unordered.earningsStatuses, ['clear', 'alert'])
+
+  const clearAndAvoid = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['clear', 'avoid'],
+    filtersVersion: 6,
+  })
+  assert.deepEqual(clearAndAvoid.earningsStatuses, ['clear', 'avoid'])
+
+  const avoidOnly = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['avoid'],
+    filtersVersion: 1,
+  })
+  assert.deepEqual(avoidOnly.earningsStatuses, ['avoid'])
+
+  const clearOnly = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['clear'],
+    filtersVersion: 6,
+  })
+  assert.deepEqual(clearOnly.earningsStatuses, ['clear'])
+
+  const optedIn = migrateStoredFilters({
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['clear', 'alert', 'avoid'],
+    minGrade: 'A++',
+    filtersVersion: 7,
+  })
+  assert.deepEqual(optedIn.earningsStatuses, ['clear', 'alert', 'avoid'])
+  assert.equal(optedIn.minGrade, 'A++')
+  assert.equal(migrateStoredFilters({ ...DEFAULT_FILTERS, minGrade: 'nope', filtersVersion: 7 }).minGrade, 'any')
+
+  const store = memoryStore()
+  writeJsonTo(store, FILTERS_STORAGE_V6_KEY, {
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['clear', 'alert', 'avoid'],
+    filtersVersion: 6,
+    minRvol: 1.1,
+  })
+  const loaded = loadStoredScanFilters(store)
+  assert.deepEqual(loaded.earningsStatuses, ['clear', 'alert'])
+  assert.equal(loaded.minRvol, 1.1)
+  assert.equal(loaded.minGrade, 'any')
+  assert.equal(store.getItem(FILTERS_STORAGE_V6_KEY), null)
+  const saved = readJsonFrom(store, FILTERS_STORAGE_KEY) as {
+    filtersVersion: number
+    earningsStatuses: string[]
+  }
+  assert.equal(saved.filtersVersion, 7)
+  assert.deepEqual(saved.earningsStatuses, ['clear', 'alert'])
+
+  saveStoredScanFilters({ ...loaded, earningsStatuses: ['clear', 'alert', 'avoid'] }, store)
+  assert.deepEqual(loadStoredScanFilters(store).earningsStatuses, ['clear', 'alert', 'avoid'])
+  assert.equal(
+    (readJsonFrom(store, FILTERS_STORAGE_KEY) as { filtersVersion: number }).filtersVersion,
+    7,
+  )
+
+  const customStore = memoryStore()
+  writeJsonTo(customStore, FILTERS_STORAGE_V6_KEY, {
+    ...DEFAULT_FILTERS,
+    earningsStatuses: ['avoid'],
+    filtersVersion: 6,
+  })
+  assert.deepEqual(loadStoredScanFilters(customStore).earningsStatuses, ['avoid'])
 })
 
 test('FiltersBar renders the ADR% select with > labels and Any', () => {

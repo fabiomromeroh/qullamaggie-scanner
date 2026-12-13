@@ -51,6 +51,12 @@ import {
 } from '../types'
 import { SEARCH_POOL_NOTE } from './ideaFilters'
 import {
+  GRADE_BREAKOUT_CLOSE_SPREAD_PCT,
+  GRADE_LONG_BASE_DAYS,
+  GRADE_MAX_EXTENSION_ADR50,
+  GRADE_NEAR_ATH_PCT,
+} from './setupGrade'
+import {
   EXTENSION_ADR50_FORMULA,
   EXTENSION_ADR50_MODEST,
   EXTENSION_ADR50_STRETCHED,
@@ -419,6 +425,12 @@ export const METRIC_DEFS = {
     catalystHow(),
     'The company has to be the subject of the headline, and pending names are left out of the filter.',
   ),
+  setupGrade: d(
+    'Grade',
+    'A, A+, or A++. Blank means the setup did not qualify.',
+    `• A: above the 50 and 200 SMAs, tight consolidation, extension under ${GRADE_MAX_EXTENSION_ADR50} ADR, and the ${TIGHT_CONFIG.recentWindow}-day close spread at or under ${GRADE_BREAKOUT_CLOSE_SPREAD_PCT}% while near the 52-week high.\n• A+: A, plus a checked catalyst inside ${CATALYST_WINDOW_HOURS}h and within ${GRADE_NEAR_ATH_PCT}% of the 52-week high.\n• A++: A+ and a base of at least ${GRADE_LONG_BASE_DAYS} sessions.`,
+    `The high is the last ${BAR_WINDOWS.high52Sessions} sessions, not a true all-time high. A catalyst that is not checked caps the grade at A and the cell reads "A · catalyst ?". Missing inputs stay blank.`,
+  ),
   catalystStatus: d(
     'Catalyst status',
     'Whether news has been looked up for this name.',
@@ -535,10 +547,15 @@ export const METRIC_DEFS = {
     'Show every group member, including names below the 200-day average.',
     'Turns the >200 chip off and clears the other group gates. The normal scan filters are left as they are.',
   ),
+  filterMinGrade: d(
+    'Grade filter',
+    'Keep names at or above a grade.',
+    'Any hides nothing. A or better keeps A, A+, and A++. A+ or better keeps A+ and A++. A++ keeps only A++. A blank grade fails every gate except Any.',
+  ),
   filterActiveCount: d(
     'Active filters',
     'How many controls differ from the baseline.',
-    'Counts search, the volume and ADR filters, the group, each SMA or tight chip, earnings, and catalyst.',
+    'Counts search, the volume and ADR filters, the group, each SMA or tight chip, earnings, the grade filter, and catalyst.',
   ),
   watchlistPin: d(
     'Pin',
@@ -997,7 +1014,7 @@ export const METRIC_DEFS = {
   filterBarGuide: d(
     'Filter defaults',
     'Which chips start on.',
-    '>200 SMA starts on. >50 SMA starts on in a normal scan and off in a group view. >10 SMA, >20 SMA, and Tight consolidation start off.',
+    '>200 SMA starts on. >50 SMA starts on in a normal scan and off in a group view. >10 SMA, >20 SMA, and Tight consolidation start off. Earnings starts on Clear and Alert, so Avoid is off. Grade starts at Any.',
     'Liquidity chips default on and stay visible. Badges stay on each row.',
   ),
   catalystCoverage: d(

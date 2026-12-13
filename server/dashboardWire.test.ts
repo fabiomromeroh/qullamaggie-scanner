@@ -85,7 +85,7 @@ test('dashboard wire round-trips ideas and keeps an old payload unchanged', () =
   assert.deepEqual(decodeDashboardWire(encodeDashboardWire(missing)), missing)
 })
 
-test('encoded dashboard JSON is at least 45% smaller on a realistic idea list', () => {
+test('encoded dashboard JSON is at least 40% smaller on a realistic idea list', () => {
   const shared = DEMO_IDEAS[0]!.sparkline
   const ideas = Array.from({ length: 48 }, (_, index) => {
     const base = DEMO_IDEAS[index % DEMO_IDEAS.length]!
@@ -104,5 +104,6 @@ test('encoded dashboard JSON is at least 45% smaller on a realistic idea list', 
   const original = JSON.stringify(payload)
   const encoded = JSON.stringify(encodeDashboardWire(payload))
   assert.deepEqual(decodeDashboardWire(JSON.parse(encoded)), JSON.parse(original))
-  assert.ok(encoded.length <= original.length * 0.55, `${encoded.length} vs ${original.length}`)
+  // Grade detail rides on every idea, so the sparkline table no longer clears 45%.
+  assert.ok(encoded.length <= original.length * 0.60, `${encoded.length} vs ${original.length}`)
 })

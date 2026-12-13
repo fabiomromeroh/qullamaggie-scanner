@@ -40,6 +40,7 @@ const HEADER_ADVANCE_PX: Record<string, number> = {
   m3: 16, // 3M
   dolVol: 42, // DOLVOL
   score: 35, // SCORE
+  grade: 35, // GRADE
   earn: 28, // EARN
   catalyst: 53, // CATALYST
 }
@@ -80,6 +81,7 @@ export const IDEAS_NUMERIC_SAMPLES = {
   m3: '+999.9%',
   dolVol: '$99.9B',
   score: '★★★★★',
+  grade: 'A · catalyst ?',
   earn: 'Earn 12d',
   tight: 'Tight 15/40',
 } as const
@@ -103,6 +105,7 @@ export const IDEAS_COL_MIN: Record<string, number> = {
   m3: fitFloor('m3', monoColumnWidth(IDEAS_NUMERIC_SAMPLES.m3)),
   dolVol: fitFloor('dolVol', monoColumnWidth(IDEAS_NUMERIC_SAMPLES.dolVol)),
   score: fitFloor('score', monoColumnWidth(IDEAS_NUMERIC_SAMPLES.score) + 24),
+  grade: fitFloor('grade', monoColumnWidth(IDEAS_NUMERIC_SAMPLES.grade)),
   earn: fitFloor('earn', chipRowWidth([IDEAS_NUMERIC_SAMPLES.earn])),
   catalyst: fitFloor('catalyst', 96),
 }
