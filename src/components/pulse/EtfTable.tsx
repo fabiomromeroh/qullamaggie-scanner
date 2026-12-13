@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
 import { usePulseCompact } from '../../hooks/usePulseCompact'
 import { useUserWatchlist } from '../../hooks/useUserWatchlist'
+import { formatTimeZoned } from '../../lib/dateFormat'
 import { memberCompactCells } from '../../lib/pulseCompact'
 import type { EtfListId } from '../../lib/etfLists'
 import { fmtPrice } from '../../lib/pulseFormat'
@@ -101,10 +102,10 @@ function HoldingsPanel({ ticker }: { ticker: string }) {
   )
 }
 
-function EtfTickerCell({ row, rows }: { row: EtfRow; rows: readonly EtfRow[] }) {
+function EtfTickerCell({ row, rows, phone }: { row: EtfRow; rows: readonly EtfRow[]; phone: boolean }) {
   const watchlist = useUserWatchlist()
   return (
-    <span className="inline-flex items-center gap-0.5" onClick={(event) => event.stopPropagation()}>
+    <span className="inline-flex min-w-0 items-center gap-1" onClick={(event) => event.stopPropagation()}>
       <WatchlistPinButton
         ticker={row.ticker}
         isPinned={watchlist.isPinned}
@@ -117,6 +118,11 @@ function EtfTickerCell({ row, rows }: { row: EtfRow; rows: readonly EtfRow[] }) 
         list={normalizeTickerList(rows.map((item) => item.ticker))}
         names={tickerNamesMap(rows)}
       />
+      {phone && row.name ? (
+        <span className="max-w-[8rem] truncate text-[10px] font-normal text-terminal-muted" title={row.name}>
+          {row.name}
+        </span>
+      ) : null}
     </span>
   )
 }
@@ -127,7 +133,7 @@ const ETF_COLUMNS: Column<EtfRow>[] = [
     label: 'Ticker',
     text: (r) => r.ticker,
     compactName: true,
-    render: (r, ctx) => <EtfTickerCell row={r} rows={ctx.rows} />,
+    render: (r, ctx) => <EtfTickerCell row={r} rows={ctx.rows} phone={ctx.phone} />,
   },
   {
     key: 'name',
@@ -148,8 +154,8 @@ const ETF_COLUMNS: Column<EtfRow>[] = [
     render: (r) => fmtPrice(r.price),
   },
   { key: 'changeFromOpen', label: 'Change from Open', compactPeriod: true, value: (r) => r.changeFromOpen, pct: true },
-  { key: 'perfDay', label: 'Perf Day', compactPeriod: true, value: (r) => r.perfDay, pct: true },
-  { key: 'perfWeek', label: 'Perf Week', compactPeriod: true, value: (r) => r.perfWeek, pct: true },
+  { key: 'perfDay', label: 'Perf Day', compactPeriod: true, phoneDay: true, value: (r) => r.perfDay, pct: true },
+  { key: 'perfWeek', label: 'Perf Week', compactPeriod: true, phoneWeek: true, value: (r) => r.perfWeek, pct: true },
   { key: 'perfMonth', label: 'Perf Month', compactPeriod: true, value: (r) => r.perfMonth, pct: true },
   { key: 'perf3m', label: 'Perf 3M', compactPeriod: true, value: (r) => r.perf3m, pct: true },
   { key: 'perf6m', label: 'Perf 6M', compactPeriod: true, value: (r) => r.perf6m, pct: true },
@@ -159,7 +165,8 @@ const ETF_COLUMNS: Column<EtfRow>[] = [
 
 export function EtfTable({ list }: { list: EtfListId }) {
   const { data, error, loading, reload } = useJson<EtfListResponse>(`/api/pulse/etfs?list=${list}`, 5 * 60_000)
-  const { compact, showExtra } = usePulseCompact()
+  const { compact, showExtra, phone } = usePulseCompact()
+  const asOf = data?.asOf ? formatTimeZoned(data.asOf) : null
   // Holdings come from Yahoo quoteSummary (crumb). Hide row expansion when the server reports it blocked.
   const caps = useJson<{ holdings: boolean }>('/api/pulse/capabilities')
   const holdingsOn = caps.data?.holdings !== false
@@ -171,7 +178,7 @@ export function EtfTable({ list }: { list: EtfListId }) {
         <span className="qm-pulse-note">
           Yahoo daily bars · windows in sessions (W 5, M 21, 3M 63, 6M 126, Y 252) · YTD from last close of prior year
         </span>
-        {data ? <span>as of {new Date(data.asOf).toLocaleTimeString()}</span> : null}
+        {asOf ? <span>as of {asOf}</span> : null}
         {error ? <span className="text-terminal-red">{error}</span> : null}
         <button
           type="button"
@@ -192,6 +199,7 @@ export function EtfTable({ list }: { list: EtfListId }) {
           defaultSort={{ key: 'perfDay', dir: 'desc' }}
           compact={compact}
           showExtra={showExtra}
+          phone={phone}
           renderExpanded={holdingsOn ? (r) => <HoldingsPanel ticker={r.ticker} /> : undefined}
         />
       )}

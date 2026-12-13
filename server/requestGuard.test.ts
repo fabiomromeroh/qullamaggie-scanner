@@ -15,7 +15,7 @@ import {
 
 const SECRET = 'TOP-SECRET-OUTSIDE-DIST'
 
-function get(port: number, urlPath: string): Promise<{ status: number; body: string }> {
+function get(port: number, urlPath: string): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       { hostname: '127.0.0.1', port, path: urlPath, method: 'GET' },
@@ -23,7 +23,11 @@ function get(port: number, urlPath: string): Promise<{ status: number; body: str
         const chunks: Buffer[] = []
         res.on('data', (chunk: Buffer) => chunks.push(chunk))
         res.on('end', () => {
-          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') })
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+            headers: res.headers,
+          })
         })
       },
     )
@@ -194,4 +198,65 @@ test('prod.ts installs process fault hooks and does not exit on unhandledRejecti
   const rejection = prod.slice(prod.indexOf("process.on('unhandledRejection'"))
   const nextHook = rejection.indexOf("process.on('uncaughtException'")
   assert.equal(rejection.slice(0, nextHook).includes('process.exit'), false)
+})
+
+test('hashed /assets are immutable and kept in memory; index.html stays no-store; unknown /api is JSON 404', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qs-guard-cache-'))
+  const dist = path.join(root, 'dist')
+  const assets = path.join(dist, 'assets')
+  mkdirSync(assets, { recursive: true })
+  const indexPath = path.join(dist, 'index.html')
+  const icoPath = path.join(dist, 'favicon.ico')
+  const assetPath = path.join(assets, 'index-Ab12cd.js')
+  writeFileSync(indexPath, 'INDEX-A')
+  writeFileSync(icoPath, 'ICO-A')
+  writeFileSync(assetPath, 'ASSET-A')
+
+  const server = http.createServer(createRequestListener({ distDir: dist }))
+  try {
+    const port = await listen(server)
+
+    const asset = await get(port, '/assets/index-Ab12cd.js')
+    assert.equal(asset.status, 200)
+    assert.equal(asset.body, 'ASSET-A')
+    assert.equal(asset.headers['cache-control'], 'public, max-age=31536000, immutable')
+
+    writeFileSync(assetPath, 'ASSET-B')
+    const assetAgain = await get(port, '/assets/index-Ab12cd.js')
+    assert.equal(assetAgain.body, 'ASSET-A')
+    assert.equal(assetAgain.headers['cache-control'], 'public, max-age=31536000, immutable')
+
+    const html = await get(port, '/')
+    assert.equal(html.status, 200)
+    assert.equal(html.body, 'INDEX-A')
+    assert.equal(html.headers['cache-control'], 'no-store')
+    assert.equal(String(html.headers['cache-control']).includes('immutable'), false)
+
+    writeFileSync(indexPath, 'INDEX-B')
+    const htmlAgain = await get(port, '/scanner')
+    assert.equal(htmlAgain.status, 200)
+    assert.equal(htmlAgain.body, 'INDEX-B')
+    assert.equal(htmlAgain.headers['cache-control'], 'no-store')
+
+    const ico = await get(port, '/favicon.ico')
+    assert.equal(ico.body, 'ICO-A')
+    assert.equal(ico.headers['cache-control'], 'public, max-age=86400')
+    writeFileSync(icoPath, 'ICO-B')
+    const icoAgain = await get(port, '/favicon.ico')
+    assert.equal(icoAgain.body, 'ICO-B')
+    assert.equal(icoAgain.headers['cache-control'], 'public, max-age=86400')
+
+    const missing = await get(port, '/api/does-not-exist')
+    assert.equal(missing.status, 404)
+    assert.deepEqual(JSON.parse(missing.body), { error: 'Not found' })
+    assert.match(String(missing.headers['content-type']), /application\/json/)
+    assert.notEqual(missing.body, 'INDEX-B')
+
+    const bare = await get(port, '/api')
+    assert.equal(bare.status, 404)
+    assert.deepEqual(JSON.parse(bare.body), { error: 'Not found' })
+  } finally {
+    await close(server)
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -14,6 +14,8 @@ import { formatCatalystCoverage } from '../lib/scanStatsText'
 import type { MetricId } from '../lib/metricDefinitions'
 import { useEffectiveThemeFilters } from '../lib/themeCatalog'
 import { countActiveThemeFilters } from '../lib/themeFilters'
+import { filtersStartExpanded } from '../lib/filtersExpanded'
+import { isPhoneViewport } from '../lib/viewport'
 import { InfoTip } from './InfoTip'
 import { LiquidityFilterBar } from './LiquidityFilterBar'
 import { ThemeFilterSelects } from './ThemeFilterSelects'
@@ -134,15 +136,14 @@ interface Props {
 }
 
 function readExpandedPreference(): boolean {
+  let stored: string | null = null
   try {
-    const v = sessionStorage.getItem(FILTERS_EXPAND_KEY)
-    if (v === '0') return false
-    if (v === '1') return true
+    stored = sessionStorage.getItem(FILTERS_EXPAND_KEY)
   } catch {
-    /* ignore */
+    stored = null
   }
-  // Phones start open so every control is on the page. md+ already shows the body.
-  return true
+  // No saved choice: phones start collapsed. md+ shows the body either way.
+  return filtersStartExpanded(stored, isPhoneViewport())
 }
 
 export function FiltersBar({

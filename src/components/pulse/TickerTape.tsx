@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useJson } from '../../hooks/useJson'
+import { formatTimeZoned } from '../../lib/dateFormat'
 import { passesLiquidityFilters, useLiquidityFilters } from '../../lib/liquidityFilters'
 import { fmtPct, fmtPrice, pctClass } from '../../lib/pulseFormat'
 import { useTickerModal } from '../../lib/tickerModalContext'
@@ -83,6 +84,7 @@ export function TickerTape() {
       </div>
     )
   }
+  const moversClock = tape.moversSource === 'chart' && tape.moversAsOf ? formatTimeZoned(tape.moversAsOf) : null
   return (
     <div
       className="qm-tape group min-w-0 shrink-0 overflow-hidden border-b border-terminal-border bg-terminal-bg py-1 text-[11px]"
@@ -90,9 +92,7 @@ export function TickerTape() {
         data?.moversError
           ? `Movers unavailable: ${data.moversError}`
           : `Movers from ${tape.moversUniverse} membership-snapshot stocks with ≥ $${(tape.moversMinDollarVolume / 1e6).toFixed(0)}M average daily $ volume (tape universe floor)${
-              tape.moversSource === 'chart' && tape.moversAsOf
-                ? ` · from chart data as of ${new Date(tape.moversAsOf).toLocaleTimeString()}`
-                : ''
+              moversClock ? ` · from chart data as of ${moversClock}` : ''
             }`
       }
     >

@@ -540,6 +540,11 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
   return job
 }
 
+/** In-memory job status. Does not read disk, start a run, or call upstream. */
+export function breadthJobStatus(): BreadthJobState['status'] {
+  return job.status
+}
+
 export function getBreadth(): { result: BreadthResult | null; job: BreadthJobState } {
   ensureBreadthResult()
   if (!result && !running && process.env.BREADTH_AUTO !== '0') startBreadthJob()

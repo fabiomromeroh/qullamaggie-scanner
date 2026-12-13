@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { MetricTip } from '../components/MetricTip'
 import { BreadthSummaryPanel } from '../components/BreadthSummaryPanel'
+import { BREADTH_OPEN_REFRESH_MS, breadthRefreshWhileVisible } from '../lib/breadthRefresh'
+import { formatDateTimeZoned } from '../lib/dateFormat'
 import type { MetricId } from '../lib/metricDefinitions'
 import { BREADTH_BANDS, cellTone, scaledThreshold, splitShares, type BreadthColumn, type BreadthRow, type Tone } from '../lib/breadth'
 import { breadthViewModel, type BreadthClientJob, type BreadthClientResponse } from '../lib/breadthState'
@@ -174,6 +176,21 @@ export function BreadthModule() {
     return () => clearInterval(t)
   }, [running])
 
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') setTick((n) => n + 1)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      if (breadthRefreshWhileVisible(Date.now())) setTick((n) => n + 1)
+    }, BREADTH_OPEN_REFRESH_MS)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.clearInterval(timer)
+    }
+  }, [])
+
   const recompute = async () => {
     try {
       const r = await fetch('/api/breadth/recompute', { method: 'POST' })
@@ -185,6 +202,7 @@ export function BreadthModule() {
 
   const view = breadthViewModel(data)
   const latest = view.barRow
+  const computedAt = data?.result?.generatedAt ? formatDateTimeZoned(data.result.generatedAt) : null
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-terminal-panel">
       {/* Column on narrow screens so the title, bars and badge wrap instead of overlapping. */}
@@ -223,7 +241,7 @@ export function BreadthModule() {
           {data?.job.status === 'error' ? <span className="text-terminal-red">Job failed: {data.job.error}</span> : null}
           {data?.result ? (
             <span className="min-w-0 break-words" title={`${data.result.requests} Yahoo requests · ${data.result.failed} failed · ${(data.result.runtimeMs / 1000).toFixed(0)}s`}>
-              Computed {new Date(data.result.generatedAt).toLocaleString()} ·{' '}
+              {computedAt ? `Computed ${computedAt} · ` : null}
               <span title="Tickers requested from Yahoo (all listed common stocks) · stocks with a bar on the latest day (Advancing/Declining and New High/Low use these) · stocks passing price ≥ $5 and 20-day avg $vol ≥ $5M (the Univ. column; every count and ratio in the table uses these)">
                 {data.result.tickers.toLocaleString('en-US')} fetched
                 {latest?.listed ? ` · ${latest.listed.toLocaleString('en-US')} listed` : ''}

@@ -1,5 +1,6 @@
 import { useJson } from '../../hooks/useJson'
 import { usePulseCompact } from '../../hooks/usePulseCompact'
+import { formatTimeZoned } from '../../lib/dateFormat'
 import type { GroupsResponse, IndustryGroup } from '../../types'
 import { MemberList } from './MemberList'
 import { SortableTable, type Column } from './SortableTable'
@@ -16,8 +17,8 @@ const COLUMNS: Column<IndustryGroup>[] = [
       </span>
     ),
   },
-  { key: 'day', label: 'Today', compactPeriod: true, value: (g) => g.dayPct, pct: true },
-  { key: 'week', label: '1W', compactPeriod: true, compactExtra: true, value: (g) => g.weekPct, pct: true },
+  { key: 'day', label: 'Today', compactPeriod: true, phoneDay: true, value: (g) => g.dayPct, pct: true },
+  { key: 'week', label: '1W', compactPeriod: true, compactExtra: true, phoneWeek: true, value: (g) => g.weekPct, pct: true },
   { key: 'month', label: '1M', compactPeriod: true, value: (g) => g.perf1m ?? g.monthPct, pct: true },
   { key: 'q', label: '3M', compactPeriod: true, value: (g) => g.perf3m, pct: true },
   { key: 'h', label: '6M', compactPeriod: true, value: (g) => g.perf6m, pct: true },
@@ -27,13 +28,14 @@ const COLUMNS: Column<IndustryGroup>[] = [
 /** Finviz industry groups: same /api/groups feed and cache as the scanner's Leading groups panel. */
 export function GroupTracker() {
   const { data, error, loading, reload } = useJson<GroupsResponse>('/api/groups', 5 * 60_000)
-  const { compact, showExtra } = usePulseCompact()
+  const { compact, showExtra, phone } = usePulseCompact()
+  const fetched = data?.fetchedAt ? formatTimeZoned(data.fetchedAt) : null
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex w-0 min-w-full shrink-0 flex-wrap items-center gap-3 px-2 py-1 text-[10px] text-terminal-dim">
         <span className="qm-pulse-note">
           {data?.source === 'finviz'
-            ? `Finviz industry groups${data.stale ? ' (stale cache)' : ''} · fetched ${new Date(data.fetchedAt).toLocaleTimeString()}`
+            ? `Finviz industry groups${data.stale ? ' (stale cache)' : ''}${fetched ? ` · fetched ${fetched}` : ''}`
             : data
               ? 'Finviz unavailable: internal fallback ranking (performance columns may be empty)'
               : ''}
@@ -59,6 +61,7 @@ export function GroupTracker() {
           defaultSort={{ key: 'day', dir: 'desc' }}
           compact={compact}
           showExtra={showExtra}
+          phone={phone}
           renderExpanded={(g) => (
             <MemberList url={`/api/pulse/group-members/${encodeURIComponent(g.slug ?? g.id)}`} />
           )}

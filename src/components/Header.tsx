@@ -122,6 +122,14 @@ export function Header({
         </div>
 
         <div className="qm-header-cluster flex items-center gap-2 sm:gap-4 text-xs">
+          {downtrend ? (
+            <MetricTip
+              id="marketRegimeWarn"
+              className="qm-phone-warn lg:hidden shrink-0 whitespace-nowrap rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] text-terminal-amber"
+            >
+              Soft warn · QQQ downtrend
+            </MetricTip>
+          ) : null}
           <div className="qm-header-stats hidden sm:flex flex-wrap items-center gap-3 font-mono text-terminal-muted">
             {marketRegime ? (
               <>
@@ -263,14 +271,6 @@ export function Header({
             >
               ST <span className="text-terminal-fg">{marketRegime.stDirection}</span>
             </MetricTip>
-            {downtrend ? (
-              <MetricTip
-                id="marketRegimeWarn"
-                className="qm-header-span rounded border border-terminal-amber/40 bg-terminal-amber-dim px-1.5 py-0.5 text-[10px] text-terminal-amber"
-              >
-                Soft warn · QQQ downtrend
-              </MetricTip>
-            ) : null}
           </>
         ) : null}
         {typeof scanUniverseSize === 'number' ? (
@@ -301,7 +301,7 @@ export function Header({
         <MetricTip id="shownCount">
           Shown <span className="text-terminal-fg">{ideaCount}</span>
         </MetricTip>
-        <MetricTip id="asOf" extra={asOfTip} className="qm-asof block max-w-full whitespace-normal text-left">
+        <MetricTip id="asOf" extra={asOfTip} className="qm-asof inline max-w-full whitespace-nowrap text-left">
           {asOfText}
         </MetricTip>
       </div>

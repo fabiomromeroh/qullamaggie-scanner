@@ -11,8 +11,11 @@ import { createGroupsMiddleware } from './finvizGroups.ts'
 import { startGroupWarmup } from './groupWarmup.ts'
 import { startScanPrecompute } from './scanPrecompute.ts'
 import { createPulseMiddleware } from './marketPulse.ts'
+import { startPulseWarmup } from './pulseWarmup.ts'
 import { createTickerMiddleware } from './tickerDetail.ts'
-import { createBreadthMiddleware } from './breadthJob.ts'
+import { breadthJobStatus, createBreadthMiddleware } from './breadthJob.ts'
+import { buildHealthBody } from './health.ts'
+import { getScanRuntimeStatus } from './scanCache.ts'
 import { createWatchlistMiddleware } from './watchlistStore.ts'
 import {
   createMarketMiddleware,
@@ -88,6 +91,22 @@ async function main(): Promise<void> {
       host,
       port,
       handleApi(req, res, url, pathname) {
+        const method = (req.method ?? 'GET').toUpperCase()
+        if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+          let scanCache: { hasCache: boolean; asOf: string | null } = { hasCache: false, asOf: null }
+          try {
+            const scan = getScanRuntimeStatus()
+            scanCache = { hasCache: scan.hasCache, asOf: scan.cacheAsOf }
+          } catch (err) {
+            logProcessFault('health', err)
+          }
+          const body = buildHealthBody(Math.round(process.uptime()), process.env, scanCache, breadthJobStatus())
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.setHeader('Cache-Control', 'no-store')
+          res.end(method === 'HEAD' ? undefined : JSON.stringify(body))
+          return true
+        }
         if (
           pathname !== '/api/groups' &&
           !pathname.startsWith('/api/groups/') &&
@@ -147,6 +166,7 @@ async function main(): Promise<void> {
   const keyPresent = Boolean(getFinnhubKey())
   startBackgroundScanIfNeeded()
   startGroupWarmup()
+  startPulseWarmup()
   startScanPrecompute()
 
   console.log(
