@@ -35,7 +35,7 @@ function payload(
     groups: [],
     ideas: [{ ticker }],
     meta: {
-      schemaVersion: 16,
+      schemaVersion: 17,
       stage1Source: themes ? 'leading-themes-top12' : 'leading-groups-top12',
       leadingGroupsMeta: themes ? null : { period, groups: [], symbolCount: 1, snapshotGeneratedAt: null },
       leadingThemesMeta: themes ? { period, themes: [], symbolCount: 1, snapshotGeneratedAt: null } : null,

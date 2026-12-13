@@ -304,7 +304,7 @@ test('status slots reflect saved slot files', () => {
       groups: [],
       ideas: [{ ticker: 'AAA' } as never],
       meta: {
-        schemaVersion: 16,
+        schemaVersion: 17,
         stage1Source: 'leading-groups-top12',
         leadingGroupsMeta: { period: '1m', groups: [], symbolCount: 1, snapshotGeneratedAt: null },
         leadingThemesMeta: null,

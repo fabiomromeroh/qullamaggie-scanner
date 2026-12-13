@@ -10,14 +10,14 @@
  * - `extensionAdr50` is finite and strictly under {@link GRADE_MAX_EXTENSION_ADR50}
  * - an active range breakout. There is no stored consolidation-high price.
  *   `tightDetail.closeSpreadPct` is (max close − min close) / min close × 100
- *   over `TIGHT_CONFIG.recentWindow` (7) sessions, so a spread at or under
+ *   over `TIGHT_CONFIG.recentWindow` (5) sessions, so a spread at or under
  *   {@link GRADE_BREAKOUT_CLOSE_SPREAD_PCT} means every close in that window,
  *   including the latest, is within 3% of the window's highest close.
  *   `tightDetail.nearHigh` (within `TIGHT_CONFIG.nearHighMaxPct` of the 52-week
  *   high) is required as well. Official tight consolidation already implies
  *   nearHigh, but a partial object must say so. A missing `tightDetail` or a
- *   non-finite close spread is not an A. This 3% cap is stricter than the tight
- *   rule's 6% absolute spread cap.
+ *   non-finite close spread is not an A. The tight rule does not cap this
+ *   spread; the 3% check belongs to the grade.
  *
  * A+ — an A, plus both of these. Failing either one stays A (it does not wipe the grade):
  * - `catalystStatus === 'checked'` and `hasCatalyst === true`. The news window
@@ -33,9 +33,9 @@
  *
  * A++ — an A+, plus `baseLengthDays` >= {@link GRADE_LONG_BASE_DAYS}. That field
  * is the trailing narrow-range streak from `BASE_LENGTH_PROXY` (cap 40). Thirty
- * sessions is longer than the 7-session tight window and the 15-session
+ * sessions is longer than the 5-session tight window and the 15-session
  * `tightDays` lookback. A missing or shorter base stays A+ and is not promoted.
- * `tightDetail.days` is the configured window (always 7), not a base length.
+ * `tightDetail.days` is the configured window (always 5), not a base length.
  */
 import type { MinGradeFilter, SetupGrade, SetupGradeDetail, TradingIdea } from '../types'
 
@@ -44,7 +44,7 @@ export const GRADE_MAX_EXTENSION_ADR50 = 5
 
 /**
  * Active range breakout: `tightDetail.closeSpreadPct` must be at or under this.
- * The spread is the 7-session close range, so the latest close is within this
+ * The spread is the 5-session close range, so the latest close is within this
  * percent of the window's highest close.
  */
 export const GRADE_BREAKOUT_CLOSE_SPREAD_PCT = 3

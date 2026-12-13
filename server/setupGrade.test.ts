@@ -216,7 +216,8 @@ test('yahoo daily fixture is graded from real bars and stays at most A', () => {
     if (graded.grade === 'A') assert.equal(graded.gradeDetail?.catalystUnknown, true)
     assert.equal(graded.gradeDetail?.athSource, '52w')
   }
-  assert.deepEqual(bySymbol, { AAPL: 'blank', AMD: 'blank', NVDA: 'A', SMCI: 'blank' })
+  // The 5-session box does not pass on this fixture, so none of these names grade A.
+  assert.deepEqual(bySymbol, { AAPL: 'blank', AMD: 'blank', NVDA: 'blank', SMCI: 'blank' })
 
   const semis = JSON.parse(
     readFileSync(resolve(process.cwd(), 'server/fixtures/semiconductors-3m-group.sample.json'), 'utf8'),

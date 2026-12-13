@@ -139,15 +139,22 @@ export const PRIOR_RUN_PROXY = {
   shortHistoryOffset: 63,
 } as const
 
-/** tightDaysProxy: narrow range vs the window average, or a close near SMA10/20. */
+/**
+ * tightDaysProxy: a day counts only when its range% is under rangeFactor × ADR20.
+ * ADR20 is the average range% of the adrSessions immediately before the lookback,
+ * not the lookback's own mean. A close near SMA10/20 does not count.
+ */
 export const TIGHT_DAYS_PROXY = {
   lookback: 15,
-  /** Return 0 when bars.length < lookback + historyExtra. */
+  /** Average range% over this many sessions immediately before the lookback. */
+  adrSessions: 20,
+  /**
+   * Return 0 when bars.length < lookback + historyExtra.
+   * This is the ADR window that has to exist before the lookback.
+   */
   historyExtra: 20,
-  /** A day is tight when (high−low)/close < rangeFactor × the window's mean range%. */
-  rangeFactor: 0.75,
-  /** Or when |close vs SMA10 or SMA20| is within this percent. */
-  maProximityPct: 1.5,
+  /** A day counts when (high−low)/close×100 is strictly under rangeFactor × that prior ADR%. */
+  rangeFactor: 0.6,
 } as const
 
 /** baseLengthDaysProxy: trailing streak of narrow-range days. */
@@ -330,27 +337,24 @@ export function priorRunPctProxy(
 }
 
 /**
- * Tight-days proxy: in the last `lookback` sessions, count days where
- * (high−low)/close < 0.75 × average ADR of that window, OR close within 1.5% of SMA10 or SMA20.
+ * Tight-days proxy: in the last `lookback` sessions, count days whose range%
+ * is strictly under {@link TIGHT_DAYS_PROXY.rangeFactor} × the average range%
+ * of the {@link TIGHT_DAYS_PROXY.adrSessions} sessions before that window.
+ * Proximity to SMA10 or SMA20 does not count.
  */
 export function tightDaysProxy(bars: DailyBar[], lookback = TIGHT_DAYS_PROXY.lookback): number {
-  if (bars.length < lookback + TIGHT_DAYS_PROXY.historyExtra) return 0
-  const window = bars.slice(-lookback)
-  const ranges = window.map((b) => (b.c > 0 ? ((b.h - b.l) / b.c) * 100 : 0))
-  const meanRange = avg(ranges)
-  const threshold = meanRange * TIGHT_DAYS_PROXY.rangeFactor
-  const closesAll = bars.map((b) => b.c)
+  const extra = Math.max(TIGHT_DAYS_PROXY.historyExtra, TIGHT_DAYS_PROXY.adrSessions)
+  if (!Array.isArray(bars) || bars.length < lookback + extra) return 0
+  const prior = bars.slice(-(lookback + TIGHT_DAYS_PROXY.adrSessions), -lookback)
+  if (prior.length < TIGHT_DAYS_PROXY.adrSessions) return 0
+  const adr = avg(prior.map((b) => (b.c > 0 ? ((b.h - b.l) / b.c) * 100 : 0)))
+  if (!(adr > 0)) return 0
+  const threshold = adr * TIGHT_DAYS_PROXY.rangeFactor
   let count = 0
-  for (let i = 0; i < window.length; i++) {
-    const globalIdx = bars.length - lookback + i
-    const b = window[i]!
-    const rangePct = ranges[i]!
-    const sma10 = smaClose(closesAll.slice(0, globalIdx + 1), 10)
-    const sma20 = smaClose(closesAll.slice(0, globalIdx + 1), 20)
-    const nearMa =
-      (sma10 != null && Math.abs(pctChange(sma10, b.c)) <= TIGHT_DAYS_PROXY.maProximityPct) ||
-      (sma20 != null && Math.abs(pctChange(sma20, b.c)) <= TIGHT_DAYS_PROXY.maProximityPct)
-    if (rangePct < threshold || nearMa) count += 1
+  for (const b of bars.slice(-lookback)) {
+    if (!(b.c > 0) || !Number.isFinite(b.h) || !Number.isFinite(b.l)) continue
+    const rangePct = ((b.h - b.l) / b.c) * 100
+    if (rangePct < threshold) count += 1
   }
   return count
 }

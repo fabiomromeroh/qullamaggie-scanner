@@ -132,7 +132,7 @@ The ideas table has an **Ext50** column and the detail panel a chip **Ext. 50SMA
 
 Results are written to `data/scan-cache.json` (gitignored). Default staleness **45 minutes** (`SCAN_CACHE_STALE_MS`).
 
-Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 16 discards scans from before session prints (the gap and extended-session volume) were removed from ideas. Schema 15 had discarded scans from before `leadingThemesMeta` when Stage 1 used the top 12 themes. Schema 14 discards scans from before daily RVOL was limited to the last completed session (time-of-day RVOL, `rvolTod`, `rvolSource`, and `intradayRvolMeta` are gone). Schema 13 had discarded scans from before those session prints were stored on ideas above both SMAs. Schema 12 had discarded scans from before the Stage 1.5 removal: there is no Stage 1.5 quote prefilter, and ideas no longer store grades, setup stage, setup type, surfer flags, or range-base detail. `stage15Count` is the count of scored names above both the 200-day and 50-day SMAs. Schema 11 had discarded scans from before `scanFreshness` on the cache meta (see **Scan freshness**). Schema 10 had discarded scans from before effective RVOL (time-of-day when the scan computed it, otherwise the prior-10 daily ratio) and the stored `rvol20` / `rvolDaily10` / `rvolTod` / `rvolSource` fields. Schema 9 had discarded scans from before grades required a Range Breakout label and tight consolidation. Those grade fields are gone. Schema 8 had discarded scans from before `isA`, `rangeBaseScore`, and `rangeBaseDetail`. Schema 7 had discarded scans from before the leading-groups universe dropped the liquid list and defaulted to 1-month ranking. Schema 6 had discarded scans from before a Range Breakout gate change. That label is gone. Schema 5 had discarded scans from before `extensionAdr50` (ADR multiples from the 50-day SMA). Schema 4 had discarded scans from before the ADR-relative surfer detail and the tight-consolidation 50/200 SMA fields. Catalyst fields are not stored in this file; they are merged onto the HTTP response from a separate cache. Schema 3 had added the first strict surfer / tight fields. Schema 2 had discarded scans from before the 1D-change fix: Yahoo `chartPreviousClose` on a 1-year chart is the close before that range, not the prior session, so those files stored a wrong `dayPct`. The next start throws an older file out and runs a fresh scan.
+Payloads are stamped with `SCAN_CACHE_SCHEMA` (`server/scanCache.ts`). Schema 17 discards scans from before the 5-session tight box (box versus prior ADR, ATR ratio, shrinking ranges, volume dry-up, and close in the top third) and from before tight days counted only a range under 0.6× the prior 20-session ADR. Schema 16 discards scans from before session prints (the gap and extended-session volume) were removed from ideas. Schema 15 had discarded scans from before `leadingThemesMeta` when Stage 1 used the top 12 themes. Schema 14 discards scans from before daily RVOL was limited to the last completed session (time-of-day RVOL, `rvolTod`, `rvolSource`, and `intradayRvolMeta` are gone). Schema 13 had discarded scans from before those session prints were stored on ideas above both SMAs. Schema 12 had discarded scans from before the Stage 1.5 removal: there is no Stage 1.5 quote prefilter, and ideas no longer store grades, setup stage, setup type, surfer flags, or range-base detail. `stage15Count` is the count of scored names above both the 200-day and 50-day SMAs. Schema 11 had discarded scans from before `scanFreshness` on the cache meta (see **Scan freshness**). Schema 10 had discarded scans from before effective RVOL (time-of-day when the scan computed it, otherwise the prior-10 daily ratio) and the stored `rvol20` / `rvolDaily10` / `rvolTod` / `rvolSource` fields. Schema 9 had discarded scans from before grades required a Range Breakout label and tight consolidation. Those grade fields are gone. Schema 8 had discarded scans from before `isA`, `rangeBaseScore`, and `rangeBaseDetail`. Schema 7 had discarded scans from before the leading-groups universe dropped the liquid list and defaulted to 1-month ranking. Schema 6 had discarded scans from before a Range Breakout gate change. That label is gone. Schema 5 had discarded scans from before `extensionAdr50` (ADR multiples from the 50-day SMA). Schema 4 had discarded scans from before the ADR-relative surfer detail and the tight-consolidation 50/200 SMA fields. Catalyst fields are not stored in this file; they are merged onto the HTTP response from a separate cache. Schema 3 had added the first strict surfer / tight fields. Schema 2 had discarded scans from before the 1D-change fix: Yahoo `chartPreviousClose` on a 1-year chart is the close before that range, not the prior session, so those files stored a wrong `dayPct`. The next start throws an older file out and runs a fresh scan.
 
 ### Scan freshness
 
@@ -168,7 +168,7 @@ The window is an NYSE trading day (weekends and full-day holidays in `src/lib/et
 
 `server/prod.ts` starts the loop after group warm-up. The Vite dev middleware does not. Timers are unref'd.
 
-**Per-source slots.** `data/scan-cache.json` stays the active view that `GET /api/market/dashboard` serves (schema 16, shape unchanged). Each source also has a sibling file next to that path: `scan-cache.groups.json` and `scan-cache.themes.json`. `SCAN_CACHE_PATH` moves all three. A scan always writes its own slot. It writes the active file only when that result's source and period are still the ones the user wants, so a background Themes pass does not replace a Groups dashboard.
+**Per-source slots.** `data/scan-cache.json` stays the active view that `GET /api/market/dashboard` serves (schema 17, shape unchanged). Each source also has a sibling file next to that path: `scan-cache.groups.json` and `scan-cache.themes.json`. `SCAN_CACHE_PATH` moves all three. A scan always writes its own slot. It writes the active file only when that result's source and period are still the ones the user wants, so a background Themes pass does not replace a Groups dashboard.
 
 **Switching sources.** The source control calls `POST /api/market/scan/refresh?reuse=fresh`. When that source's slot matches the period, is not an emergency fallback, and is fresh, the server copies the slot into the active cache and returns `{ status: "served-cached" }` with HTTP 200. No scan runs. The client then loads `/dashboard` and the existing freshness label shows that slot's real `asOf`. **Refresh** and period changes omit `reuse` and always scan. Any other `reuse` value is ignored.
 
@@ -552,7 +552,7 @@ All Kyle-style fields are **computed from live daily bars** in `src/lib/metrics.
 | Kyle / Characteristics column (approx.) | Our field | Proxy definition |
 |------------------------------------------|-----------|------------------|
 | Inc% / prior run into base | `priorRunPct` | % from the lowest low in the ~63 sessions **before** a recent ~15-day base window into that base’s high |
-| Tight / consolidation days | `tightDays` | Count of last 15 sessions with range &lt; 0.75× window ADR **or** close within 1.5% of SMA10/SMA20 |
+| Tight / consolidation days | `tightDays` | Count of the last 15 sessions whose range is under 0.6× the average range of the 20 sessions before that window. A close near SMA10 or SMA20 does not count |
 | Over Days / base length | `baseLengthDays` | Trailing streak of below-average-range days (up to ~40) |
 | Above / below 200MA | `aboveSma200` | **Above 200 DMA** (ONE filter, default on). The scan keeps below-200 names. Off shows them. Group view includes them and flags them |
 | DolVol | `dollarVolume` | 20-day avg close × volume |
@@ -562,31 +562,39 @@ All Kyle-style fields are **computed from live daily bars** in `src/lib/metrics.
 
 ## Tight consolidation
 
-`src/lib/tightConsolidation.ts` flags a short contraction. `ok` requires every criterion:
+`src/lib/tightConsolidation.ts` flags a 5-session box near the highs. `ok` requires every criterion. An NR7 or inside day inside the window is a tag only and does not decide the flag. SMA10 and SMA20 are not part of this rule. Fewer than 200 bars, a zero ADR, or a non-positive price fails closed with finite zeros.
 
-1. **Above the 50-day SMA and the 200-day SMA.** Price must be above both. SMA10 and SMA20 are not part of this rule. The result exposes `aboveSma50` and `aboveSma200` (there is no `aboveMas` flag). Fewer than 200 bars fails closed.
-2. **Range contraction.** Average daily range% `(high−low)/close×100` over `recentWindow` divided by the average over the `baselineSessions` immediately before that window ≤ `rangeRatioMax`.
-3. **Close-to-close spread.** `(max close − min close) / min close` over the recent window, as a percent, ≤ `min(closeSpreadMaxMultipleOfAdr × baseline ADR%, closeSpreadAbsMaxPct)`.
-4. **Volume contraction.** Recent average volume / trailing `volumeAvgSessions` average ≤ `volumeRatioMax`.
-5. **Location.** Price within `nearHighMaxPct` of the 52-week high (`pctFrom52wHigh >= -10`, same convention as metrics).
+1. **5-day box.** `(highest high − lowest low) / lowest low × 100` over `recentWindow` ≤ `boxAdrMultipleMax` × ADR%. ADR% is the average of `(high−low)/close×100` over the `adrSessions` immediately before the window.
+2. **ATR ratio.** Average true range of the window divided by the average true range of the `atrSessions` before it ≤ `atrRatioMax`. True range is `max(high−low, |high−prior close|, |low−prior close|)`. The first bar of each ATR window uses the previous bar's close.
+3. **Shrinking ranges.** Average range% of the last `shrinkRecent` sessions is strictly under the average range% of the first `shrinkFirst`. Equal ranges fail.
+4. **Volume dry-up.** Average volume of the window divided by the average volume of the `volumeBaselineSessions` immediately before it ≤ `volumeRatioMax`, and the lowest-volume session of the last `volumeLowLookback` sessions falls inside the window. A tie with an earlier day still passes. The baseline does not include the window.
+5. **Close in the box.** `(last close − box low) / (box high − box low)` ≥ `closePosMin`. A flat box (high equals low) passes.
+6. **Location.** Price within `nearHighMaxPct` of the 52-week high (`pctFrom52wHigh >= -10`, same convention as metrics) and strictly above the 50-day and 200-day SMAs.
+
+`closeSpreadPct` is still stored: `(max close − min close) / min close × 100` over the window. It is not a tight-pass rule. The setup grade uses it (at or under 3%).
 
 | Constant | Value | Notes |
 |----------|-------|-------|
-| `sma50Period` | 50 | Price must be above this average |
-| `sma200Period` | 200 | Price must be above this average |
-| `recentWindow` | 7 | Documented range 5–10 |
-| `baselineSessions` | 30 | Documented range 20–50 |
-| `rangeRatioMax` | 0.85 | Recent range vs prior baseline. 0.6 printed 0/187 ideas on a 2026-10-02 live scan; 0.85 still requires contraction. |
-| `closeSpreadMaxMultipleOfAdr` | 1.5 | Times baseline ADR% |
-| `closeSpreadAbsMaxPct` | 6 | Absolute cap on close spread |
-| `volumeRatioMax` | 0.9 | Recent vol vs 50-session avg |
-| `volumeAvgSessions` | 50 | Includes the recent window |
+| `recentWindow` | 5 | Sessions in the box |
+| `adrSessions` | 20 | ADR% immediately before the window |
+| `boxAdrMultipleMax` | 1.5 | Box percent versus that ADR |
+| `atrSessions` | 20 | ATR immediately before the window |
+| `atrRatioMax` | 0.7 | Window ATR / prior ATR |
+| `shrinkRecent` | 2 | Latest sessions in the shrink check |
+| `shrinkFirst` | 3 | Opening sessions in the shrink check |
+| `volumeBaselineSessions` | 50 | Volume average immediately before the window |
+| `volumeRatioMax` | 0.8 | Window volume versus that baseline |
+| `volumeLowLookback` | 10 | Driest of these must sit in the window |
+| `closePosMin` | 0.667 | Last close in the top third of the box |
 | `nearHighMaxPct` | 10 | `pctFrom52wHigh >= -10` |
 | `highLookback` | 252 | Same 52-week window as metrics |
+| `sma50Period` | 50 | Price must be above this average |
+| `sma200Period` | 200 | Price must be above this average |
+| `nr7Sessions` | 7 | Tag only: smallest high−low of this many sessions |
 
-The **Tight** badge sits in the Tight column next to `tightDays/baseLengthDays`. Filter chip **Tight consolidation** (`requireTight`, default off) is its own group. The detail panel lists range ratio, volume ratio, close spread, days, near the 52-week high, above SMA50, and above the 200-day SMA.
+The **Tight** badge sits in the Tight column next to `tightDays/baseLengthDays`. Filter chip **Tight consolidation** (`requireTight`, default off) is its own group. The detail panel lists the 5-day box, ATR ratio, shrinking ranges, volume ratio, volume dry-up, close in the box, close spread, days, near the 52-week high, above SMA50, and above the 200-day SMA. An NR7 or inside day shows a small chip. The tooltip falls back when an older payload is missing the new fields.
 
-**Limitations.** The 7-day window is short; a single wide bar blows the range ratio. Volume uses a trailing 50-day average that includes the recent window, so contraction is slightly harder to print. 52-week high is the high of the last 252 daily bars, not a split-adjusted vendor field. Requiring 200 bars means a newly listed name cannot pass.
+**Limitations.** The 5-session window is short; one wide bar blows the box. The 52-week high is the high of the last 252 daily bars, not a split-adjusted vendor field. Requiring 200 bars means a newly listed name cannot pass.
 
 ## Catalyst classification
 
