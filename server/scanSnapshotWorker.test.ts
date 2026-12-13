@@ -111,6 +111,39 @@ test('snapshot body over 10 MB is 413 and invalid JSON is 400', async () => {
   assert.equal((atLimit.json as { bytes: number }).bytes, SCAN_SNAPSHOT_MAX_BYTES)
 })
 
+test('source=breadth uses scan-snapshot:breadth, the same cap, and does not touch groups', async () => {
+  const kv = fakeKv()
+  const raw = '{"version":1,"generatedAt":"2026-12-10T19:48:51.301Z","rows":[{"date":"2026-12-09"}]}\n'
+  const put = await call(kv, 'https://w.dev/scan-snapshot?source=breadth', { method: 'PUT', body: raw })
+  assert.equal(put.status, 200)
+  const saved = put.json as { ok: boolean; source: string; bytes: number; savedAt: string }
+  assert.equal(saved.ok, true)
+  assert.equal(saved.source, 'breadth')
+  assert.equal(saved.bytes, new TextEncoder().encode(raw).length)
+  assert.equal(Number.isNaN(Date.parse(saved.savedAt)), false)
+  assert.equal(kv.dump().get('scan-snapshot:breadth'), raw)
+
+  const got = await call(kv, 'https://w.dev/scan-snapshot?source=breadth')
+  assert.equal(got.status, 200)
+  assert.equal(got.text, raw)
+  assert.match(got.type ?? '', /application\/json/)
+
+  const groups = await call(kv, 'https://w.dev/scan-snapshot?source=groups')
+  assert.equal(groups.status, 404)
+  assert.deepEqual(groups.json, { error: 'Not found' })
+
+  const over = await call(kv, 'https://w.dev/scan-snapshot?source=breadth', {
+    method: 'PUT',
+    body: 'x'.repeat(SCAN_SNAPSHOT_MAX_BYTES + 1),
+  })
+  assert.equal(over.status, 413)
+  assert.equal(kv.dump().get('scan-snapshot:breadth'), raw)
+  assert.equal(kv.dump().has('scan-snapshot:groups'), false)
+
+  const unauth = await call(kv, 'https://w.dev/scan-snapshot?source=breadth', { token: null })
+  assert.equal(unauth.status, 401)
+})
+
 test('watchlist routes stay the same when snapshots share the namespace', async () => {
   const kv = fakeKv()
   const putList = await call(kv, 'https://w.dev/watchlist', {

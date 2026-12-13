@@ -88,3 +88,10 @@ path. No extra environment variables. KV keys are `scan-snapshot:groups` and
 are 413). `GET` returns that JSON, or 404 when none is stored. `/watchlist` is
 unchanged. After a restart the server serves the stored payload with its original
 `asOf` and still runs a fresh scan.
+
+The same route stores the breadth snapshot at `scan-snapshot:breadth`
+(`GET`/`PUT /scan-snapshot?source=breadth`, same Bearer token and 10 MB cap).
+After a breadth run the server uploads the runtime cache JSON (not compressed).
+On boot it restores that copy when it is newer than the temp file and the
+committed snapshot, then computes only today and any missing day. The restore
+times out after 8 seconds. Without the two watchlist variables this is skipped.

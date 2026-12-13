@@ -1,3 +1,9 @@
+/**
+ * Cloudflare watchlist Worker.
+ * KV keys: "watchlist", "scan-snapshot:groups", "scan-snapshot:themes", "scan-snapshot:breadth".
+ * GET/PUT /scan-snapshot?source=groups|themes|breadth stores raw JSON up to SCAN_SNAPSHOT_MAX_BYTES.
+ * /watchlist is unchanged. No extra bindings.
+ */
 export const SCAN_SNAPSHOT_MAX_BYTES: number
 
 export interface WatchlistKv {

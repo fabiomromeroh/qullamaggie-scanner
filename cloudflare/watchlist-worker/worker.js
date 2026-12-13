@@ -2,22 +2,25 @@
  * Qullamaggie scanner watchlist sync worker.
  *
  * Bindings (configured on Cloudflare, never committed):
- *   WATCHLIST  KV namespace. Keys: "watchlist", "scan-snapshot:groups", "scan-snapshot:themes"
+ *   WATCHLIST  KV namespace. Keys: "watchlist", "scan-snapshot:groups",
+ *              "scan-snapshot:themes", "scan-snapshot:breadth"
  *   SYNC_TOKEN secret: the Bearer token the scanner server presents
  *
  *   GET  /watchlist  -> { tickers: string[], updatedAt: string | null }
  *   PUT  /watchlist  body { tickers: string[] } -> same shape (updatedAt = now)
  *
- *   GET  /scan-snapshot?source=groups|themes -> stored scan cache JSON, or 404
- *   PUT  /scan-snapshot?source=groups|themes -> { ok, source, bytes, savedAt }
- *        Body is the raw scan payload (up to 10 MB). Rejected with 413 above that.
+ *   GET  /scan-snapshot?source=groups|themes|breadth -> stored JSON, or 404
+ *   PUT  /scan-snapshot?source=groups|themes|breadth -> { ok, source, bytes, savedAt }
+ *        Body is the raw JSON (up to 10 MB). Rejected with 413 above that.
  *        Same Bearer auth as /watchlist. No extra bindings.
+ *        groups and themes are scan caches. breadth is the breadth snapshot.
+ *        /watchlist and groups|themes responses are unchanged.
  */
 const KEY = 'watchlist'
 const CAP = 200
 const SYMBOL_RE = /^[A-Z]{1,5}(?:[.-][A-Z]{1,2})?$/
 export const SCAN_SNAPSHOT_MAX_BYTES = 10 * 1024 * 1024
-const SNAPSHOT_SOURCES = new Set(['groups', 'themes'])
+const SNAPSHOT_SOURCES = new Set(['groups', 'themes', 'breadth'])
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
