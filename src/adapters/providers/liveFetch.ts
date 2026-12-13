@@ -1,3 +1,4 @@
+import { decodeDashboardWire } from '../../lib/dashboardWire'
 import type { SymbolBars } from '../../lib/metrics'
 import type { ScanProgress } from '../../lib/scanProgress'
 import { scanRefreshPath, type ScanSource } from '../../lib/scanSource'
@@ -194,7 +195,7 @@ export async function fetchDashboardCache(): Promise<DashboardCacheResult> {
     }
   }
   if (classified.kind === 'error') throw new Error(classified.message)
-  return { kind: 'ready', body }
+  return { kind: 'ready', body: decodeDashboardWire(body) }
 }
 
 /**

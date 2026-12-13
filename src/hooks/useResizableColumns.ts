@@ -9,14 +9,15 @@ function clamp(n: number, min: number, max: number) {
 export function useResizableColumns(
   storageKey: string,
   defaults: Record<string, number>,
-  opts?: { min?: number; max?: number },
+  opts?: { min?: number; max?: number; mins?: Record<string, number> },
 ) {
   const min = opts?.min ?? 40
   const max = opts?.max ?? 480
+  const mins = opts?.mins
 
   const [widths, setWidths] = useState<Record<string, number>>(() => {
     const saved = readJson<unknown>(storageKey)
-    return loadColumnLayout(saved, defaults, { min, max }).widths
+    return loadColumnLayout(saved, defaults, { min, max, mins }).widths
   })
 
   useEffect(() => {
@@ -26,11 +27,12 @@ export function useResizableColumns(
   const resizeColumn = useCallback(
     (key: string, deltaPx: number) => {
       setWidths((w) => {
-        const base = w[key] ?? defaults[key] ?? min
-        return { ...w, [key]: clamp(base + deltaPx, min, max) }
+        const floor = mins?.[key] ?? min
+        const base = w[key] ?? defaults[key] ?? floor
+        return { ...w, [key]: clamp(base + deltaPx, floor, max) }
       })
     },
-    [defaults, min, max],
+    [defaults, min, max, mins],
   )
 
   const widthOf = useCallback(

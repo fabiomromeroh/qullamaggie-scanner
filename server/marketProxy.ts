@@ -11,6 +11,7 @@
  * the cascade and is negative-cached. 429, 5xx, timeouts, and other provider
  * failures are not cached.
  */
+import { encodeDashboardWire } from '../src/lib/dashboardWire.ts'
 import { attachThemes } from './themeMembers.ts'
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -977,7 +978,7 @@ if (url.pathname === '/api/market/dashboard') {
         const serveFlags = scanServeFlags(cache)
         res.statusCode = 200
         res.end(
-          JSON.stringify({
+          JSON.stringify(encodeDashboardWire({
             ...dashboard,
             ideas: attachThemes(merged.ideas),
             catalystMeta: merged.meta,
@@ -999,7 +1000,7 @@ if (url.pathname === '/api/market/dashboard') {
             scanFreshness: meta?.scanFreshness ?? null,
             restoredSnapshot: serveFlags.restoredSnapshot,
             servedStale: serveFlags.servedStale,
-          }),
+          })),
         )
         return
       }
