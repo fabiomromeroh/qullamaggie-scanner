@@ -25,7 +25,7 @@ import {
 } from '../src/lib/themePerformance.ts'
 import type { ThemeRankCounts } from '../src/lib/scanProgress.ts'
 import { createBreadthGate } from './breadthJob.ts'
-import { getBreadthQuotes } from './breadthJob.ts'
+import { getBreadthQuotes, getBreadthQuotesVersion } from './breadthJob.ts'
 import { peekMemberQuote, MEMBER_QUOTE_TTL_MS } from './groupPerformance.ts'
 import { getScanRuntimeStatus, loadScanCache } from './scanCache.ts'
 import { loadThemeSnapshot, type ThemeSnapshot } from './themeMembers.ts'
@@ -65,7 +65,23 @@ let fillStats: ThemeRankCounts = {
   membersLoaded: 0,
   membersTotal: 0,
 }
-let liveMemo: { key: string; value: ThemesResponse; stats: ThemeRankCounts } | null = null
+/**
+ * One assembled response per period. The stored key is period, breadth quote
+ * epoch, scan epoch, snapshot mtime, and the member-fill epoch. Partial fills
+ * are cached, but a new member resolution bumps the fill epoch so a computing
+ * payload is not served after the fill stats have moved on.
+ */
+const memoByPeriod = new Map<GroupPeriod, { key: string; value: ThemesResponse; stats: ThemeRankCounts }>()
+let themesAssembled = 0
+
+function dropThemeMemo(): void {
+  memoByPeriod.clear()
+}
+
+/** How many times assembly ran the slow path. Cache hits do not increment. */
+export function themesAssembleCount(): number {
+  return themesAssembled
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -79,7 +95,7 @@ export function clearThemePerformanceCache(): void {
   queued.clear()
   inflight.clear()
   yahooEpoch += 1
-  liveMemo = null
+  dropThemeMemo()
   fillStats = { themesReady: 0, themesTotal: 0, membersLoaded: 0, membersTotal: 0 }
   gate = createBreadthGate(THEME_FETCH_CONCURRENCY, sleep, () => Date.now())
 }
@@ -93,7 +109,7 @@ export function setThemeMemberFetcher(fn: MemberFetcher | null): void {
 export function seedThemeMember(ticker: string, perf: MemberPerf | null, at: number): void {
   yahooPerf.set(ticker.trim().toUpperCase(), { at, perf })
   yahooEpoch += 1
-  liveMemo = null
+  dropThemeMemo()
 }
 
 export function getThemeFillStats(): ThemeRankCounts {
@@ -125,7 +141,7 @@ function classify(ticker: string, now: number): { perf: MemberPerf | null; refre
 function remember(ticker: string, perf: MemberPerf | null, reused: boolean): void {
   yahooPerf.set(ticker, { at: Date.now(), perf, reused })
   yahooEpoch += 1
-  liveMemo = null
+  dropThemeMemo()
 }
 
 function kickPump(): void {
@@ -308,36 +324,76 @@ export interface AssembleInput {
   scanTickers?: Set<string> | null
   /** Changes when the scan-cache ticker set is rebuilt. Part of the memo key. */
   scanEpoch?: number
+  /** Monotonic version of getBreadthQuotes() data. Part of the memo key. */
+  breadthEpoch?: number
+  /** Theme snapshot file mtime. Part of the memo key. */
+  snapshotMtime?: number
   /** When false, do not queue missing tickers. */
   schedule?: boolean
 }
 
-function memoKey(input: AssembleInput, now: number): string | null {
+const breadthMapIds = new WeakMap<Map<string, ChartQuote>, number>()
+const snapshotIds = new WeakMap<ThemeSnapshot, number>()
+const scanSetIds = new WeakMap<Set<string>, number>()
+let breadthMapSeq = 0
+let snapshotSeq = 0
+let scanSetSeq = 0
+
+function breadthKey(input: AssembleInput): string {
+  if (input.breadthEpoch != null) return `e:${input.breadthEpoch}`
+  const quotes = input.breadth?.quotes
+  if (!quotes) return 'none'
+  let id = breadthMapIds.get(quotes)
+  if (id == null) {
+    breadthMapSeq += 1
+    id = breadthMapSeq
+    breadthMapIds.set(quotes, id)
+  }
+  return `q:${id}`
+}
+
+function snapshotKey(input: AssembleInput): string {
+  let id = snapshotIds.get(input.snapshot)
+  if (id == null) {
+    snapshotSeq += 1
+    id = snapshotSeq
+    snapshotIds.set(input.snapshot, id)
+  }
+  // mtime changes when the snapshot file is rewritten. Object identity covers in-memory fixtures.
+  return `${input.snapshotMtime ?? 'x'}:${id}`
+}
+
+function scanKey(input: AssembleInput): string {
+  const epoch = input.scanEpoch ?? 0
+  const set = input.scanTickers
+  if (!set) return `${epoch}:none`
+  let id = scanSetIds.get(set)
+  if (id == null) {
+    scanSetSeq += 1
+    id = scanSetSeq
+    scanSetIds.set(set, id)
+  }
+  return `${epoch}:${id}`
+}
+
+function memoKey(input: AssembleInput): string | null {
+  // Caller-supplied returns are a test seam and are not part of the live epochs.
   if (input.yahoo) return null
-  const breadth = input.breadth ?? null
-  return [
-    input.period,
-    input.snapshot.generatedAt,
-    Object.keys(input.snapshot.themes).length,
-    breadth?.generatedAt ?? '',
-    breadth?.quotes.size ?? 0,
-    yahooEpoch,
-    input.scanEpoch ?? 0,
-    input.scanTickers?.size ?? 0,
-    input.schedule === false ? 0 : 1,
-    Math.floor(now / 60_000),
-  ].join('|')
+  return [input.period, breadthKey(input), scanKey(input), snapshotKey(input), yahooEpoch].join('|')
 }
 
 /** Pure assembly over whatever quotes the caller already has. */
 export function assembleThemes(input: AssembleInput): ThemesResponse {
   const now = input.now ?? Date.now()
-  const key = memoKey(input, now)
-  if (key && liveMemo && liveMemo.key === key) {
-    fillStats = liveMemo.stats
+  const key = memoKey(input)
+  const cached = key ? memoByPeriod.get(input.period) : undefined
+  if (cached && cached.key === key) {
+    fillStats = cached.stats
+    // schedule:true still refreshes stale members, and only as often as this call.
     if (input.schedule !== false) scheduleStaleRefreshes(now)
-    return liveMemo.value
+    return cached.value
   }
+  themesAssembled += 1
 
   const breadth = input.breadth ?? null
   const returns = new Map<string, MemberPerf | null>()
@@ -424,7 +480,9 @@ export function assembleThemes(input: AssembleInput): ThemesResponse {
     source: THEME_PERF_SOURCE,
     computing: waiting.size > 0,
   }
-  if (key && !value.computing) liveMemo = { key, value, stats: fillStats }
+  // Cache settled and in-progress payloads. yahooEpoch in the key drops a partial
+  // result once a member resolves and the fill stats move.
+  if (key) memoByPeriod.set(input.period, { key, value, stats: fillStats })
   return value
 }
 
@@ -445,7 +503,9 @@ export function getThemesPerformance(period: GroupPeriod): ThemesResponse {
   return assembleThemes({
     period,
     snapshot: loaded.snapshot,
+    snapshotMtime: loaded.mtimeMs,
     breadth: getBreadthQuotes(),
+    breadthEpoch: getBreadthQuotesVersion(),
     scanTickers: scan.set,
     scanEpoch: scan.epoch,
     schedule: true,

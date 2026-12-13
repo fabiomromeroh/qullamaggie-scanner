@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ChartQuote } from '../src/lib/breadth.ts'
-import { breadthQuotesFrom, getBreadthQuotes, type BreadthResult } from './breadthJob.ts'
+import { breadthQuotesFrom, getBreadthQuotes, getBreadthQuotesVersion, resetBreadthMemory, type BreadthResult } from './breadthJob.ts'
 
 function quote(ticker: string): ChartQuote {
   return {
@@ -44,4 +44,15 @@ test('getBreadthQuotes memoizes the quote map by result identity', () => {
   assert.notEqual(rebuilt, view)
   assert.equal(breadthQuotesFrom({ ...result, quotes: [] }), null)
   assert.equal(breadthQuotesFrom(null), null)
+})
+
+test('breadth quote version bumps only when the in-memory result is replaced', () => {
+  const first = getBreadthQuotesVersion()
+  const quotes = getBreadthQuotes()
+  assert.equal(getBreadthQuotes(), quotes)
+  assert.equal(getBreadthQuotesVersion(), first)
+  resetBreadthMemory()
+  const replaced = getBreadthQuotesVersion()
+  assert.ok(replaced > first)
+  assert.equal(getBreadthQuotesVersion(), replaced)
 })

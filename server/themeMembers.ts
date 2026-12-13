@@ -45,7 +45,9 @@ export interface ThemeSnapshot {
   tickers: Record<string, TickerThemes>
 }
 
-export type ThemeSnapshotLoad = { ok: true; snapshot: ThemeSnapshot } | { ok: false; error: string }
+export type ThemeSnapshotLoad =
+  | { ok: true; snapshot: ThemeSnapshot; mtimeMs?: number }
+  | { ok: false; error: string }
 
 export interface ThemeCatalogResponse {
   generatedAt: string
@@ -247,7 +249,7 @@ export function loadThemeSnapshot(path = themeSnapshotPath()): ThemeSnapshotLoad
     return { ok: false, error: 'Theme snapshot missing; run npm run build:themes' }
   }
   const cached = loadCache.get(path)
-  if (cached && cached.mtimeMs === mtimeMs) return { ok: true, snapshot: cached.snapshot }
+  if (cached && cached.mtimeMs === mtimeMs) return { ok: true, snapshot: cached.snapshot, mtimeMs }
   try {
     const validated = validateThemeSnapshot(JSON.parse(readFileSync(path, 'utf8')))
     if (!validated.ok) {
@@ -255,7 +257,7 @@ export function loadThemeSnapshot(path = themeSnapshotPath()): ThemeSnapshotLoad
       return validated
     }
     loadCache.set(path, { mtimeMs, snapshot: validated.snapshot })
-    return validated
+    return { ok: true, snapshot: validated.snapshot, mtimeMs }
   } catch {
     loadCache.delete(path)
     return { ok: false, error: INVALID }
