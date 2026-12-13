@@ -5,6 +5,7 @@ import {
   memberCompactCells,
   pulseListShowsExtra,
   selectPulseCompactKeys,
+  selectPulsePhoneKeys,
 } from '../src/lib/pulseCompact.ts'
 import {
   PULSE_DOCK_HANDLE_PX,
@@ -137,6 +138,42 @@ test('compact pulse columns keep the name, the active period, and one extra when
 
   assert.deepEqual(selectPulseCompactKeys([{ key: 'a' }, { key: 'b' }], 'a', true), ['a', 'b'])
 
+  const phoneThemes = [
+    { key: 'rank' },
+    { key: 'name', name: true },
+    { key: 'members' },
+    { key: 'leaders' },
+    { key: 'd1', period: true, day: true },
+    { key: 'w1', period: true, week: true },
+    { key: 'm3', period: true },
+  ]
+  assert.deepEqual(selectPulsePhoneKeys(phoneThemes, 'm3', 'm3'), ['name', 'm3', 'd1'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneThemes, 'd1', 'm3'), ['name', 'd1', 'w1'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneThemes, 'w1', 'm3'), ['name', 'w1', 'd1'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneThemes, 'name', 'm3'), ['name', 'm3', 'd1'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneThemes, 'leaders', 'm3'), ['name', 'm3', 'd1'])
+
+  const phoneGroups = [
+    { key: 'name', name: true },
+    { key: 'day', period: true, day: true },
+    { key: 'week', period: true, week: true },
+    { key: 'ytd', period: true },
+  ]
+  assert.deepEqual(selectPulsePhoneKeys(phoneGroups, 'day', 'day'), ['name', 'day', 'week'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneGroups, 'ytd', 'day'), ['name', 'ytd', 'day'])
+
+  const phoneEtfs = [
+    { key: 'ticker', name: true },
+    { key: 'name' },
+    { key: 'price' },
+    { key: 'perfDay', period: true, day: true },
+    { key: 'perfWeek', period: true, week: true },
+    { key: 'perfYear', period: true },
+  ]
+  assert.deepEqual(selectPulsePhoneKeys(phoneEtfs, 'perfDay', 'perfDay'), ['ticker', 'perfDay', 'perfWeek'])
+  assert.deepEqual(selectPulsePhoneKeys(phoneEtfs, 'perfYear', 'perfDay'), ['ticker', 'perfYear', 'perfDay'])
+  assert.deepEqual(selectPulsePhoneKeys([{ key: 'a' }, { key: 'b' }], 'a'), ['a', 'b'])
+
   assert.deepEqual(memberCompactCells(false, 220), {
     ticker: true,
     pct: true,
@@ -167,6 +204,7 @@ test('desktop market pulse docks the detail beside a narrow list and phones keep
   const layout = readFileSync('src/lib/pulseDockLayout.ts', 'utf8')
   const widthHook = readFileSync('src/hooks/usePulseDockWidth.ts', 'utf8')
   const compactHook = readFileSync('src/hooks/usePulseCompact.ts', 'utf8')
+  const viewportMq = readFileSync('src/lib/viewport.ts', 'utf8')
   const table = readFileSync('src/components/pulse/SortableTable.tsx', 'utf8')
   const themes = readFileSync('src/components/pulse/ThemesTable.tsx', 'utf8')
   const groups = readFileSync('src/components/pulse/GroupTracker.tsx', 'utf8')
@@ -214,6 +252,21 @@ test('desktop market pulse docks the detail beside a narrow list and phones keep
 
   assert.match(table, /if \(!compact\) return columns/)
   assert.match(table, /selectPulseCompactKeys/)
+  assert.match(table, /selectPulsePhoneKeys/)
+  assert.match(table, /aria-label="Period"/)
+  assert.match(table, /qm-pulse-phone-extra/)
+  assert.match(compactHook, /PHONE_MQ/)
+  assert.match(viewportMq, /max-width: 767\.98px/)
+  assert.match(themes, /phone=\{phone\}/)
+  assert.match(themes, /phoneDay: day/)
+  assert.match(themes, /phoneWeek: week/)
+  assert.match(groups, /phone=\{phone\}/)
+  assert.match(groups, /phoneDay: true/)
+  assert.match(groups, /phoneWeek: true/)
+  assert.match(etf, /phone=\{phone\}/)
+  assert.match(etf, /phoneDay: true/)
+  assert.match(etf, /phoneWeek: true/)
+  assert.match(etf, /phone && row\.name/)
   assert.match(themes, /compactName: true/)
   assert.match(themes, /compactPeriod: true/)
   assert.match(themes, /compactExtra: true/)

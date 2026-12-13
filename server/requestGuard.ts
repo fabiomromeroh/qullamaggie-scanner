@@ -108,14 +108,45 @@ export function sendJsonError(res: ServerResponse, status: number, error: string
   res.end(JSON.stringify({ error }))
 }
 
-function sendFile(res: ServerResponse, filePath: string): void {
+/** Bytes of hashed /assets files. dist is immutable for a deploy, so the first read sticks. */
+const assetBytes = new Map<string, Buffer>()
+
+export function clearStaticAssetCache(): void {
+  assetBytes.clear()
+}
+
+function isAssetFile(distDir: string, filePath: string): boolean {
+  const assetsRoot = path.resolve(distDir, 'assets')
+  const target = path.resolve(filePath)
+  return target !== assetsRoot && pathInsideRoot(assetsRoot, target)
+}
+
+/** Cache-Control for one file under dist. index.html is never immutable. */
+export function staticCacheControl(distDir: string, filePath: string): string {
+  if (path.basename(filePath) === 'index.html') return 'no-store'
+  if (isAssetFile(distDir, filePath)) return 'public, max-age=31536000, immutable'
+  return 'public, max-age=86400'
+}
+
+function readStaticBytes(distDir: string, filePath: string): Buffer {
+  const memory = staticCacheControl(distDir, filePath).includes('immutable')
+  if (memory) {
+    const hit = assetBytes.get(filePath)
+    if (hit) return hit
+  }
+  const data = fs.readFileSync(filePath)
+  if (memory) assetBytes.set(filePath, data)
+  return data
+}
+
+function sendFile(res: ServerResponse, distDir: string, filePath: string): void {
   const ext = path.extname(filePath).toLowerCase()
   const mime = MIME[ext] ?? 'application/octet-stream'
-  const data = fs.readFileSync(filePath)
+  const data = readStaticBytes(distDir, filePath)
   if (!canWrite(res)) return
   res.writeHead(200, {
     'Content-Type': mime,
-    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=86400',
+    'Cache-Control': staticCacheControl(distDir, filePath),
   })
   res.end(data)
 }
@@ -132,12 +163,12 @@ export function serveStatic(res: ServerResponse, distDir: string, rawPathname: s
     return
   }
   if (resolved.kind === 'file') {
-    sendFile(res, resolved.filePath)
+    sendFile(res, distDir, resolved.filePath)
     return
   }
   const indexPath = path.join(path.resolve(distDir), 'index.html')
   if (fs.existsSync(indexPath) && fs.statSync(indexPath).isFile()) {
-    sendFile(res, indexPath)
+    sendFile(res, distDir, indexPath)
     return
   }
   sendText(res, 404, 'Not found')
@@ -208,6 +239,11 @@ export function createRequestListener(opts: RequestListenerOptions): RequestList
     }
     const pathname = url.pathname.replace(/\/+$/, '') || '/'
     if (opts.handleApi?.(req, res, url, pathname)) return
+    // Unknown API paths must not fall through to the SPA shell.
+    if (pathname === '/api' || pathname.startsWith('/api/')) {
+      sendJsonError(res, 404, 'Not found')
+      return
+    }
     serveStatic(res, opts.distDir, req.url ?? '/')
   })
 }

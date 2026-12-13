@@ -522,6 +522,64 @@ th.qm-th-resizable.sticky {
 }
 
 @media (max-width: 767.98px) {
+  .qm-header {
+    padding: 0.25rem 0.4rem;
+  }
+
+  .qm-header-row {
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+  }
+
+  .qm-header-cluster {
+    gap: 0.35rem;
+  }
+
+  /* Sits on the title row so the stat line under it stays within two lines. */
+  .qm-phone-warn {
+    margin-left: auto;
+    padding: 0 0.15rem;
+    font-size: 9px;
+    line-height: 1.25;
+  }
+
+  /* One or two compact lines under the title. Wrap between stats, not inside them. */
+  .qm-header-mobile-stats {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.18rem;
+    row-gap: 0;
+    margin-top: 0.1rem;
+    font-family: var(--font-sans);
+    font-size: 9px;
+    line-height: 1.25;
+  }
+
+  .qm-header-mobile-stats > * {
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .qm-header-mobile-stats .qm-index-chip {
+    justify-self: auto;
+    max-width: none;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    gap: 0.1rem;
+    padding: 0 0.1rem;
+    font-family: var(--font-sans);
+    font-size: 9px;
+    line-height: 1.25;
+  }
+
+  .qm-header-mobile-stats .qm-header-span,
+  .qm-header-mobile-stats .qm-asof {
+    display: inline;
+    grid-column: auto;
+    max-width: 100%;
+  }
+
   .dashboard-groups {
     max-height: none;
     height: auto;

@@ -3,7 +3,9 @@
  * The clock is the asOf of the rows on screen, in Europe/Dublin, same as the header.
  * Nothing here substitutes the current time.
  */
-export const SCAN_ASOF_TIME_ZONE = 'Europe/Dublin'
+import { DISPLAY_TIME_ZONE, formatDateTime, formatZoneLabel } from './dateFormat'
+
+export const SCAN_ASOF_TIME_ZONE = DISPLAY_TIME_ZONE
 
 /** `10 Dec 2026, 21:12` in the header zone. Null when `asOf` is not a time. */
 export function formatHeaderAsOf(
@@ -11,6 +13,7 @@ export function formatHeaderAsOf(
   timeZone: string = SCAN_ASOF_TIME_ZONE,
 ): string | null {
   if (!asOf) return null
+  if (timeZone === SCAN_ASOF_TIME_ZONE) return formatDateTime(asOf)
   const parsed = Date.parse(asOf)
   if (!Number.isFinite(parsed)) return null
   try {
@@ -18,6 +21,7 @@ export function formatHeaderAsOf(
       timeZone,
       dateStyle: 'medium',
       timeStyle: 'short',
+      hourCycle: 'h23',
     })
   } catch {
     return null
@@ -44,9 +48,11 @@ export interface ShownScanCopy {
   refreshingBadge: string | null
 }
 
-function clockOf(asOf: string | null | undefined): string | null {
+function clockOf(asOf: string | null | undefined): { clock: string; zone: string | null } | null {
   if (!asOf) return null
-  return formatHeaderAsOf(asOf) ?? asOf
+  const clock = formatHeaderAsOf(asOf)
+  if (!clock) return { clock: asOf, zone: null }
+  return { clock, zone: formatZoneLabel(asOf) }
 }
 
 /**
@@ -54,7 +60,9 @@ function clockOf(asOf: string | null | undefined): string | null {
  * A live refresh of a fresh server payload keeps the plain clock.
  */
 export function shownScanCopy(input: ShownScanCopyInput): ShownScanCopy {
-  const clock = input.hasData ? clockOf(input.asOf) : null
+  const timed = input.hasData ? clockOf(input.asOf) : null
+  const clock = timed?.clock ?? null
+  const zone = timed?.zone ?? null
   const stale = Boolean(input.restoredSnapshot || input.servedStale)
   let qualifier: string | null = null
   if (input.hasData && input.savedOnDevice) {
@@ -66,7 +74,7 @@ export function shownScanCopy(input: ShownScanCopyInput): ShownScanCopy {
   }
 
   const asOfText = clock
-    ? `As of ${clock} IST${qualifier ? ` · ${qualifier}` : ''}`
+    ? `As of ${clock}${zone ? ` ${zone}` : ''}${qualifier ? ` · ${qualifier}` : ''}`
     : 'As of —'
 
   let refreshingBadge: string | null = null

@@ -58,7 +58,7 @@ test('stale and restored rows are labelled with their own asOf while refreshing'
     restoredSnapshot: true,
     servedStale: true,
   })
-  assert.equal(copy.asOfText, `As of ${CLOCK} IST · previous scan, refreshing…`)
+  assert.equal(copy.asOfText, `As of ${CLOCK} GMT · previous scan, refreshing…`)
   assert.equal(copy.refreshingBadge, `Refreshing — showing results from ${CLOCK}`)
   assert.equal(copy.asOfText.includes('11 Dec 2026'), false)
 
@@ -68,7 +68,7 @@ test('stale and restored rows are labelled with their own asOf while refreshing'
     hasData: true,
     servedStale: true,
   })
-  assert.equal(idle.asOfText, `As of ${CLOCK} IST · previous scan`)
+  assert.equal(idle.asOfText, `As of ${CLOCK} GMT · previous scan`)
   assert.equal(idle.refreshingBadge, null)
 })
 
@@ -81,7 +81,7 @@ test('on-device rows are never labelled as the live scan', () => {
     servedStale: true,
     savedOnDevice: true,
   })
-  assert.equal(copy.asOfText, `As of ${CLOCK} IST · previous results (saved on this device) · refreshing…`)
+  assert.equal(copy.asOfText, `As of ${CLOCK} GMT · previous results (saved on this device) · refreshing…`)
   assert.equal(copy.refreshingBadge, `Refreshing — showing results from ${CLOCK}`)
   assert.equal(copy.asOfText.includes('previous scan'), false)
 
@@ -91,7 +91,7 @@ test('on-device rows are never labelled as the live scan', () => {
     hasData: true,
     savedOnDevice: true,
   })
-  assert.equal(parked.asOfText, `As of ${CLOCK} IST · previous results (saved on this device)`)
+  assert.equal(parked.asOfText, `As of ${CLOCK} GMT · previous results (saved on this device)`)
   assert.equal(parked.refreshingBadge, 'Previous results')
 })
 
@@ -101,7 +101,7 @@ test('a fresh payload keeps the plain clock while a user refresh runs', () => {
     scanning: true,
     hasData: true,
   })
-  assert.equal(copy.asOfText, `As of ${CLOCK} IST`)
+  assert.equal(copy.asOfText, `As of ${CLOCK} GMT`)
   assert.equal(copy.refreshingBadge, null)
   assert.equal(shownScanCopy({ scanning: true, hasData: false, asOf: ASOF }).asOfText, 'As of —')
   assert.equal(shownScanCopy({ scanning: true, hasData: false }).refreshingBadge, null)
