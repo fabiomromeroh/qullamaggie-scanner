@@ -7,6 +7,23 @@ import { tightBadgeTitle } from '../src/lib/tightConsolidation.ts'
 test('tight badge title and detail-panel copy', () => {
   assert.match(
     tightBadgeTitle({
+      boxPct: 3.1,
+      boxAdrMultiple: 1.2,
+      atrRatio: 0.55,
+      volumeRatio: 0.62,
+      closePosInBox: 0.85,
+      closeSpreadPct: 2.4,
+      days: 5,
+      nearHigh: true,
+      aboveSma50: true,
+      aboveSma200: true,
+      nr7OrInside: true,
+      nr7OrInsideKind: 'NR7',
+    }),
+    /box 3\.1%/,
+  )
+  assert.doesNotMatch(
+    tightBadgeTitle({
       rangeRatio: 0.44,
       closeSpreadPct: 2.1,
       volumeRatio: 0.7,
@@ -15,7 +32,7 @@ test('tight badge title and detail-panel copy', () => {
       aboveSma50: true,
       aboveSma200: true,
     }),
-    /range 0\.44/,
+    /undefined|NaN/,
   )
 
   const table = readFileSync(resolve(process.cwd(), 'src/components/IdeasTable.tsx'), 'utf8')
@@ -25,9 +42,11 @@ test('tight badge title and detail-panel copy', () => {
   assert.doesNotMatch(table, /surferBadgeTitle/)
   assert.doesNotMatch(drawer, /Strict MA surfer/)
   assert.match(drawer, /Tight consolidation/)
-  assert.match(drawer, /Range contraction/)
+  assert.match(drawer, /5-day box/)
   assert.match(drawer, /Volume ratio/)
   assert.match(drawer, /Close spread/)
+  assert.match(drawer, /NR7/)
+  assert.match(drawer, /Inside/)
   assert.doesNotMatch(drawer, /SurferDetailSection/)
   assert.match(drawer, /TightDetailSection/)
   assert.doesNotMatch(drawer, /Range Breakout gates/)

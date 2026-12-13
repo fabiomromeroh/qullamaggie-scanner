@@ -85,6 +85,68 @@ test('dashboard wire round-trips ideas and keeps an old payload unchanged', () =
   assert.deepEqual(decodeDashboardWire(encodeDashboardWire(missing)), missing)
 })
 
+test('dashboard wire round-trips the new tightDetail and still decodes an old one', () => {
+  const tightDetail = {
+    boxPct: 3.1,
+    boxAdrMultiple: 1.2,
+    atrRatio: 0.55,
+    shrinking: true,
+    volumeRatio: 0.62,
+    volDryUpLowInWindow: true,
+    closePosInBox: 0.85,
+    nr7OrInside: true,
+    nr7OrInsideKind: 'NR7' as const,
+    nearHigh: true,
+    aboveSma50: true,
+    aboveSma200: true,
+    days: 5,
+    failedReasons: [] as string[],
+    closeSpreadPct: 2.4,
+  }
+  const payload = {
+    source: 'live' as const,
+    asOf: '2026-09-17T16:00:00-04:00',
+    ideas: [
+      {
+        ticker: 'TIGHT',
+        name: 'Tight name',
+        price: 102.85,
+        sparkline: [
+          { d: '2026-09-16', c: 101.6 },
+          { d: '2026-09-17', c: 102.85 },
+        ],
+        themes: ['semiconductors'],
+        subthemes: ['high-bandwidth-memory-packaging'],
+        tightConsolidation: true,
+        tightDetail,
+      },
+    ],
+  }
+  const encoded = encodeDashboardWire(payload)
+  assert.deepEqual(decodeDashboardWire(encoded), payload)
+  assert.deepEqual(decodeDashboardWire(JSON.parse(JSON.stringify(encoded))), JSON.parse(JSON.stringify(payload)))
+
+  const old = {
+    ideas: [
+      {
+        ticker: 'OLD',
+        tightDetail: {
+          rangeRatio: 0.44,
+          closeSpreadPct: 2.1,
+          volumeRatio: 0.7,
+          days: 7,
+          nearHigh: true,
+          aboveSma50: true,
+          aboveSma200: true,
+          failedReasons: ['range'],
+        },
+      },
+    ],
+  }
+  assert.equal(decodeDashboardWire(old), old)
+  assert.deepEqual(decodeDashboardWire(encodeDashboardWire(old)), old)
+})
+
 test('encoded dashboard JSON is at least 40% smaller on a realistic idea list', () => {
   const shared = DEMO_IDEAS[0]!.sparkline
   const ideas = Array.from({ length: 48 }, (_, index) => {

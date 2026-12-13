@@ -359,8 +359,8 @@ export interface TradingIdea {
    */
   priorRunPct: number
   /**
-   * Tight-days proxy: count of last 15 sessions where range < 0.75×20d ADR
-   * or close within 1.5% of SMA10/SMA20.
+   * Tight-days proxy: count of the last 15 sessions whose range is under
+   * 0.6× the average range of the 20 sessions before that window.
    */
   tightDays: number
   /**
@@ -390,16 +390,29 @@ export interface TradingIdea {
    * Requires price above the 50-day and 200-day SMAs.
    */
   tightConsolidation: boolean
-  /** Compact ratios for the Tight badge tooltip and detail panel. */
+  /**
+   * Compact ratios for the Tight badge tooltip and detail panel.
+   * New fields are optional so a payload from the previous rule still renders.
+   * `rangeRatio` is that older field and is not written anymore.
+   */
   tightDetail?: {
-    rangeRatio: number
-    closeSpreadPct: number
-    volumeRatio: number
-    days: number
-    nearHigh: boolean
-    aboveSma50: boolean
-    aboveSma200: boolean
+    boxPct?: number
+    boxAdrMultiple?: number
+    atrRatio?: number
+    shrinking?: boolean
+    volumeRatio?: number
+    volDryUpLowInWindow?: boolean
+    /** 0 at the box low, 1 at the box high. A flat box is stored as 1. */
+    closePosInBox?: number
+    nr7OrInside?: boolean
+    nr7OrInsideKind?: 'NR7' | 'Inside' | 'Both'
+    nearHigh?: boolean
+    aboveSma50?: boolean
+    aboveSma200?: boolean
+    days?: number
     failedReasons?: string[]
+    closeSpreadPct?: number
+    rangeRatio?: number
   }
   /**
    * Setup grade filled after the catalyst merge. Null when inputs are missing

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Pin, PinOff } from 'lucide-react'
 import { formatExtensionAdr50 } from '../lib/extensionAdr'
-import { formatSetupGrade } from '../lib/setupGrade'
+import { GRADE_BREAKOUT_CLOSE_SPREAD_PCT, formatSetupGrade } from '../lib/setupGrade'
 import type { LiquidityFilters } from '../lib/liquidityFilters'
 import {
   metricHighlightSurfaceClass,
@@ -99,69 +99,43 @@ function tightRowBody(row: { label: string; value: string; ok: boolean }): React
   )
 }
 
+function finiteDetail(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function nr7Note(detail: TradingIdea['tightDetail']): string | null {
+  if (!detail?.nr7OrInside) return null
+  if (detail.nr7OrInsideKind === 'Both') return 'NR7 · Inside'
+  if (detail.nr7OrInsideKind === 'Inside') return 'Inside'
+  return 'NR7'
+}
+
 function TightDetailSection({ idea, tone }: { idea: TradingIdea; tone: HighlightTone }) {
   const d = idea.tightDetail
-  const reasons = d?.failedReasons ?? []
+  const reasons = Array.isArray(d?.failedReasons) ? d.failedReasons.filter((r) => typeof r === 'string') : []
+  const closed = reasons.some((r) => r === 'insufficient-bars' || r === 'bad-price')
   const has = (needle: string) => reasons.some((r) => r.includes(needle))
-  const rangeOk = d != null && d.rangeRatio <= TIGHT_CONFIG.rangeRatioMax
-  const volumeOk = d != null && d.volumeRatio <= TIGHT_CONFIG.volumeRatioMax
-  const spreadOk = reasons.length
-    ? !has('close-spread')
-    : d != null && d.closeSpreadPct <= TIGHT_CONFIG.closeSpreadAbsMaxPct
-  const nearHigh = d?.nearHigh ?? idea.pctFrom52wHigh >= -TIGHT_CONFIG.nearHighMaxPct
+  const rowOk = (valueOk: boolean, needles: string[]) =>
+    !closed && !needles.some((needle) => has(needle)) && valueOk
+  const boxPct = finiteDetail(d?.boxPct)
+  const boxMult = finiteDetail(d?.boxAdrMultiple)
+  const atr = finiteDetail(d?.atrRatio)
+  const vol = finiteDetail(d?.volumeRatio)
+  const closePos = finiteDetail(d?.closePosInBox)
+  const spread = finiteDetail(d?.closeSpreadPct)
+  const days = finiteDetail(d?.days)
+  const nearHigh =
+    d?.nearHigh ??
+    (Number.isFinite(idea.pctFrom52wHigh) && idea.pctFrom52wHigh >= -TIGHT_CONFIG.nearHighMaxPct)
   const above50 = d?.aboveSma50 ?? idea.aboveSma50
   const above200 = d?.aboveSma200 ?? idea.aboveSma200
-  const rows: { label: string; value: string; ok: boolean; hint: string; id: MetricId }[] = [
-    {
-      label: 'Range contraction',
-      value: d ? `${d.rangeRatio}×` : '—',
-      ok: rangeOk,
-      hint: `≤ ${TIGHT_CONFIG.rangeRatioMax} vs prior ${TIGHT_CONFIG.baselineSessions}d`,
-      id: 'tightRangeRatio',
-    },
-    {
-      label: 'Volume ratio',
-      value: d ? `${d.volumeRatio}×` : '—',
-      ok: volumeOk,
-      hint: `≤ ${TIGHT_CONFIG.volumeRatioMax} vs ${TIGHT_CONFIG.volumeAvgSessions}d avg`,
-      id: 'tightVolumeRatio',
-    },
-    {
-      label: 'Close spread',
-      value: d ? `${d.closeSpreadPct}%` : '—',
-      ok: spreadOk,
-      hint: `cap ${TIGHT_CONFIG.closeSpreadAbsMaxPct}% and ${TIGHT_CONFIG.closeSpreadMaxMultipleOfAdr}× baseline ADR`,
-      id: 'tightCloseSpread',
-    },
-    {
-      label: 'Days',
-      value: d ? String(d.days) : String(TIGHT_CONFIG.recentWindow),
-      ok: Boolean(d),
-      hint: 'recent window',
-      id: 'tightWindowDays',
-    },
-    {
-      label: 'Near 52w high',
-      value: fmtPct(idea.pctFrom52wHigh),
-      ok: nearHigh,
-      hint: `within ${TIGHT_CONFIG.nearHighMaxPct}%`,
-      id: 'tightNearHigh',
-    },
-    {
-      label: 'Above SMA50',
-      value: above50 ? 'yes' : 'no',
-      ok: above50,
-      hint: 'price above the 50-day SMA',
-      id: 'tightAboveSma50',
-    },
-    {
-      label: 'Above 200 DMA',
-      value: above200 ? 'yes' : 'no',
-      ok: above200,
-      hint: 'price above the 200-day SMA',
-      id: 'tightAboveSma200',
-    },
-  ]
+  const note = nr7Note(d)
+  const windowLabel = days != null ? `${days}d window` : `${TIGHT_CONFIG.recentWindow}d window`
+  const boxValue =
+    boxPct != null && boxMult != null ? `${boxPct.toFixed(1)}% (${boxMult.toFixed(2)}× ADR)` : '—'
+  const shrinkValue = d?.shrinking === true ? 'yes' : d?.shrinking === false ? 'no' : '—'
+  const dryValue =
+    d?.volDryUpLowInWindow === true ? 'in window' : d?.volDryUpLowInWindow === false ? 'outside' : '—'
   return (
     <section>
       <h3 className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-terminal-dim">
@@ -174,30 +148,126 @@ function TightDetailSection({ idea, tone }: { idea: TradingIdea; tone: Highlight
             : `${metricHighlightSurfaceClass(tone)} ${metricHighlightValueClass(tone)}`
         }`}
       >
-        {idea.tightConsolidation ? 'Passes' : 'Does not pass'} the strict contraction rule
-        {d ? ` (${d.days}d window)` : ''}.
+        {idea.tightConsolidation ? 'Passes' : 'Does not pass'} the 5-day box
+        {d ? ` (${windowLabel})` : ''}.
+        {note ? (
+          <MetricTip
+            id="tightNr7"
+            className="ml-2 inline-block rounded border border-terminal-border px-1.5 py-0.5 font-mono text-[10px] text-terminal-fg"
+          >
+            {note}
+          </MetricTip>
+        ) : null}
       </p>
       <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-        <MetricTip id="tightRangeRatio" extra={rows[0]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[0]!)}
+        <MetricTip
+          id="tightBox"
+          extra={`≤ ${TIGHT_CONFIG.boxAdrMultipleMax}× prior ${TIGHT_CONFIG.adrSessions}d ADR`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: '5-day box',
+            value: boxValue,
+            ok: rowOk(boxMult != null && boxMult <= TIGHT_CONFIG.boxAdrMultipleMax, ['box', 'adr20']),
+          })}
         </MetricTip>
-        <MetricTip id="tightVolumeRatio" extra={rows[1]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[1]!)}
+        <MetricTip
+          id="tightAtr"
+          extra={`≤ ${TIGHT_CONFIG.atrRatioMax} vs prior ${TIGHT_CONFIG.atrSessions}d`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'ATR ratio',
+            value: atr != null ? `${atr.toFixed(2)}×` : '—',
+            ok: rowOk(atr != null && atr <= TIGHT_CONFIG.atrRatioMax, ['atr-ratio']),
+          })}
         </MetricTip>
-        <MetricTip id="tightCloseSpread" extra={rows[2]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[2]!)}
+        <MetricTip
+          id="tightShrinking"
+          extra={`last ${TIGHT_CONFIG.shrinkRecent} under first ${TIGHT_CONFIG.shrinkFirst}`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Shrinking ranges',
+            value: shrinkValue,
+            ok: rowOk(d?.shrinking === true, ['shrinking']),
+          })}
         </MetricTip>
-        <MetricTip id="tightWindowDays" extra={rows[3]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[3]!)}
+        <MetricTip
+          id="tightVolumeRatio"
+          extra={`≤ ${TIGHT_CONFIG.volumeRatioMax} vs prior ${TIGHT_CONFIG.volumeBaselineSessions}d`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Volume ratio',
+            value: vol != null ? `${vol.toFixed(2)}×` : '—',
+            ok: rowOk(vol != null && vol <= TIGHT_CONFIG.volumeRatioMax, ['volume-ratio']),
+          })}
         </MetricTip>
-        <MetricTip id="tightNearHigh" extra={rows[4]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[4]!)}
+        <MetricTip
+          id="tightVolumeDryUp"
+          extra={`driest of last ${TIGHT_CONFIG.volumeLowLookback} inside the ${TIGHT_CONFIG.recentWindow}d`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Volume dry-up',
+            value: dryValue,
+            ok: rowOk(d?.volDryUpLowInWindow === true, ['volume-dryup']),
+          })}
         </MetricTip>
-        <MetricTip id="tightAboveSma50" extra={rows[5]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[5]!)}
+        <MetricTip
+          id="tightClosePos"
+          extra={`≥ ${TIGHT_CONFIG.closePosMin} of the box`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Close in box',
+            value: closePos != null ? `${Math.round(closePos * 100)}%` : '—',
+            ok: rowOk(closePos != null && closePos >= TIGHT_CONFIG.closePosMin, ['close-pos']),
+          })}
         </MetricTip>
-        <MetricTip id="tightAboveSma200" extra={rows[6]!.hint} className={tightCardClass}>
-          {tightRowBody(rows[6]!)}
+        <MetricTip
+          id="tightCloseSpread"
+          extra={`grade cap ${GRADE_BREAKOUT_CLOSE_SPREAD_PCT}% over ${TIGHT_CONFIG.recentWindow} closes`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Close spread',
+            value: spread != null ? `${spread}%` : '—',
+            ok: rowOk(spread != null && spread <= GRADE_BREAKOUT_CLOSE_SPREAD_PCT, []),
+          })}
+        </MetricTip>
+        <MetricTip id="tightWindowDays" extra="recent window" className={tightCardClass}>
+          {tightRowBody({
+            label: 'Days',
+            value: days != null ? String(days) : d ? '—' : String(TIGHT_CONFIG.recentWindow),
+            ok: !closed && days != null,
+          })}
+        </MetricTip>
+        <MetricTip
+          id="tightNearHigh"
+          extra={`within ${TIGHT_CONFIG.nearHighMaxPct}%`}
+          className={tightCardClass}
+        >
+          {tightRowBody({
+            label: 'Near 52w high',
+            value: Number.isFinite(idea.pctFrom52wHigh) ? fmtPct(idea.pctFrom52wHigh) : '—',
+            ok: !closed && nearHigh === true,
+          })}
+        </MetricTip>
+        <MetricTip id="tightAboveSma50" extra="price above the 50-day SMA" className={tightCardClass}>
+          {tightRowBody({
+            label: 'Above SMA50',
+            value: above50 ? 'yes' : 'no',
+            ok: !closed && above50 === true,
+          })}
+        </MetricTip>
+        <MetricTip id="tightAboveSma200" extra="price above the 200-day SMA" className={tightCardClass}>
+          {tightRowBody({
+            label: 'Above 200 DMA',
+            value: above200 ? 'yes' : 'no',
+            ok: !closed && above200 === true,
+          })}
         </MetricTip>
       </div>
     </section>

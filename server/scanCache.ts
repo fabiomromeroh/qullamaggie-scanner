@@ -67,8 +67,13 @@ import { LEADING_THEMES_STAGE1_SOURCE } from './leadingThemesUniverse.ts'
  * v15: meta.leadingThemesMeta when Stage 1 used the top 12 themes. Ideas may
  * store universeTheme / universeThemeName. Older files are discarded.
  * v16: drops pre-market gap and volume. Older files are discarded.
+ * v17: tight consolidation is the 5-session box (ADR multiple, ATR ratio,
+ * shrinking ranges, volume dry-up, close in the top third). tightDetail
+ * carries those fields. tightDays counts a range under 0.6× the prior
+ * 20-session ADR and no longer counts a close near SMA10/20. Older files
+ * are discarded.
  */
-export const SCAN_CACHE_SCHEMA = 16
+export const SCAN_CACHE_SCHEMA = 17
 
 export interface ScanCacheMeta {
   schemaVersion?: number

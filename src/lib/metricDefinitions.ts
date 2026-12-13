@@ -82,10 +82,10 @@ function d(label: string, short: string, how: string, notes?: string): MetricDef
   return notes ? { label, short, how, notes } : { label, short, how }
 }
 
-/** Strict contraction rule. Numbers come from {@link TIGHT_CONFIG}. */
+/** Strict 5-session box. Numbers come from {@link TIGHT_CONFIG}. */
 export function tightRuleText(): string {
   const c = TIGHT_CONFIG
-  return `Over the last ${c.recentWindow} sessions versus the prior ${c.baselineSessions}, the range ratio must be ≤ ${c.rangeRatioMax}, the close spread must be ≤ the lower of ${c.closeSpreadMaxMultipleOfAdr}× the baseline ADR% and ${c.closeSpreadAbsMaxPct}%, and volume must be ≤ ${c.volumeRatioMax}× the ${c.volumeAvgSessions}-session average. Price must sit within ${c.nearHighMaxPct}% of the ${c.highLookback}-session high and above both the ${c.sma50Period}-day SMA and the ${c.sma200Period}-day SMA.`
+  return `The last ${c.recentWindow} sessions must form a box of at most ${c.boxAdrMultipleMax}× the prior ${c.adrSessions}-session ADR%, ATR of those sessions over the prior ${c.atrSessions} must be ≤ ${c.atrRatioMax}, the last ${c.shrinkRecent} ranges must average under the first ${c.shrinkFirst}, and volume must be ≤ ${c.volumeRatioMax}× the prior ${c.volumeBaselineSessions}-session average with the driest day of the last ${c.volumeLowLookback} inside the window. The last close must sit at or above ${c.closePosMin} of that box. Price must sit within ${c.nearHighMaxPct}% of the ${c.highLookback}-session high and above both the ${c.sma50Period}-day SMA and the ${c.sma200Period}-day SMA.`
 }
 
 /** Point build. Numbers come from {@link KYLE_SCORE_CONFIG}. Rendered as a list. */
@@ -168,7 +168,7 @@ function priorRunHow(): string {
 
 function tightDaysHow(): string {
   const t = TIGHT_DAYS_PROXY
-  return `In the last ${t.lookback} sessions, a day counts when its range is under ${t.rangeFactor}× that window's average range, or the close is within ${t.maProximityPct}% of the 10- or 20-day average.`
+  return `In the last ${t.lookback} sessions, a day counts when its range is under ${t.rangeFactor}× the average range of the ${t.adrSessions} sessions before that window.`
 }
 
 function baseLengthHow(): string {
@@ -336,25 +336,50 @@ export const METRIC_DEFS = {
     tightRuleText(),
     'The Tight badge uses this flag. It is separate from the tight-days count.',
   ),
-  tightRangeRatio: d(
-    'Range contraction',
-    'Recent daily range versus the earlier range.',
-    `Average range of the last ${TIGHT_CONFIG.recentWindow} sessions divided by the prior ${TIGHT_CONFIG.baselineSessions}. Passes at ${TIGHT_CONFIG.rangeRatioMax} or below.`,
+  tightBox: d(
+    '5-day box',
+    'How wide the last few sessions are versus the prior ADR.',
+    `(highest high − lowest low) / lowest low × 100 over the last ${TIGHT_CONFIG.recentWindow} sessions, divided by the average range of the ${TIGHT_CONFIG.adrSessions} sessions before that. Passes at ${TIGHT_CONFIG.boxAdrMultipleMax}× or below.`,
+  ),
+  tightAtr: d(
+    'ATR ratio',
+    'Recent true range versus the prior true range.',
+    `Average true range of the last ${TIGHT_CONFIG.recentWindow} sessions divided by the average true range of the ${TIGHT_CONFIG.atrSessions} sessions before that. True range is the widest of high−low, |high−prior close|, and |low−prior close|. Passes at ${TIGHT_CONFIG.atrRatioMax} or below.`,
+  ),
+  tightShrinking: d(
+    'Shrinking ranges',
+    'The latest bars are quieter than the ones that opened the window.',
+    `Average range of the last ${TIGHT_CONFIG.shrinkRecent} sessions must be under the average range of the first ${TIGHT_CONFIG.shrinkFirst}. Equal ranges do not pass.`,
   ),
   tightVolumeRatio: d(
     'Volume ratio',
-    'Recent volume versus the longer average.',
-    `Average volume of the last ${TIGHT_CONFIG.recentWindow} sessions divided by the last ${TIGHT_CONFIG.volumeAvgSessions}. Passes at ${TIGHT_CONFIG.volumeRatioMax} or below.`,
+    'Recent volume versus the earlier average.',
+    `Average volume of the last ${TIGHT_CONFIG.recentWindow} sessions divided by the ${TIGHT_CONFIG.volumeBaselineSessions} sessions before that window. Passes at ${TIGHT_CONFIG.volumeRatioMax} or below.`,
+  ),
+  tightVolumeDryUp: d(
+    'Volume dry-up',
+    'The quietest recent session falls inside the box.',
+    `The lowest volume of the last ${TIGHT_CONFIG.volumeLowLookback} sessions has to be one of the last ${TIGHT_CONFIG.recentWindow}. A tie with an earlier day still passes.`,
+  ),
+  tightClosePos: d(
+    'Close in box',
+    'The last close sits in the top of the 5-day box.',
+    `(last close − box low) / (box high − box low) must be at least ${TIGHT_CONFIG.closePosMin}. A flat box passes.`,
   ),
   tightCloseSpread: d(
     'Close spread',
     'How far the closes drifted inside the window.',
-    `Over the last ${TIGHT_CONFIG.recentWindow} closes, (highest − lowest) / lowest × 100. The cap is the lower of ${TIGHT_CONFIG.closeSpreadMaxMultipleOfAdr}× baseline ADR% and ${TIGHT_CONFIG.closeSpreadAbsMaxPct}%.`,
+    `Over the last ${TIGHT_CONFIG.recentWindow} closes, (highest − lowest) / lowest × 100. The grade wants this at or under ${GRADE_BREAKOUT_CLOSE_SPREAD_PCT}%. It is not a tight-pass rule.`,
   ),
   tightWindowDays: d(
     'Tight window',
     'How many sessions the tight check looks at.',
     `The recent window is ${TIGHT_CONFIG.recentWindow} sessions.`,
+  ),
+  tightNr7: d(
+    'NR7 or inside day',
+    'A narrow or inside day showed up inside the box.',
+    `NR7 means that day's high−low is the smallest of its own last ${TIGHT_CONFIG.nr7Sessions} sessions. An inside day has a high at or under the prior high and a low at or above the prior low. The tag does not decide the Tight flag.`,
   ),
   tightNearHigh: d(
     'Near 52-week high',
@@ -379,7 +404,7 @@ export const METRIC_DEFS = {
   ),
   tightDays: d(
     'Tight days',
-    'How many recent sessions were quiet or stuck near a short average.',
+    'How many recent sessions had a narrow range.',
     tightDaysHow(),
     'This is not the Tight badge, and the count can be high even when base length is 0.',
   ),
@@ -387,7 +412,7 @@ export const METRIC_DEFS = {
     'Base length',
     'How many narrow-range days in a row, ending today.',
     baseLengthHow(),
-    'A wide latest day makes this 0, and unlike tight days this does not check the moving averages.',
+    'A wide latest day makes this 0. The bar is that window\'s own average, unlike tight days, which use the prior 20-session ADR.',
   ),
   dolVol: d(
     'DolVol',
