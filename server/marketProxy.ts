@@ -20,10 +20,18 @@ import { getBarsForSymbol } from './marketBars.ts'
 import { getQuoteForSymbol } from './marketQuote.ts'
 import { getIdeaForSymbol } from './ideaLookup.ts'
 import { matchMarketSymbolRoute, parseIdeaLookupSymbol, parseMarketSymbol } from './marketSymbol.ts'
-import { getScanRuntimeStatus, loadScanCache } from './scanCache.ts'
+import {
+  getScanRuntimeStatus,
+  isSlotFresh,
+  loadScanCache,
+  loadScanSlot,
+  payloadScanPeriod,
+  type ScanCachePayload,
+} from './scanCache.ts'
 import { DEFAULT_GROUP_PERIOD, parseGroupPeriod } from '../src/lib/groupPeriod.ts'
-import { parseScanSourceParam } from '../src/lib/scanSource.ts'
-import { kickScanOnBoot, triggerScan } from './scanEngine.ts'
+import { parseScanSourceParam, type ScanSource } from '../src/lib/scanSource.ts'
+import { kickScanOnBoot, triggerScan, triggerSlotScan } from './scanEngine.ts'
+import type { GroupPeriod } from '../src/types/index.ts'
 import {
   scanServeFlags,
   snapshotRestoreInFlight,
@@ -869,6 +877,100 @@ export async function fetchEarningsBatch(symbols: string[]): Promise<EarningsInf
   return out
 }
 
+type SlotQuery =
+  | { ok: true; legacy: true }
+  | { ok: true; legacy: false; source: ScanSource; period: GroupPeriod }
+  | { ok: false; error: string }
+
+/**
+ * No source and no period: legacy active cache (old clients during a deploy).
+ * Either param present: that slot, with groups / 1m filling in the one that was omitted.
+ */
+function readSlotQuery(url: URL): SlotQuery {
+  const rawSource = url.searchParams.get('source')
+  const rawPeriod = url.searchParams.get('period')
+  const hasSource = rawSource != null && rawSource.trim() !== ''
+  const hasPeriod = rawPeriod != null && rawPeriod.trim() !== ''
+  if (!hasSource && !hasPeriod) return { ok: true, legacy: true }
+  let source: ScanSource = 'groups'
+  if (hasSource) {
+    const parsed = parseScanSourceParam(rawSource)
+    if (!parsed) return { ok: false, error: 'source must be groups or themes' }
+    source = parsed
+  }
+  let period = DEFAULT_GROUP_PERIOD
+  if (hasPeriod) {
+    const parsed = parseGroupPeriod(rawPeriod)
+    if (!parsed) return { ok: false, error: 'period must be one of 1d, 1w, 1m, 3m, 6m' }
+    period = parsed
+  }
+  return { ok: true, legacy: false, source, period }
+}
+
+function writeDashboard(
+  res: { statusCode: number; end: (body?: string) => void },
+  cache: ScanCachePayload,
+  extra?: { servedPeriodMismatch?: boolean },
+): void {
+  const { meta, ...dashboard } = cache
+  const merged = mergeCatalystIntoIdeas(dashboard.ideas ?? [])
+  scheduleCatalystEnrichment(dashboard.ideas ?? [])
+  const serveFlags = scanServeFlags(cache)
+  const servedPeriodMismatch = Boolean(extra?.servedPeriodMismatch)
+  res.statusCode = 200
+  res.end(
+    JSON.stringify(
+      encodeDashboardWire({
+        ...dashboard,
+        ideas: applySetupGrades(attachThemes(merged.ideas)),
+        catalystMeta: merged.meta,
+        stage1Source: meta?.stage1Source,
+        leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,
+        leadingThemesMeta: meta?.leadingThemesMeta ?? null,
+        stage1Count: meta?.stage1Count,
+        stage15Count: meta?.stage15Count,
+        shortlistCount: meta?.shortlistCount,
+        scoredCount: meta?.scoredCount,
+        aboveBothSmaCount: meta?.aboveBothSmaCount,
+        emergencyFallback: meta?.emergencyFallback,
+        scanDurationMs: meta?.scanDurationMs,
+        stage1Filters: meta?.stage1Filters,
+        stage15Filters: meta?.stage15Filters,
+        stage15BelowSma200Count: meta?.stage15BelowSma200Count,
+        stage15BelowSma50Count: meta?.stage15BelowSma50Count,
+        stage15MissingSmaCount: meta?.stage15MissingSmaCount,
+        scanFreshness: meta?.scanFreshness ?? null,
+        restoredSnapshot: serveFlags.restoredSnapshot,
+        servedStale: serveFlags.servedStale || servedPeriodMismatch,
+        ...(servedPeriodMismatch ? { servedPeriodMismatch: true } : {}),
+      }),
+    ),
+  )
+}
+
+function writeScanning(
+  res: { statusCode: number; end: (body?: string) => void },
+  status: ReturnType<typeof getScanRuntimeStatus>,
+): void {
+  res.statusCode = 202
+  res.end(
+    JSON.stringify({
+      scanning: true,
+      message: 'Scan cache empty — background scan started',
+      scanFreshness: null,
+      status,
+    }),
+  )
+}
+
+/**
+ * One scan for this slot when it is missing, for a different period, or stale.
+ * `ifStale` refuses a second start inside the freshness window. See `triggerSlotScan`.
+ */
+function kickSlotIfNeeded(reason: string, source: ScanSource, period: GroupPeriod): void {
+  void triggerSlotScan(reason, source, period, { ifStale: true })
+}
+
 export function createMarketMiddleware() {
   return async function marketMiddleware(
     req: { url?: string; method?: string },
@@ -953,63 +1055,68 @@ export function createMarketMiddleware() {
       }
 
 
-if (url.pathname === '/api/market/dashboard') {
-        let cache = loadScanCache()
-        if (!cache && snapshotRestoreInFlight()) {
-          await waitForSnapshotRestore()
-          cache = loadScanCache()
-        }
-        if (!cache) {
-          void triggerScan('dashboard-miss')
-          // 202 Accepted: scan kicked off — not a fatal error for the UI.
-          res.statusCode = 202
-          res.end(
-            JSON.stringify({
-              scanning: true,
-              message: 'Scan cache empty — background scan started',
-              scanFreshness: null,
-              status: getScanRuntimeStatus(),
-            }),
-          )
+      if (url.pathname === '/api/market/dashboard') {
+        const slotQuery = readSlotQuery(url)
+        if (!slotQuery.ok) {
+          res.statusCode = 400
+          res.end(JSON.stringify({ error: slotQuery.error }))
           return
         }
-        const { meta, ...dashboard } = cache
-        const merged = mergeCatalystIntoIdeas(dashboard.ideas ?? [])
-        scheduleCatalystEnrichment(dashboard.ideas ?? [])
-        const serveFlags = scanServeFlags(cache)
-        res.statusCode = 200
-        res.end(
-          JSON.stringify(encodeDashboardWire({
-            ...dashboard,
-            ideas: applySetupGrades(attachThemes(merged.ideas)),
-            catalystMeta: merged.meta,
-            stage1Source: meta?.stage1Source,
-            leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,
-            leadingThemesMeta: meta?.leadingThemesMeta ?? null,
-            stage1Count: meta?.stage1Count,
-            stage15Count: meta?.stage15Count,
-            shortlistCount: meta?.shortlistCount,
-            scoredCount: meta?.scoredCount,
-            aboveBothSmaCount: meta?.aboveBothSmaCount,
-            emergencyFallback: meta?.emergencyFallback,
-            scanDurationMs: meta?.scanDurationMs,
-            stage1Filters: meta?.stage1Filters,
-            stage15Filters: meta?.stage15Filters,
-            stage15BelowSma200Count: meta?.stage15BelowSma200Count,
-            stage15BelowSma50Count: meta?.stage15BelowSma50Count,
-            stage15MissingSmaCount: meta?.stage15MissingSmaCount,
-            scanFreshness: meta?.scanFreshness ?? null,
-            restoredSnapshot: serveFlags.restoredSnapshot,
-            servedStale: serveFlags.servedStale,
-          })),
-        )
+        if (slotQuery.legacy) {
+          let cache = loadScanCache()
+          if (!cache && snapshotRestoreInFlight()) {
+            await waitForSnapshotRestore()
+            cache = loadScanCache()
+          }
+          if (!cache) {
+            void triggerScan('dashboard-miss')
+            // 202 Accepted: scan kicked off — not a fatal error for the UI.
+            writeScanning(res, getScanRuntimeStatus())
+            return
+          }
+          writeDashboard(res, cache)
+          return
+        }
+
+        const { source, period } = slotQuery
+        let slot = loadScanSlot(source)
+        if (!slot && snapshotRestoreInFlight()) {
+          await waitForSnapshotRestore()
+          slot = loadScanSlot(source)
+        }
+        const periodMatches = slot != null && payloadScanPeriod(slot) === period
+        if (periodMatches && slot) {
+          // Fresh slot: no scan. Stale slot: at most one scan per freshness window.
+          if (!isSlotFresh(slot, period, Date.now(), source)) {
+            kickSlotIfNeeded('dashboard-stale', source, period)
+          }
+          writeDashboard(res, slot)
+          return
+        }
+        // Missing slot, or this source's slot is a different period. Keep those rows
+        // when we have them, and start one scan for the requested pair.
+        kickSlotIfNeeded(slot ? 'dashboard-period-mismatch' : 'dashboard-miss', source, period)
+        if (slot) {
+          writeDashboard(res, slot, { servedPeriodMismatch: true })
+          return
+        }
+        writeScanning(res, getScanRuntimeStatus({ source, period }))
         return
       }
 
       if (url.pathname === '/api/market/scan/status') {
+        const slotQuery = readSlotQuery(url)
+        if (!slotQuery.ok) {
+          res.statusCode = 400
+          res.end(JSON.stringify({ error: slotQuery.error }))
+          return
+        }
         const { getPrecomputeStatus } = await import('./scanPrecompute.ts')
+        const runtime = slotQuery.legacy
+          ? getScanRuntimeStatus()
+          : getScanRuntimeStatus({ source: slotQuery.source, period: slotQuery.period })
         res.statusCode = 200
-        res.end(JSON.stringify({ ...getScanRuntimeStatus(), precompute: getPrecomputeStatus() }))
+        res.end(JSON.stringify({ ...runtime, precompute: getPrecomputeStatus() }))
         return
       }
 
@@ -1018,40 +1125,34 @@ if (url.pathname === '/api/market/dashboard') {
           url.pathname === '/api/market/scan/refresh/') &&
         (req.method === 'POST' || req.method === 'GET')
       ) {
-        const rawPeriod = url.searchParams.get('period')
-        let period = DEFAULT_GROUP_PERIOD
-        if (rawPeriod != null && rawPeriod.trim()) {
-          const parsed = parseGroupPeriod(rawPeriod)
-          if (!parsed) {
-            res.statusCode = 400
-            res.end(JSON.stringify({ error: 'period must be one of 1d, 1w, 1m, 3m, 6m' }))
-            return
-          }
-          period = parsed
-        }
-        const rawSource = url.searchParams.get('source')
-        let source: 'groups' | 'themes' | undefined
-        if (rawSource != null && rawSource.trim()) {
-          const parsed = parseScanSourceParam(rawSource)
-          if (!parsed) {
-            res.statusCode = 400
-            res.end(JSON.stringify({ error: 'source must be groups or themes' }))
-            return
-          }
-          source = parsed
+        const slotQuery = readSlotQuery(url)
+        if (!slotQuery.ok) {
+          res.statusCode = 400
+          res.end(JSON.stringify({ error: slotQuery.error }))
+          return
         }
         const reuseRaw = url.searchParams.get('reuse')
         const reuseFresh = reuseRaw != null && reuseRaw.trim().toLowerCase() === 'fresh'
-        const result = await triggerScan(
-          'client-refresh',
-          period,
-          source,
-          reuseFresh ? { reuseFresh: true } : undefined,
-        )
+        const result = slotQuery.legacy
+          ? await triggerScan(
+              'client-refresh',
+              DEFAULT_GROUP_PERIOD,
+              undefined,
+              reuseFresh ? { reuseFresh: true } : undefined,
+            )
+          : await triggerSlotScan(
+              'client-refresh',
+              slotQuery.source,
+              slotQuery.period,
+              reuseFresh ? { reuseFresh: true } : undefined,
+            )
+        const statusDetail = slotQuery.legacy
+          ? getScanRuntimeStatus()
+          : getScanRuntimeStatus({ source: slotQuery.source, period: slotQuery.period })
         // served-cached and already-scanning are finished answers (200). A started scan is 202.
         res.statusCode =
           result.started && result.status !== 'already-scanning' ? 202 : 200
-        res.end(JSON.stringify({ ...result, statusDetail: getScanRuntimeStatus() }))
+        res.end(JSON.stringify({ ...result, statusDetail }))
         return
       }
 

@@ -1,7 +1,15 @@
 import { decodeDashboardWire } from '../../lib/dashboardWire'
 import type { SymbolBars } from '../../lib/metrics'
+import type { KeyValueStore } from '../../lib/persist'
 import type { ScanProgress } from '../../lib/scanProgress'
-import { scanRefreshPath, type ScanSource } from '../../lib/scanSource'
+import {
+  dashboardPath,
+  loadScanPeriod,
+  loadScanSource,
+  scanRefreshPath,
+  scanStatusPath,
+  type ScanSource,
+} from '../../lib/scanSource'
 import type { ScanFreshness, TradingIdea } from '../../types'
 
 interface SnapshotResponse {
@@ -182,9 +190,37 @@ export function classifyDashboardResponse(status: number, body: unknown): Dashbo
   return { kind: 'ready' }
 }
 
-/** Read server scan cache (Stage-1 Yahoo + Stage-2 deep metrics). */
-export async function fetchDashboardCache(): Promise<DashboardCacheResult> {
-  const res = await fetch('/api/market/dashboard')
+function browserScanStore(): KeyValueStore | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    return localStorage
+  } catch {
+    return null
+  }
+}
+
+/** Saved source and period, with an explicit override winning over localStorage. */
+export function resolveScanSelection(opts?: { source?: ScanSource; period?: string }): {
+  source: ScanSource
+  period: string
+} {
+  const store = browserScanStore()
+  return {
+    source: opts?.source ?? loadScanSource(store),
+    period: opts?.period ?? loadScanPeriod(store),
+  }
+}
+
+/**
+ * Read the server scan cache for the saved source and period.
+ * Callers can pass the in-memory selection so a toggle is not waiting on storage.
+ */
+export async function fetchDashboardCache(opts?: {
+  source?: ScanSource
+  period?: string
+}): Promise<DashboardCacheResult> {
+  const selected = resolveScanSelection(opts)
+  const res = await fetch(dashboardPath(selected.period, selected.source))
   const body = await res.json()
   const classified = classifyDashboardResponse(res.status, body)
   if (classified.kind === 'scanning') {
@@ -214,9 +250,13 @@ export async function requestScanRefresh(
   return (await res.json()) as { started?: boolean; status?: string; error?: string }
 }
 
-/** Poll scan status (scanning flag, cache age, stage-1 counts). */
-export async function fetchScanStatus(): Promise<ScanStatusPayload> {
-  const res = await fetch('/api/market/scan/status')
+/** Poll scan status for the same source and period the dashboard is reading. */
+export async function fetchScanStatus(opts?: {
+  source?: ScanSource
+  period?: string
+}): Promise<ScanStatusPayload> {
+  const selected = resolveScanSelection(opts)
+  const res = await fetch(scanStatusPath(selected.period, selected.source))
   return (await res.json()) as ScanStatusPayload
 }
 

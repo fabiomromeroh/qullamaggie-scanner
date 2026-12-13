@@ -509,14 +509,53 @@ export function isSlotFresh(
 
 type ScanLockKind = 'foreground' | 'background'
 
+export interface ScanLockTarget {
+  source: ScanSource
+  period: GroupPeriod
+}
+
 let lockHeld = false
 let lockKind: ScanLockKind | null = null
+let lockTarget: ScanLockTarget | null = null
 let startedAt: string | null = null
 let finishedAt: string | null = null
 let lastError: string | null = null
 let progress: ScanProgress | null = null
 let lastBackgroundError: string | null = null
 let lastBackgroundFinishedAt: string | null = null
+let lastFinishedTarget: ScanLockTarget | null = null
+let lastFinishedError: string | null = null
+let lastBackgroundTarget: ScanLockTarget | null = null
+/** One queued dashboard/refresh run per source+period while the lock is busy. */
+const pendingSlotKeys = new Set<string>()
+
+function slotKey(source: ScanSource, period: GroupPeriod): string {
+  return `${source}:${period}`
+}
+
+export function setScanLockTarget(target: ScanLockTarget | null): void {
+  lockTarget = target
+}
+
+export function getScanLockTarget(): ScanLockTarget | null {
+  return lockTarget
+}
+
+export function markSlotScanPending(source: ScanSource, period: GroupPeriod): void {
+  pendingSlotKeys.add(slotKey(source, period))
+}
+
+export function unmarkSlotScanPending(source: ScanSource, period: GroupPeriod): void {
+  pendingSlotKeys.delete(slotKey(source, period))
+}
+
+export function isSlotScanPending(source: ScanSource, period: GroupPeriod): boolean {
+  return pendingSlotKeys.has(slotKey(source, period))
+}
+
+export function clearSlotScanPending(): void {
+  pendingSlotKeys.clear()
+}
 
 /** True while a foreground or background scan holds the lock. Cheap: no cache read. */
 export function isScanRunning(): boolean {
@@ -528,14 +567,24 @@ export function getScanLockKind(): ScanLockKind | null {
   return lockKind
 }
 
-export function getScanRuntimeStatus(): ScanStatus {
-  const cache = peekScanCache()
-  const foreground = lockKind === 'foreground'
+function statusFromCache(
+  cache: ScanCachePayload | null,
+  fields: {
+    scanning: boolean
+    startedAt: string | null
+    finishedAt: string | null
+    lastError: string | null
+    progress: ScanProgress | null
+    backgroundScanning: boolean
+    lastBackgroundError: string | null
+    lastBackgroundFinishedAt: string | null
+  },
+): ScanStatus {
   return {
-    scanning: foreground,
-    startedAt,
-    finishedAt,
-    lastError,
+    scanning: fields.scanning,
+    startedAt: fields.startedAt,
+    finishedAt: fields.finishedAt,
+    lastError: fields.lastError,
     cacheAgeMs: cacheAgeMs(cache),
     cacheAsOf: cache?.asOf ?? null,
     hasCache: Boolean(cache?.ideas?.length),
@@ -545,12 +594,62 @@ export function getScanRuntimeStatus(): ScanStatus {
     shortlistCount: cache?.meta?.shortlistCount ?? null,
     emergencyFallback: Boolean(cache?.meta?.emergencyFallback),
     scanFreshness: cache?.meta?.scanFreshness ?? null,
-    // Hide progress during a background run. Idle and foreground still report the stored value.
-    progress: lockKind === 'background' ? null : progress,
-    backgroundScanning: lockKind === 'background',
-    lastBackgroundError,
-    lastBackgroundFinishedAt,
+    progress: fields.progress,
+    backgroundScanning: fields.backgroundScanning,
+    lastBackgroundError: fields.lastBackgroundError,
+    lastBackgroundFinishedAt: fields.lastBackgroundFinishedAt,
   }
+}
+
+function targetMatches(target: ScanLockTarget | null, source: ScanSource, period?: GroupPeriod): boolean {
+  if (!target || target.source !== source) return false
+  if (period != null && target.period !== period) return false
+  return true
+}
+
+/**
+ * Param-less: the active dashboard cache and the single foreground lock (legacy clients).
+ * With `source` (and optional `period`): that slot's asOf and progress. A scan of the
+ * other slot does not set `scanning` here, so a polling client follows only its own slot.
+ * A period that does not match the slot is a cache miss (`hasCache` false) until a scan
+ * for that period replaces the slot.
+ */
+export function getScanRuntimeStatus(query?: { source?: ScanSource; period?: GroupPeriod }): ScanStatus {
+  if (!query?.source) {
+    const cache = peekScanCache()
+    const foreground = lockKind === 'foreground'
+    return statusFromCache(cache, {
+      scanning: foreground,
+      startedAt,
+      finishedAt,
+      lastError,
+      // Hide progress during a background run. Idle and foreground still report the stored value.
+      progress: lockKind === 'background' ? null : progress,
+      backgroundScanning: lockKind === 'background',
+      lastBackgroundError,
+      lastBackgroundFinishedAt,
+    })
+  }
+
+  const source = query.source
+  const period = query.period
+  const slot = loadScanSlot(source)
+  const periodOk = period == null || payloadScanPeriod(slot) === period
+  const foreground = lockKind === 'foreground' && targetMatches(lockTarget, source, period)
+  const background = lockKind === 'background' && targetMatches(lockTarget, source, period)
+  const pending = period != null && isSlotScanPending(source, period)
+  const finishedHere = targetMatches(lastFinishedTarget, source, period)
+  const backgroundHere = targetMatches(lastBackgroundTarget, source, period)
+  return statusFromCache(periodOk ? slot : null, {
+    scanning: foreground || pending,
+    startedAt: foreground ? startedAt : null,
+    finishedAt: finishedHere ? finishedAt : null,
+    lastError: finishedHere && !foreground && !pending ? lastFinishedError : null,
+    progress: foreground ? progress : null,
+    backgroundScanning: background,
+    lastBackgroundError: backgroundHere ? lastBackgroundError : null,
+    lastBackgroundFinishedAt: backgroundHere ? lastBackgroundFinishedAt : null,
+  })
 }
 
 export function currentScanStartedAt(): string | null {
@@ -575,8 +674,13 @@ export function beginScanLock(): boolean {
 
 export function endScanLock(error: string | null = null): void {
   if (lockKind !== 'foreground') return
+  if (lockTarget) {
+    lastFinishedTarget = { source: lockTarget.source, period: lockTarget.period }
+    lastFinishedError = error
+  }
   lockHeld = false
   lockKind = null
+  lockTarget = null
   finishedAt = new Date().toISOString()
   progress = null
   if (error) lastError = error
@@ -593,8 +697,10 @@ export function beginBackgroundScanLock(): boolean {
 /** Release a background hold. Foreground `startedAt` / `finishedAt` / `lastError` stay as they were. */
 export function endBackgroundScanLock(error: string | null = null): void {
   if (lockKind !== 'background') return
+  lastBackgroundTarget = lockTarget ? { source: lockTarget.source, period: lockTarget.period } : null
   lockHeld = false
   lockKind = null
+  lockTarget = null
   lastBackgroundFinishedAt = new Date().toISOString()
   lastBackgroundError = error
 }
@@ -607,10 +713,15 @@ export function __resetScanCacheForTest(): void {
   slotPeek.clear()
   lockHeld = false
   lockKind = null
+  lockTarget = null
   startedAt = null
   finishedAt = null
   lastError = null
   progress = null
   lastBackgroundError = null
   lastBackgroundFinishedAt = null
+  lastFinishedTarget = null
+  lastFinishedError = null
+  lastBackgroundTarget = null
+  pendingSlotKeys.clear()
 }

@@ -12,13 +12,13 @@ import {
   saveStoredScanFilters,
   selectVisibleIdeas,
 } from '../lib/ideaFilters'
-import { DEFAULT_GROUP_PERIOD, GROUP_PERIODS, isGroupPeriod, isGroupSlug } from '../lib/groupPeriod'
+import { GROUP_PERIODS, isGroupPeriod, isGroupSlug } from '../lib/groupPeriod'
 import { selectGroupViewRows } from '../lib/groupView'
 import { resetLiquidityFilters, useLiquidityFilters } from '../lib/liquidityFilters'
 import { formatScanProgressBanner } from '../lib/scanProgress'
 import { afterDashboardRead, decidePoll, type FollowPhase } from '../lib/scanFollowState'
 import type { ScanProgress } from '../lib/scanProgress'
-import { loadScanSource, saveScanSource, type ScanSource } from '../lib/scanSource'
+import { loadScanPeriod, loadScanSource, saveScanSource, SCAN_PERIOD_KEY, type ScanSource } from '../lib/scanSource'
 import { publishDashboardIdeas } from '../lib/dashboardIdeas'
 import {
   dashboardWhileScanning,
@@ -42,19 +42,12 @@ import { useGroups } from './useGroups'
 import { useTickerLookup } from './useTickerLookup'
 import { useUserWatchlist } from './useUserWatchlist'
 
-const GROUPS_PERIOD_KEY = 'qm-groups-period'
 const PERIOD_SCAN_DEBOUNCE_MS = 400
 /** One themes scan waits on the server (cap 120s) and then scores. Keep polling through that. */
 const THEME_POLL_CAP_MS = 8 * 60 * 1000
 
 function readStoredPeriod(): GroupPeriod {
-  try {
-    const raw = localStorage.getItem(GROUPS_PERIOD_KEY)
-    if (raw && isGroupPeriod(raw)) return raw
-  } catch {
-    /* ignore */
-  }
-  return DEFAULT_GROUP_PERIOD
+  return loadScanPeriod(browserStore())
 }
 
 function readStoredScanSource(): ScanSource {
@@ -154,7 +147,11 @@ export function useDashboard() {
   const dataRef = useRef<DashboardData | null>(bootData)
   const originRef = useRef<ShownOrigin>(bootData ? 'device' : null)
   const sourceRef = useRef<ScanSource>(scanSource)
-  /** The one-time "restore the stored source" attempt after the first settled load. */
+  /**
+   * One restore after the first settled load. Dashboard and status requests
+   * already send the saved source and period. This still corrects a payload
+   * whose rows are the other source (legacy cache, or a failed switch).
+   */
   const sourceRestoreTried = useRef(false)
   const modeRef = useRef<'live' | 'demo'>(mode)
   const periodRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -196,7 +193,10 @@ export function useDashboard() {
   /** Server scanning flag, or null when the status read failed. */
   const readServerScanning = async (): Promise<boolean | null> => {
     try {
-      const status = await fetchScanStatus()
+      const status = await fetchScanStatus({
+        source: sourceRef.current,
+        period: periodRef.current,
+      })
       return Boolean(status.scanning)
     } catch {
       return null
@@ -262,7 +262,10 @@ export function useDashboard() {
           // reverts the toggle if the rows did not switch.
         }
       }
-      const result = await loadDashboardData()
+      const result = await loadDashboardData({
+        source: opts?.source ?? sourceRef.current,
+        period: opts?.period ?? periodRef.current,
+      })
       modeRef.current = result.mode
       setMode(result.mode)
       if (result.ok) {
@@ -385,7 +388,10 @@ export function useDashboard() {
       }
 
       try {
-        const status = await fetchScanStatus()
+        const status = await fetchScanStatus({
+          source: sourceRef.current,
+          period: periodRef.current,
+        })
         if (cancelled) return
         if (status.hasCache && originRef.current !== 'server') {
           await reloadRef.current({ soft: true })
@@ -660,7 +666,7 @@ export function useDashboard() {
     periodRef.current = next
     setPeriodState(next)
     try {
-      localStorage.setItem(GROUPS_PERIOD_KEY, next)
+      localStorage.setItem(SCAN_PERIOD_KEY, next)
     } catch {
       /* ignore */
     }

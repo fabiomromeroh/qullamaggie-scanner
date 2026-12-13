@@ -6,12 +6,16 @@ import { getMetricDef } from '../src/lib/metricDefinitions.ts'
 import type { KeyValueStore } from '../src/lib/persist.ts'
 import { THEMES_COL_WIDTHS_KEY } from '../src/lib/panelLayout.ts'
 import {
+  dashboardPath,
+  loadScanPeriod,
   loadScanSource,
   parseScanSourceParam,
   parseStoredScanSource,
   saveScanSource,
+  SCAN_PERIOD_KEY,
   SCAN_SOURCE_KEY,
   scanRefreshPath,
+  scanStatusPath,
 } from '../src/lib/scanSource.ts'
 
 function memoryStore(init?: Record<string, string>): KeyValueStore & { data: Map<string, string> } {
@@ -65,7 +69,19 @@ test('refresh URL includes the scan source when the caller set one', () => {
   )
   assert.equal(scanRefreshPath(undefined, 'themes', { reuse: true }), '/api/market/scan/refresh?source=themes&reuse=fresh')
   assert.equal(scanRefreshPath(undefined, undefined, { reuse: true }), '/api/market/scan/refresh?reuse=fresh')
+  assert.equal(SCAN_PERIOD_KEY, 'qm-groups-period')
+  assert.equal(loadScanPeriod(null), '1m')
+  const periodStore = memoryStore({ [SCAN_PERIOD_KEY]: '3m' })
+  assert.equal(loadScanPeriod(periodStore), '3m')
+  periodStore.setItem(SCAN_PERIOD_KEY, 'nope')
+  assert.equal(loadScanPeriod(periodStore), '1m')
+  assert.equal(dashboardPath('3m', 'groups'), '/api/market/dashboard?period=3m&source=groups')
+  assert.equal(dashboardPath('3m', 'themes'), '/api/market/dashboard?period=3m&source=themes')
+  assert.equal(scanStatusPath('3m', 'themes'), '/api/market/scan/status?period=3m&source=themes')
+  assert.equal(scanStatusPath('1m', 'groups'), '/api/market/scan/status?period=1m&source=groups')
   assert.match(source('src/adapters/providers/liveFetch.ts'), /scanRefreshPath\(period, source\)/)
+  assert.match(source('src/adapters/providers/liveFetch.ts'), /dashboardPath\(/)
+  assert.match(source('src/adapters/providers/liveFetch.ts'), /scanStatusPath\(/)
   assert.match(source('src/adapters/providers/liveFetch.ts'), /scanRefreshPath\(period, source, \{ reuse: true \}\)/)
   const proxy = source('server/marketProxy.ts')
   assert.match(proxy, /source must be groups or themes/)
@@ -75,6 +91,9 @@ test('refresh URL includes the scan source when the caller set one', () => {
   const dash = source('src/hooks/useDashboard.ts')
   assert.match(dash, /loadScanSource/)
   assert.match(dash, /saveScanSource/)
+  assert.match(dash, /loadDashboardData\(\{/)
+  assert.match(dash, /fetchScanStatus\(\{/)
+  assert.match(dash, /sourceRestoreTried/)
   assert.match(dash, /requestScanRefresh\(scanPeriod, activeSource\)/)
   assert.match(dash, /refreshScan: true, source: next, reuse: true/)
   assert.match(dash, /refreshScan: true, period: next \}/)

@@ -515,6 +515,11 @@ export interface DashboardData {
   restoredSnapshot?: boolean
   /** True when the payload is from a previous session or older than the stale threshold. */
   servedStale?: boolean
+  /**
+   * True when this body is the requested source's slot but a different period
+   * than the query. Rows stay on screen while a scan for the asked period runs.
+   */
+  servedPeriodMismatch?: boolean
 }
 
 /** Near-highs presets (percent under the 52-week high). `null` on the filter is Any. */
