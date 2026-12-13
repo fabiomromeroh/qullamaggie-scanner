@@ -8,6 +8,7 @@
  */
 import type { DashboardData } from '../types'
 import { DEMO_DASHBOARD } from '../data/demoData'
+import { decodeDashboardWire } from '../lib/dashboardWire'
 import {
   fetchDashboardCache,
   ScanWarmingError,
@@ -104,7 +105,7 @@ export async function loadDashboardData(): Promise<LoadDashboardResult> {
   const preferred = resolveAdapter()
   const mode = preferred.name === 'demo' ? 'demo' : 'live'
   try {
-    const data = await preferred.fetch()
+    const data = decodeDashboardWire(await preferred.fetch())
     return { ok: true, data, usedFallback: false, error: null, mode, scanning: false }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown adapter error'

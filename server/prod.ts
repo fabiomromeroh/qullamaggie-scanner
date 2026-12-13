@@ -19,6 +19,12 @@ import {
   getFinnhubKey,
   startBackgroundScanIfNeeded,
 } from './marketProxy.ts'
+import {
+  catchMiddleware,
+  createRequestListener,
+  logProcessFault,
+  sendJsonError,
+} from './requestGuard.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -49,35 +55,14 @@ function loadEnvFrom(root: string): void {
   }
 }
 
-const MIME: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.ico': 'image/x-icon',
-  '.webmanifest': 'application/manifest+json',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json',
-  '.txt': 'text/plain; charset=utf-8',
-}
-
-function sendFile(res: http.ServerResponse, filePath: string): void {
-  const ext = path.extname(filePath).toLowerCase()
-  const mime = MIME[ext] ?? 'application/octet-stream'
-  const data = fs.readFileSync(filePath)
-  res.writeHead(200, {
-    'Content-Type': mime,
-    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=86400',
-  })
-  res.end(data)
-}
-
 async function main(): Promise<void> {
+  process.on('unhandledRejection', (err) => {
+    logProcessFault('unhandledRejection', err)
+  })
+  process.on('uncaughtException', (err) => {
+    logProcessFault('uncaughtException', err)
+  })
+
   const root = projectRoot()
   process.chdir(root)
   loadEnvFrom(root)
@@ -97,81 +82,62 @@ async function main(): Promise<void> {
   const host = '0.0.0.0'
   const port = Number(process.env.PORT) || 5173
 
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url ?? '/', `http://${host}:${port}`)
-    const pathname = url.pathname.replace(/\/+$/, '') || '/'
-
-    if (
-      pathname === '/api/groups' ||
-      pathname.startsWith('/api/groups/') ||
-      pathname.startsWith('/api/pulse/') ||
-      pathname.startsWith('/api/ticker/') ||
-      pathname === '/api/watchlist' ||
-      pathname === '/api/breadth' ||
-      pathname.startsWith('/api/breadth/') ||
-      url.pathname.startsWith('/api/market')
-    ) {
-      const handler = pathname.startsWith('/api/groups')
-        ? groupsMw
-        : pathname.startsWith('/api/pulse/')
-          ? pulseMw
-          : pathname.startsWith('/api/ticker/')
-            ? tickerMw
-            : pathname.startsWith('/api/breadth')
-              ? breadthMw
-              : pathname === '/api/watchlist'
-                ? watchlistMw
-                : market
-      void handler(
-        req,
-        {
-          get statusCode() {
-            return res.statusCode
-          },
-          set statusCode(v: number) {
-            res.statusCode = v
-          },
-          setHeader: (k: string, v: string) => {
-            res.setHeader(k, v)
-          },
-          end: (body?: string) => {
-            res.end(body)
-          },
-        },
-        () => {
-          res.statusCode = 404
-          res.setHeader('Content-Type', 'application/json')
-          res.end(JSON.stringify({ error: 'Not found' }))
-        },
-      )
-      return
-    }
-
-    let rel = decodeURIComponent(url.pathname)
-    if (rel === '/' || rel === '') rel = '/index.html'
-    const safe = path.normalize(rel).replace(/^(\.\.[/\\])+/, '')
-    const filePath = path.join(distDir, safe)
-
-    if (!filePath.startsWith(distDir)) {
-      res.writeHead(403)
-      res.end('Forbidden')
-      return
-    }
-
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      sendFile(res, filePath)
-      return
-    }
-
-    const indexPath = path.join(distDir, 'index.html')
-    if (fs.existsSync(indexPath)) {
-      sendFile(res, indexPath)
-      return
-    }
-
-    res.writeHead(404)
-    res.end('Not found')
-  })
+  const server = http.createServer(
+    createRequestListener({
+      distDir,
+      host,
+      port,
+      handleApi(req, res, url, pathname) {
+        if (
+          pathname !== '/api/groups' &&
+          !pathname.startsWith('/api/groups/') &&
+          !pathname.startsWith('/api/pulse/') &&
+          !pathname.startsWith('/api/ticker/') &&
+          pathname !== '/api/watchlist' &&
+          pathname !== '/api/breadth' &&
+          !pathname.startsWith('/api/breadth/') &&
+          !url.pathname.startsWith('/api/market')
+        ) {
+          return false
+        }
+        const handler = pathname.startsWith('/api/groups')
+          ? groupsMw
+          : pathname.startsWith('/api/pulse/')
+            ? pulseMw
+            : pathname.startsWith('/api/ticker/')
+              ? tickerMw
+              : pathname.startsWith('/api/breadth')
+                ? breadthMw
+                : pathname === '/api/watchlist'
+                  ? watchlistMw
+                  : market
+        catchMiddleware(
+          handler(
+            req,
+            {
+              get statusCode() {
+                return res.statusCode
+              },
+              set statusCode(v: number) {
+                res.statusCode = v
+              },
+              setHeader: (k: string, v: string) => {
+                res.setHeader(k, v)
+              },
+              end: (body?: string) => {
+                res.end(body)
+              },
+            },
+            () => {
+              sendJsonError(res, 404, 'Not found')
+            },
+          ),
+          res,
+        )
+        return true
+      },
+    }),
+  )
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

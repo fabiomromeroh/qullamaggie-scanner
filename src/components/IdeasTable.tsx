@@ -7,6 +7,12 @@ import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
 import { tightBadgeTitle } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { useResizableColumns } from '../hooks/useResizableColumns'
+import {
+  DEFAULT_IDEAS_COLS,
+  IDEAS_COL_MIN,
+  IDEAS_COLUMN_KEYS,
+  ideasTableMinWidth,
+} from '../lib/ideasColumns'
 import { useThemeCatalog } from '../lib/themeCatalog'
 import { themeColumnText, THEME_CELL_EMPTY, type ThemeColumnText } from '../lib/themeColumn'
 import type { ThemeCatalogData } from '../lib/themeFilters'
@@ -36,27 +42,8 @@ function RvolReadout({ idea, className }: { idea: TradingIdea; className: string
 
 const IDEAS_COL_KEY = 'qm-ideas-col-widths'
 
-const DEFAULT_IDEAS_COLS: Record<string, number> = {
-  pin: 36,
-  ticker: 72,
-  name: 120,
-  group: 100,
-  theme: 172,
-  price: 64,
-  dayPct: 56,
-  rvol: 88,
-  adr: 52,
-  ext50: 52,
-  hi52: 64,
-  trend: 88,
-  priorRun: 72,
-  tight: 96,
-  m1: 48,
-  m3: 48,
-  dolVol: 64,
-  score: 64,
-  earn: 64,
-  catalyst: 120,
+function colBox(width: number): CSSProperties {
+  return { width, minWidth: width, maxWidth: width }
 }
 
 export interface GroupViewBanner {
@@ -130,9 +117,9 @@ function OriginTags({ idea }: { idea: TradingIdea }) {
   )
 }
 
-function TrendBadges({ idea }: { idea: TradingIdea }) {
+function TrendBadges({ idea, nowrap = false }: { idea: TradingIdea; nowrap?: boolean }) {
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className={nowrap ? 'flex flex-nowrap items-center gap-1' : 'flex flex-wrap items-center gap-1'}>
       {idea.aboveSma200 ? (
         <MetricTip
           id="aboveSma200"
@@ -318,7 +305,7 @@ function ThemeTd({
   return (
     <td
       className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted lg:table-cell"
-      style={{ width, minWidth: width }}
+      style={{ width, minWidth: width, maxWidth: width }}
       title={tip}
     >
       <Ellipsis title={shown.title}>
@@ -582,7 +569,7 @@ function ResizableTh({
     <th
       aria-sort={columnAriaSort(sort, colKey)}
       className={`qm-th-resizable px-2 py-2 font-medium ${className}`}
-      style={{ width, minWidth: width, ...style }}
+      style={{ ...colBox(width), ...style }}
     >
       {children}
       <ResizeHandle
@@ -706,7 +693,11 @@ export function IdeasTable({
   const { widthOf, resizeColumn } = useResizableColumns(IDEAS_COL_KEY, DEFAULT_IDEAS_COLS, {
     min: 36,
     max: 360,
+    mins: IDEAS_COL_MIN,
   })
+  const tableMin = ideasTableMinWidth(
+    Object.fromEntries(IDEAS_COLUMN_KEYS.map((key) => [key, widthOf(key)])),
+  )
   const pinW = widthOf('pin')
   const tickerW = widthOf('ticker')
   const nameW = widthOf('name')
@@ -717,7 +708,7 @@ export function IdeasTable({
   const tickers = ideas.map((i) => i.ticker)
 
   return (
-    <section className="flex flex-col rounded-lg border border-terminal-border bg-terminal-panel lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <section className="flex min-w-0 flex-col rounded-lg border border-terminal-border bg-terminal-panel lg:h-full lg:min-h-0 lg:overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-terminal-border px-2 py-2 sm:px-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h2 className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-terminal-muted">
@@ -794,8 +785,11 @@ export function IdeasTable({
       </div>
 
       {/* Desktop / tablet: full table with sticky ticker and earnings */}
-      <div className={resultsDimmed ? 'qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto opacity-50 md:block' : 'qm-ideas-scroll hidden min-h-0 flex-1 overflow-auto md:block'}>
-        <table className="qm-ideas-table w-full table-fixed text-left text-xs" style={{ minWidth: '100%' }}>
+      <div className={resultsDimmed ? 'qm-ideas-scroll hidden min-h-0 min-w-0 flex-1 overflow-auto opacity-50 md:block' : 'qm-ideas-scroll hidden min-h-0 min-w-0 flex-1 overflow-auto md:block'}>
+        <table
+          className="qm-ideas-table table-fixed text-left text-xs"
+          style={{ width: tableMin, minWidth: tableMin }}
+        >
           <thead className="sticky top-0 z-10 bg-terminal-elevated text-[10px] uppercase tracking-wide text-terminal-dim shadow-[0_1px_0_0_var(--color-terminal-border)]">
             <tr>
               <ResizableTh
@@ -1070,7 +1064,7 @@ export function IdeasTable({
                 >
                   <td
                     className={`sticky z-[5] overflow-hidden px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
-                    style={{ left: 0, width: pinW, minWidth: pinW }}
+                    style={{ left: 0, ...colBox(pinW) }}
                   >
                     <WatchlistPinButton
                       ticker={idea.ticker}
@@ -1081,7 +1075,7 @@ export function IdeasTable({
                   </td>
                   <td
                     className={`sticky z-[5] overflow-hidden px-2 py-1.5 font-mono font-semibold text-terminal-fg ${highlight || 'bg-terminal-panel'}`}
-                    style={{ left: pinW, width: tickerW, minWidth: tickerW }}
+                    style={{ left: pinW, ...colBox(tickerW) }}
                   >
                     <MetricTip id="ticker" extra={rowTitle}>
                       {idea.ticker}
@@ -1090,7 +1084,7 @@ export function IdeasTable({
                   </td>
                   <td
                     className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted xl:table-cell"
-                    style={{ width: nameW, minWidth: nameW }}
+                    style={colBox(nameW)}
                     title={idea.name}
                   >
                     <Ellipsis title={idea.name}>
@@ -1099,7 +1093,7 @@ export function IdeasTable({
                   </td>
                   <td
                     className="hidden max-w-0 overflow-hidden px-2 py-1.5 text-terminal-muted lg:table-cell"
-                    style={{ width: groupW, minWidth: groupW }}
+                    style={colBox(groupW)}
                     title={groupTitle(idea) || undefined}
                   >
                     <Ellipsis title={groupTitle(idea)}>
@@ -1113,16 +1107,23 @@ export function IdeasTable({
                     </Ellipsis>
                   </td>
                   <ThemeTd idea={idea} catalog={catalog} width={themeW} />
-                  <td className="overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-fg">
+                  <td
+                    className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-terminal-fg"
+                    style={colBox(widthOf('price'))}
+                  >
                     <MetricTip id="price">{fmtPrice(idea.price)}</MetricTip>
                   </td>
-                  <td className={`overflow-hidden px-2 py-1.5 text-right font-mono ${pctClass(idea.dayPct)}`}>
+                  <td
+                    className={`whitespace-nowrap px-2 py-1.5 text-right font-mono ${pctClass(idea.dayPct)}`}
+                    style={colBox(widthOf('dayPct'))}
+                  >
                     <MetricTip id="dayPct">{fmtPct(idea.dayPct)}</MetricTip>
                   </td>
                   <td
-                    className={`overflow-hidden px-2 py-1.5 text-right font-mono ${
+                    className={`whitespace-nowrap px-2 py-1.5 text-right font-mono ${
                       idea.rvol >= KYLE_SCORE_CONFIG.rvolHigh ? 'text-terminal-amber' : 'text-terminal-fg'
                     }`}
+                    style={colBox(widthOf('rvol'))}
                   >
                     <RvolReadout
                       idea={idea}
@@ -1131,11 +1132,15 @@ export function IdeasTable({
                       }
                     />
                   </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-fg lg:table-cell">
+                  <td
+                    className="hidden whitespace-nowrap px-2 py-1.5 text-right font-mono text-terminal-fg lg:table-cell"
+                    style={colBox(widthOf('adr'))}
+                  >
                     <MetricTip id="adrPct">{idea.adrPct.toFixed(1)}%</MetricTip>
                   </td>
                   <td
-                    className={`overflow-hidden px-2 py-1.5 text-right font-mono ${extensionAdr50Class(idea.extensionAdr50)}`}
+                    className={`whitespace-nowrap px-2 py-1.5 text-right font-mono ${extensionAdr50Class(idea.extensionAdr50)}`}
+                    style={colBox(widthOf('ext50'))}
                   >
                     <MetricTip
                       id="extensionAdr50"
@@ -1145,21 +1150,28 @@ export function IdeasTable({
                     </MetricTip>
                   </td>
                   <td
-                    className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono lg:table-cell ${
+                    className={`hidden whitespace-nowrap px-2 py-1.5 text-right font-mono lg:table-cell ${
                       Math.abs(idea.pctFrom52wHigh) <= NEAR_ATH_MAX_PCT
                         ? 'text-terminal-green'
                         : 'text-terminal-muted'
                     }`}
+                    style={colBox(widthOf('hi52'))}
                   >
                     <MetricTip id="pctFrom52wHigh">{fmtPct(idea.pctFrom52wHigh)}</MetricTip>
                   </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 xl:table-cell">
-                    <TrendBadges idea={idea} />
+                  <td className="hidden whitespace-nowrap px-2 py-1.5 xl:table-cell" style={colBox(widthOf('trend'))}>
+                    <TrendBadges idea={idea} nowrap />
                   </td>
-                  <td className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.priorRunPct)}`}>
+                  <td
+                    className={`hidden whitespace-nowrap px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.priorRunPct)}`}
+                    style={colBox(widthOf('priorRun'))}
+                  >
                     <MetricTip id="priorRunPct">{fmtPct(idea.priorRunPct, 0)}</MetricTip>
                   </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell">
+                  <td
+                    className="hidden whitespace-nowrap px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell"
+                    style={colBox(widthOf('tight'))}
+                  >
                     <span className="inline-flex items-center justify-end gap-1">
                       <TightBadge idea={idea} />
                       <MetricTip
@@ -1172,25 +1184,34 @@ export function IdeasTable({
                       <MetricTip id="baseLengthDays">{idea.baseLengthDays}</MetricTip>
                     </span>
                   </td>
-                  <td className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.perf1M)}`}>
+                  <td
+                    className={`hidden whitespace-nowrap px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.perf1M)}`}
+                    style={colBox(widthOf('m1'))}
+                  >
                     <MetricTip id="perf1m">{fmtPct(idea.perf1M, 0)}</MetricTip>
                   </td>
-                  <td className={`hidden overflow-hidden px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.perf3M)}`}>
+                  <td
+                    className={`hidden whitespace-nowrap px-2 py-1.5 text-right font-mono xl:table-cell ${pctClass(idea.perf3M)}`}
+                    style={colBox(widthOf('m3'))}
+                  >
                     <MetricTip id="perf3m">{fmtPct(idea.perf3M, 0)}</MetricTip>
                   </td>
-                  <td className="hidden overflow-hidden px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell">
+                  <td
+                    className="hidden whitespace-nowrap px-2 py-1.5 text-right font-mono text-terminal-muted xl:table-cell"
+                    style={colBox(widthOf('dolVol'))}
+                  >
                     <MetricTip id="dolVol">{fmtDollarVol(idea.dollarVolume || idea.avgDollarVol)}</MetricTip>
                   </td>
-                  <td className="overflow-hidden px-2 py-1.5 text-center">
+                  <td className="whitespace-nowrap px-2 py-1.5 text-center" style={colBox(widthOf('score'))}>
                     <KyleStars score={idea.kyleScore} />
                   </td>
                   <td
-                    className={`sticky right-0 z-[5] overflow-hidden px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
-                    style={{ right: 0, width: earnW, minWidth: earnW }}
+                    className={`sticky right-0 z-[5] whitespace-nowrap px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}
+                    style={{ right: 0, ...colBox(earnW) }}
                   >
                     <EarningsBadge idea={idea} />
                   </td>
-                  <td className="hidden truncate px-2 py-1.5 xl:table-cell">
+                  <td className="hidden truncate px-2 py-1.5 xl:table-cell" style={colBox(widthOf('catalyst'))}>
                     <CatalystBadge idea={idea} />
                   </td>
                 </tr>

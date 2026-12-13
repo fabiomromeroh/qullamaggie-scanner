@@ -11,15 +11,17 @@ function clamp(n: number, min: number, max: number): number {
 export function sanitizeColumnWidths(
   saved: unknown,
   defaults: Record<string, number>,
-  opts: { min: number; max: number },
+  opts: { min: number; max: number; mins?: Record<string, number> },
 ): Record<string, number> {
   const next = { ...defaults }
-  if (!saved || typeof saved !== 'object') return next
-  const record = saved as Record<string, unknown>
+  const record = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : null
   for (const key of Object.keys(defaults)) {
-    const value = record[key]
+    const floor = opts.mins?.[key] ?? opts.min
+    const value = record ? record[key] : undefined
     if (typeof value === 'number' && Number.isFinite(value)) {
-      next[key] = clamp(value, opts.min, opts.max)
+      next[key] = clamp(value, floor, opts.max)
+    } else if (opts.mins?.[key] != null) {
+      next[key] = clamp(next[key] ?? floor, floor, opts.max)
     }
   }
   return next
@@ -72,6 +74,7 @@ export function loadColumnLayout<TSort extends string>(
   opts: {
     min: number
     max: number
+    mins?: Record<string, number>
     sortKeys?: readonly TSort[]
     defaultSort?: TSort | null
   },

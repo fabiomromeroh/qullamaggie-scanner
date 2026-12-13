@@ -160,7 +160,7 @@ export const BASE_LENGTH_PROXY = {
   rangeFactor: 0.75,
 } as const
 
-/** classifyEarningsProximity trading-day buckets. Weekends are skipped; holidays are not. */
+/** classifyEarningsProximity trading-day buckets. Weekends and NYSE full closures are skipped. */
 export const EARNINGS_PROXIMITY = {
   /** days <= this → avoid (same calendar day is 0, next trading day is 1). */
   avoidMaxTradingDays: 1,
@@ -229,19 +229,24 @@ function addUtcDays(d: Date, n: number): Date {
   return x
 }
 
-/** Count trading days from `from` (inclusive of from if trading) to `to` exclusive of after-to. */
+/**
+ * Trading sessions strictly after `fromIsoDate` through `toIsoDate`, inclusive.
+ * Same calendar day is 0. A target before `from` is -1. The walk stops on the
+ * target date. Weekends and NYSE full-day closures (see `isTradingDay`) are
+ * not counted, so the target itself counts only when it is a trading day.
+ */
 export function tradingDaysUntil(fromIsoDate: string, toIsoDate: string): number {
   const from = new Date(`${fromIsoDate}T12:00:00Z`)
   const to = new Date(`${toIsoDate}T12:00:00Z`)
-  if (to < from) return -1
-  let count = 0
-  let cur = new Date(from.getTime())
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return -1
   // Same calendar day → 0 trading days out
   if (fromIsoDate === toIsoDate) return 0
-  cur = addUtcDays(cur, 1)
+  let count = 0
+  let cur = addUtcDays(from, 1)
   while (cur <= to) {
-    if (!isWeekend(cur)) count += 1
-    if (cur.toISOString().slice(0, 10) === toIsoDate) break
+    const iso = cur.toISOString().slice(0, 10)
+    if (isTradingDay(iso)) count += 1
+    if (iso === toIsoDate) break
     cur = addUtcDays(cur, 1)
     if (count > 400) break
   }
@@ -253,6 +258,7 @@ export function tradingDaysUntil(fromIsoDate: string, toIsoDate: string): number
  * - avoid: same day or next trading day (≤1 trading day)
  * - alert: about 2 trading days out
  * - clear: further / unknown
+ * Weekends and NYSE full closures are not trading days.
  */
 export function classifyEarningsProximity(
   earningsDate: string | null,
