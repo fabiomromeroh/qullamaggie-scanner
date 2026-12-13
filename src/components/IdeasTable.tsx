@@ -4,6 +4,7 @@ import { SEARCH_POOL_NOTE, SHOW_ALL_GROUP_LABEL } from '../lib/ideaFilters'
 import { groupViewFilterNote } from '../lib/groupView'
 import { extensionAdr50Class, formatExtensionAdr50 } from '../lib/extensionAdr'
 import { KYLE_SCORE_CONFIG, NEAR_ATH_MAX_PCT } from '../lib/metrics'
+import { formatSetupGrade } from '../lib/setupGrade'
 import { tightBadgeTitle } from '../lib/tightConsolidation'
 import { fmtDollarVol, fmtPct, fmtPrice, fmtRvol, pctClass } from '../utils/format'
 import { useResizableColumns } from '../hooks/useResizableColumns'
@@ -204,6 +205,21 @@ function CatalystBadge({ idea }: { idea: TradingIdea }) {
         </a>
       ) : null}
     </span>
+  )
+}
+
+function gradeClass(idea: TradingIdea): string {
+  if (idea.grade === 'A++') return 'font-mono text-terminal-a-plus-plus'
+  if (idea.grade === 'A+') return 'font-mono text-terminal-a-plus'
+  if (idea.grade === 'A') return 'font-mono text-terminal-fg'
+  return 'font-mono text-terminal-dim'
+}
+
+function GradeReadout({ idea }: { idea: TradingIdea }) {
+  return (
+    <MetricTip id="setupGrade" className={gradeClass(idea)}>
+      {formatSetupGrade(idea)}
+    </MetricTip>
   )
 }
 
@@ -422,6 +438,7 @@ function IdeaCard({
           {fmtPct(idea.pctFrom52wHigh)} Hi
         </MetricTip>
         <KyleStars score={idea.kyleScore} />
+        <GradeReadout idea={idea} />
       </div>
     </div>
   )
@@ -1021,6 +1038,24 @@ export function IdeasTable({
                 </SortHeader>
               </ResizableTh>
               <ResizableTh
+                colKey="grade"
+                width={widthOf('grade')}
+                onResize={resizeColumn}
+                sort={sort}
+                className="text-center"
+              >
+                <SortHeader
+                  colKey="grade"
+                  metric="setupGrade"
+                  label="Grade"
+                  sort={sort}
+                  onSort={onSort}
+                  align="center"
+                >
+                  Grade
+                </SortHeader>
+              </ResizableTh>
+              <ResizableTh
                 colKey="earn"
                 width={earnW}
                 onResize={resizeColumn}
@@ -1204,6 +1239,9 @@ export function IdeasTable({
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-center" style={colBox(widthOf('score'))}>
                     <KyleStars score={idea.kyleScore} />
+                  </td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-center" style={colBox(widthOf('grade'))}>
+                    <GradeReadout idea={idea} />
                   </td>
                   <td
                     className={`sticky right-0 z-[5] whitespace-nowrap px-2 py-1.5 ${highlight || 'bg-terminal-panel'}`}

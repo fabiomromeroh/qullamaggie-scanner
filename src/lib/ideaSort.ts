@@ -1,5 +1,6 @@
 import type { EarningsStatus, TradingIdea } from '../types'
 import { compareNullable } from './perfWindows'
+import { gradeRank } from './setupGrade'
 import { sortByColumn, toggleSort, type SortColumn, type SortDir, type SortKind } from './tableSort'
 import { THEME_CELL_EMPTY, themeColumnText } from './themeColumn'
 import type { ThemeCatalogData } from './themeFilters'
@@ -27,6 +28,7 @@ export const IDEA_SORT_KEYS = [
   'm3',
   'dolVol',
   'score',
+  'grade',
   'earn',
   'catalyst',
 ] as const
@@ -53,6 +55,7 @@ const IDEA_SORT_LABEL: Record<IdeaSortKey, string> = {
   m3: '3M',
   dolVol: 'DolVol',
   score: 'Score',
+  grade: 'Grade',
   earn: 'Earn',
   catalyst: 'Catalyst',
 }
@@ -98,6 +101,7 @@ export const IDEA_SORT_KIND: Record<IdeaSortKey, SortKind> = {
   m3: 'number',
   dolVol: 'number',
   score: 'number',
+  grade: 'number',
   earn: 'number',
   catalyst: 'text',
 }
@@ -284,6 +288,8 @@ function simpleColumn(
       return { value: (row) => displayedDollarVolume(row) }
     case 'score':
       return { value: (row) => finite(row.kyleScore) }
+    case 'grade':
+      return { value: (row) => gradeRank(row.grade) }
     case 'catalyst':
       return { text: (row) => displayedCatalyst(row) }
     default:

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { CatalystMeta, EarningsStatus, IdeaFilters, IndustryGroup } from '../types'
-import { ALL_EARNINGS_STATUSES, DEFAULT_FILTERS, MAX_EXTENSION_ADR50_PRESETS, MIN_ADR_PCT_PRESETS, NEAR_HIGHS_PRESETS } from '../types'
+import { ALL_EARNINGS_STATUSES, DEFAULT_EARNINGS_STATUSES, DEFAULT_FILTERS, MAX_EXTENSION_ADR50_PRESETS, MIN_ADR_PCT_PRESETS, NEAR_HIGHS_PRESETS, type MinGradeFilter } from '../types'
 import {
   ABOVE_200_DMA_LABEL,
   ABOVE_200_DMA_TOOLTIP,
@@ -181,7 +181,7 @@ export function FiltersBar({
       ...filters,
       earningsStatuses: earningsStatuses.length
         ? earningsStatuses
-        : [...ALL_EARNINGS_STATUSES],
+        : [...DEFAULT_EARNINGS_STATUSES],
     })
   }
 
@@ -392,6 +392,29 @@ export function FiltersBar({
             </span>
           )
         })}
+      </FilterGroup>
+
+      <FilterGroup label="Grade" tip="filterMinGrade">
+        <label className="qm-field flex w-full flex-col gap-0.5 text-[10px] text-terminal-dim sm:w-auto">
+          <select
+            value={filters.minGrade ?? 'any'}
+            aria-label="Grade"
+            onChange={(e) =>
+              onChange({
+                ...filters,
+                minGrade: (e.target.value === 'A' || e.target.value === 'A+' || e.target.value === 'A++'
+                  ? e.target.value
+                  : 'any') as MinGradeFilter,
+              })
+            }
+            className="min-h-8 min-w-[7.5rem] rounded border border-terminal-border-bright bg-terminal-bg px-2 py-1 text-[10px] text-terminal-fg outline-none focus:border-terminal-blue"
+          >
+            <option value="any">Any</option>
+            <option value="A">A or better</option>
+            <option value="A+">A+ or better</option>
+            <option value="A++">A++</option>
+          </select>
+        </label>
       </FilterGroup>
 
       <FilterGroup label="Other" kind="chips">

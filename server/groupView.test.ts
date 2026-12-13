@@ -22,7 +22,8 @@ import {
  * Group view now starts from GROUP_VIEW_DEFAULT_FILTERS and passesFilters applies
  * every control immediately. Stage, setup type, and surfer flags are not gates.
  * Above 200 DMA is on in that baseline, so AVGO and MCHP (below the 200-day SMA)
- * are hidden until the chip is turned off.
+ * are hidden until the chip is turned off. Earnings defaults to Clear+Alert, so
+ * MU (earnings Avoid) stays hidden until Avoid is turned on.
  */
 const FINVIZ_3M_ORDER = [
   'SWKS',
@@ -48,6 +49,8 @@ const FINVIZ_3M_ORDER = [
 ] as const
 
 const ABOVE_200_ORDER = FINVIZ_3M_ORDER.filter((ticker) => ticker !== 'AVGO' && ticker !== 'MCHP')
+/** Above the 200 SMA and not an earnings Avoid. The baseline hides MU. */
+const BASELINE_ORDER = ABOVE_200_ORDER.filter((ticker) => ticker !== 'MU')
 
 interface SampleIdea extends GroupViewRow {
   groupId: string
@@ -112,20 +115,20 @@ function scannerIdea(partial: Partial<TradingIdea> & Record<string, unknown>): T
   } as TradingIdea
 }
 
-test('group-view baseline shows 18 of 20 and keeps Finviz 3M order', () => {
+test('group-view baseline shows 17 of 20 and keeps Finviz 3M order', () => {
   assert.match(fixture.label, /Real-data sample/)
   assert.equal(fixture.ideas.length, 20)
   const shuffled = [...fixture.ideas].reverse()
   const selected = selectGroupViewRows(shuffled, GROUP_VIEW_DEFAULT_FILTERS, fixture.finvizPerf)
   assert.equal(selected.total, 20)
-  assert.equal(selected.rows.length, 18)
-  assert.equal(selected.hiddenCount, 2)
-  assert.deepEqual(hiddenTickers(selected), ['AVGO', 'MCHP'])
-  assert.deepEqual(tickers(selected.rows), [...ABOVE_200_ORDER])
+  assert.equal(selected.rows.length, 17)
+  assert.equal(selected.hiddenCount, 3)
+  assert.deepEqual(hiddenTickers(selected), ['AVGO', 'MCHP', 'MU'])
+  assert.deepEqual(tickers(selected.rows), [...BASELINE_ORDER])
   assert.equal(selected.rows[4]?.ticker, 'AMD')
   assert.equal(
     groupViewFilterNote(selected.rows.length, selected.total, selected.hiddenCount),
-    'Showing 18 of 20 group stocks (filters hiding 2)',
+    'Showing 17 of 20 group stocks (filters hiding 3)',
   )
   for (const ticker of ['AVGO', 'MCHP'] as const) {
     const idea = fixture.ideas.find((row) => row.ticker === ticker)
@@ -143,19 +146,30 @@ test('group-view baseline shows 18 of 20 and keeps Finviz 3M order', () => {
   }
 })
 
-test('requireAbove200 off shows all 20 group members', () => {
+test('requireAbove200 off shows below-200 names; Avoid stays hidden until opted in', () => {
   const selected = selectGroupViewRows(
     fixture.ideas,
     { ...GROUP_VIEW_DEFAULT_FILTERS, requireAbove200: false },
     fixture.finvizPerf,
   )
-  assert.equal(selected.rows.length, 20)
-  assert.equal(selected.hiddenCount, 0)
+  assert.equal(selected.rows.length, 19)
+  assert.equal(selected.hiddenCount, 1)
   assert.equal(selected.total, 20)
-  assert.deepEqual(tickers(selected.rows), [...FINVIZ_3M_ORDER])
-  assert.equal(groupViewFilterNote(20, 20, 0), null)
+  assert.deepEqual(hiddenTickers(selected), ['MU'])
   assert.equal(selected.rows.find((idea) => idea.ticker === 'AVGO')?.aboveSma200, false)
   assert.equal(selected.rows.find((idea) => idea.ticker === 'MCHP')?.aboveSma200, false)
+  const withAvoid = selectGroupViewRows(
+    fixture.ideas,
+    {
+      ...GROUP_VIEW_DEFAULT_FILTERS,
+      requireAbove200: false,
+      earningsStatuses: ['clear', 'alert', 'avoid'],
+    },
+    fixture.finvizPerf,
+  )
+  assert.equal(withAvoid.rows.length, 20)
+  assert.equal(withAvoid.hiddenCount, 0)
+  assert.deepEqual(tickers(withAvoid.rows), [...FINVIZ_3M_ORDER])
 })
 
 test('group view applies a value equal to the scanner default and a non-default', () => {
@@ -173,11 +187,11 @@ test('group view applies a value equal to the scanner default and a non-default'
     } as IdeaFilters,
     fixture.finvizPerf,
   )
-  assert.equal(stale.rows.length, 18)
+  assert.equal(stale.rows.length, 17)
   assert.ok(stale.rows.some((idea) => idea.ticker === 'AMD'))
   assert.ok(stale.rows.some((idea) => idea.ticker === 'NVDA'))
   assert.ok(stale.rows.some((idea) => idea.ticker === 'QRVO'))
-  assert.equal(stale.hiddenCount, 2)
+  assert.equal(stale.hiddenCount, 3)
 
   // Require 50 SMA equals the scanner default (true). With Above 200 DMA off,
   // AVGO (below 50 and below 200) hides and MCHP (above 50, below 200) stays.
@@ -194,7 +208,8 @@ test('group view applies a value equal to the scanner default and a non-default'
   )
   assert.ok(!smaOn.rows.some((idea) => idea.ticker === 'AVGO'))
   assert.ok(smaOn.rows.some((idea) => idea.ticker === 'MCHP'))
-  assert.equal(smaOn.rows.length, 19)
+  assert.ok(!smaOn.rows.some((idea) => idea.ticker === 'MU'))
+  assert.equal(smaOn.rows.length, 18)
 })
 
 test('group view: min RVOL, search, and the other controls apply at once', () => {
@@ -203,7 +218,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
     { ...GROUP_VIEW_DEFAULT_FILTERS, minRvol: 0 },
     fixture.finvizPerf,
   )
-  assert.equal(minDefault.rows.length, 18)
+  assert.equal(minDefault.rows.length, 17)
   const minTight = selectGroupViewRows(
     fixture.ideas,
     { ...GROUP_VIEW_DEFAULT_FILTERS, minRvol: 1.5 },
@@ -228,7 +243,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
     { ...GROUP_VIEW_DEFAULT_FILTERS, search: '' },
     fixture.finvizPerf,
   )
-  assert.equal(searchCleared.rows.length, 18)
+  assert.equal(searchCleared.rows.length, 17)
 
   const nearHigh = selectGroupViewRows(
     fixture.ideas,
@@ -251,7 +266,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
   )
   assert.ok(labelsStay.rows.some((idea) => idea.ticker === 'QRVO'))
   assert.ok(labelsStay.rows.some((idea) => idea.ticker === 'AMD'))
-  assert.equal(labelsStay.rows.length, 18)
+  assert.equal(labelsStay.rows.length, 17)
 
   const clearOnly = selectGroupViewRows(
     fixture.ideas,
@@ -278,7 +293,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
     { ...GROUP_VIEW_DEFAULT_FILTERS, hasCatalyst: false },
     fixture.finvizPerf,
   )
-  assert.equal(noCatalystGate.rows.length, 18)
+  assert.equal(noCatalystGate.rows.length, 17)
 
   const surfer = selectGroupViewRows(
     fixture.ideas,
@@ -362,7 +377,7 @@ test('group view: min RVOL, search, and the other controls apply at once', () =>
     { ...GROUP_VIEW_DEFAULT_FILTERS, groupId: 'not-a-real-group' },
     fixture.finvizPerf,
   )
-  assert.deepEqual(tickers(wrongGroup.rows), [...ABOVE_200_ORDER])
+  assert.deepEqual(tickers(wrongGroup.rows), [...BASELINE_ORDER])
 })
 
 test('group view orders null performance last and breaks ties by ticker', () => {
@@ -444,7 +459,7 @@ test('normal scanner defaults still hide below-200 and below-50, and keep watchi
   )
   assert.deepEqual(
     normalDefaults.map((idea) => idea.ticker).sort(),
-    [...ABOVE_200_ORDER].sort(),
+    [...BASELINE_ORDER].sort(),
   )
 })
 
@@ -482,7 +497,7 @@ test('scanner defaults in group view keep watching and Continuation and still hi
     earningsStatuses: [...DEFAULT_FILTERS.earningsStatuses],
   }
   const selected = selectGroupViewRows(fixture.ideas, filters, fixture.finvizPerf)
-  assert.deepEqual(tickers(selected.rows), [...ABOVE_200_ORDER])
-  assert.equal(selected.hiddenCount, 2)
+  assert.deepEqual(tickers(selected.rows), [...BASELINE_ORDER])
+  assert.equal(selected.hiddenCount, 3)
   assert.ok(selected.rows.some((idea) => idea.ticker === 'AMD'))
 })

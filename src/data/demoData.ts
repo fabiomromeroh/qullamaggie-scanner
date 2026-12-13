@@ -6,6 +6,7 @@
 import type { DashboardData, IndustryGroup, TradingIdea, SparkPoint } from '../types'
 import { extensionAdrFrom50, roundExtensionAdr50 } from '../lib/extensionAdr'
 import { deriveCharacteristics, kyleScoreHeuristic } from '../lib/metrics'
+import { applySetupGrade } from '../lib/setupGrade'
 
 function spark(
   start: number,
@@ -186,7 +187,7 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     adrPct: idea.adrPct,
     priorRunPct: priorRounded,
   })
-  return {
+  const built: TradingIdea = {
     ...idea,
     rvol20: idea.rvol,
     rvolDaily10: idea.rvol,
@@ -221,6 +222,7 @@ function enrichKyleDemo(idea: DemoIdeaSeed): TradingIdea {
     catalystHeadline: idea.catalyst ?? undefined,
     catalystStatus,
   }
+  return applySetupGrade(built)
 }
 
 export const DEMO_IDEAS_SEED: DemoIdeaSeed[] = [

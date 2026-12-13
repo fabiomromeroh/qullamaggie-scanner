@@ -401,7 +401,43 @@ export interface TradingIdea {
     aboveSma200: boolean
     failedReasons?: string[]
   }
+  /**
+   * Setup grade filled after the catalyst merge. Null when inputs are missing
+   * or the name does not qualify. Not stored in the scan cache.
+   */
+  grade?: SetupGrade | null
+  gradeDetail?: SetupGradeDetail
 }
+
+/** Server setup grade. Null on the idea means it was not graded. */
+export type SetupGrade = 'A' | 'A+' | 'A++'
+
+/** Where the near-high band was measured. This scanner has no true ATH series. */
+export type SetupAthSource = 'ath' | '52w'
+
+export interface SetupGradeDetail {
+  aboveSma50: boolean
+  aboveSma200: boolean
+  tightConsolidation: boolean
+  extensionOk: boolean
+  /** Tight, near the 52-week high, and the recent close spread is inside the breakout cap. */
+  activeBreakout: boolean
+  nearHigh: boolean
+  closeSpreadPct: number | null
+  hasCatalyst: boolean
+  catalystStatus: 'checked' | 'pending' | 'unchecked' | 'error' | null
+  /** True when catalyst status is anything other than checked. Caps the grade at A. */
+  catalystUnknown: boolean
+  nearAth: boolean
+  longBase: boolean
+  baseLengthDays: number | null
+  pctFrom52wHigh: number | null
+  athSource: SetupAthSource
+  reasons: string[]
+}
+
+/** Grade filter. `any` hides nothing. */
+export type MinGradeFilter = 'any' | SetupGrade
 
 /** Coverage of the 48h catalyst lookup. Attached at response time, not in the scan file. */
 export interface CatalystMeta {
@@ -544,13 +580,24 @@ export interface IdeaFilters {
   requireSma20: boolean
   /** Optional: require strict tight consolidation (`tightConsolidation`). Default off. */
   requireTight: boolean
-  /** Visible earnings proximity statuses (default: all). */
+  /**
+   * Visible earnings proximity statuses. Default is Clear and Alert.
+   * Avoid is opt-in.
+   */
   earningsStatuses: EarningsStatus[]
+  /**
+   * Hide names below this grade. `any` hides nothing. A null grade fails
+   * every gate except Any.
+   */
+  minGrade: MinGradeFilter
   groupId: string | null
   search: string
 }
 
 export const ALL_EARNINGS_STATUSES: EarningsStatus[] = ['clear', 'alert', 'avoid']
+
+/** Earnings chips that start on. Avoid is opt-in. */
+export const DEFAULT_EARNINGS_STATUSES: EarningsStatus[] = ['clear', 'alert']
 
 /** Normal-scan floor for average dollar volume (20 sessions of close × volume). */
 export const DEFAULT_MIN_AVG_DOLLAR_VOL = 30_000_000
@@ -582,7 +629,8 @@ export const DEFAULT_FILTERS: IdeaFilters = {
   requireSma10: false,
   requireSma20: false,
   requireTight: false,
-  earningsStatuses: [...ALL_EARNINGS_STATUSES],
+  earningsStatuses: [...DEFAULT_EARNINGS_STATUSES],
+  minGrade: 'any',
   groupId: null,
   search: '',
 }
@@ -593,9 +641,10 @@ export const DEFAULT_FILTERS: IdeaFilters = {
  * members. Above 200 DMA stays on. Min DolVol uses
  * {@link DEFAULT_MIN_AVG_DOLLAR_VOL}. Max ADR extension from 50 SMA is
  * {@link GROUP_VIEW_MAX_EXTENSION_ADR50}.
- * Group-view filters are not persisted (`qm.scanFilters.v6` stores the normal
+ * Group-view filters are not persisted (`qm.scanFilters.v7` stores the normal
  * scan only). Opening or changing a group resets this object via
- * applyFilterChange, so no storage migration is needed.
+ * applyFilterChange, so no storage migration is needed. Earnings stays
+ * Clear+Alert, the same default as the normal scan.
  */
 export const GROUP_VIEW_DEFAULT_FILTERS: IdeaFilters = {
   ...DEFAULT_FILTERS,
@@ -612,5 +661,4 @@ export const GROUP_VIEW_DEFAULT_FILTERS: IdeaFilters = {
   requireSma10: false,
   requireSma20: false,
   requireTight: false,
-  earningsStatuses: [...ALL_EARNINGS_STATUSES],
 }

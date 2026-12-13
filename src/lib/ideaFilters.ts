@@ -12,14 +12,17 @@ import {
   writeJsonTo,
   type KeyValueStore,
 } from './persist'
+import { passesMinGrade } from './setupGrade'
 import {
   ALL_EARNINGS_STATUSES,
+  DEFAULT_EARNINGS_STATUSES,
   DEFAULT_FILTERS,
   GROUP_VIEW_DEFAULT_FILTERS,
   NEAR_HIGHS_PRESETS,
   type EarningsStatus,
   type IdeaFilters,
   type IndustryGroup,
+  type MinGradeFilter,
   type TradingIdea,
 } from '../types'
 
@@ -28,6 +31,10 @@ export const ABOVE_200_DMA_LABEL = '> 200 SMA'
 
 /**
  * Stored normal-scan filters.
+ * v7 (`qm.scanFilters.v7`) changes the earnings default from every status to
+ * Clear+Alert. A blob older than v7 whose earnings list is exactly the old
+ * default (clear, alert, and avoid) is rewritten to Clear+Alert. Any other
+ * saved set is kept. After that, `filtersVersion` 7 keeps a later Avoid opt-in.
  * v6 (`qm.scanFilters.v6`) drops the A / A+ / A++ chips. Those keys, and the
  * already-retired Surfer, Stage, Setup type, and Show all setups keys, are
  * ignored on load so an older blob cannot hide rows.
@@ -35,8 +42,11 @@ export const ABOVE_200_DMA_LABEL = '> 200 SMA'
  * if it carried some other value. From v4 on, an explicit null (Any) or preset
  * is kept.
  */
-export const FILTERS_STORAGE_VERSION = 6
-export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v6'
+export const FILTERS_STORAGE_VERSION = 7
+export const FILTERS_STORAGE_KEY = 'qm.scanFilters.v7'
+export const FILTERS_STORAGE_V6_KEY = 'qm.scanFilters.v6'
+/** Stored blobs below this version rewrite an all-three earnings list to Clear+Alert. */
+export const EARNINGS_DEFAULT_SINCE = 7
 export const FILTERS_STORAGE_V5_KEY = 'qm.scanFilters.v5'
 export const FILTERS_STORAGE_V4_KEY = 'qm.scanFilters.v4'
 export const FILTERS_STORAGE_V3_KEY = 'qm.scanFilters.v3'
@@ -102,6 +112,8 @@ export interface FilterableIdea {
   subthemes?: readonly string[]
   /** Theme that placed the ticker in a leading-themes scan. */
   universeThemeName?: string | null
+  /** Server setup grade. Missing or null fails every grade gate except Any. */
+  grade?: 'A' | 'A+' | 'A++' | null
 }
 
 export interface PassesFiltersOptions {
@@ -146,6 +158,7 @@ export function cloneIdeaFilters(filters: IdeaFilters): IdeaFilters {
     requireSma20: filters.requireSma20,
     requireTight: Boolean(filters.requireTight),
     earningsStatuses: [...(filters.earningsStatuses ?? [])],
+    minGrade: pickMinGrade(filters.minGrade),
     groupId: filters.groupId ?? null,
     search: filters.search ?? '',
   }
@@ -172,6 +185,7 @@ export function showAllGroupFilters(): IdeaFilters {
     search: '',
     groupId: null,
     earningsStatuses: [...ALL_EARNINGS_STATUSES],
+    minGrade: 'any',
   })
 }
 
@@ -208,6 +222,7 @@ export function countActiveFilters(
   if (Boolean(filters.requireTight) !== Boolean(baseline.requireTight)) n += 1
   if (requireAbove200On(filters) !== requireAbove200On(baseline)) n += 1
   if (!sameMembers(filters.earningsStatuses, baseline.earningsStatuses)) n += 1
+  if (pickMinGrade(filters.minGrade) !== pickMinGrade(baseline.minGrade)) n += 1
   if (Boolean(filters.hasCatalyst) !== Boolean(baseline.hasCatalyst)) n += 1
   return n
 }
@@ -232,6 +247,11 @@ function pickList<T extends string>(value: unknown, allowed: readonly T[], fallb
     next.push(item as T)
   }
   return next.length ? next : [...fallback]
+}
+
+function pickMinGrade(value: unknown): MinGradeFilter {
+  if (value === 'any' || value === 'A' || value === 'A+' || value === 'A++') return value
+  return 'any'
 }
 
 function pickBool(value: unknown, fallback: boolean): boolean {
@@ -277,6 +297,23 @@ function storedFiltersVersion(src: Record<string, unknown>): number {
 }
 
 /**
+ * Pre-v7 blobs stored every earnings status as the default. Rewrite only that
+ * exact set. A customised list, including a lone Avoid or Clear+Avoid, stays.
+ * v7 and newer keep a deliberate Avoid opt-in.
+ */
+function migrateEarningsStatuses(
+  src: Record<string, unknown>,
+  version: number,
+  fallback: readonly EarningsStatus[],
+): EarningsStatus[] {
+  const picked = pickList(src.earningsStatuses, ALL_EARNINGS_STATUSES, fallback)
+  if (version < EARNINGS_DEFAULT_SINCE && sameMembers(picked, ALL_EARNINGS_STATUSES)) {
+    return [...DEFAULT_EARNINGS_STATUSES]
+  }
+  return picked
+}
+
+/**
  * Accepts an older object (for example one read from storage) that has no
  * `requireAbove200` and fills that field with true. Explicit `false` is kept.
  * Invalid shapes fall back field-by-field and do not throw.
@@ -306,7 +343,8 @@ export function migrateStoredFilters(raw: unknown): IdeaFilters {
     requireSma10: pickBool(src.requireSma10, base.requireSma10),
     requireSma20: pickBool(src.requireSma20, base.requireSma20),
     requireTight: pickBool(src.requireTight, false),
-    earningsStatuses: pickList(src.earningsStatuses, ALL_EARNINGS_STATUSES, base.earningsStatuses),
+    earningsStatuses: migrateEarningsStatuses(src, version, base.earningsStatuses),
+    minGrade: pickMinGrade(src.minGrade),
     groupId: typeof src.groupId === 'string' && src.groupId.trim() ? src.groupId : null,
     search: typeof src.search === 'string' ? src.search : '',
   }
@@ -345,12 +383,20 @@ function promoteStoredFilters(
   return migrated
 }
 
-/** Normal-scan filters from `qm.scanFilters.v6`, else v5, else v4, else v3, else v2, else a one-time v1 migration, else defaults. */
+/** Normal-scan filters from `qm.scanFilters.v7`, else v6, else v5, else v4, else v3, else v2, else a one-time v1 migration, else defaults. */
 export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters {
   const kv = resolveStore(store)
   if (!kv) return cloneIdeaFilters(DEFAULT_FILTERS)
   if (kv.getItem(FILTERS_STORAGE_KEY) != null) {
     return migrateStoredFilters(readJsonFrom(kv, FILTERS_STORAGE_KEY))
+  }
+  if (kv.getItem(FILTERS_STORAGE_V6_KEY) != null) {
+    return promoteStoredFilters(
+      kv,
+      readJsonFrom(kv, FILTERS_STORAGE_V6_KEY),
+      6,
+      FILTERS_STORAGE_V6_KEY,
+    )
   }
   if (kv.getItem(FILTERS_STORAGE_V5_KEY) != null) {
     return promoteStoredFilters(
@@ -393,7 +439,7 @@ export function loadStoredScanFilters(store?: KeyValueStore | null): IdeaFilters
   )
 }
 
-/** Write the current normal-scan filters as v6. Retired grade, surfer, stage, and setup keys are dropped. */
+/** Write the current normal-scan filters as v7. Retired grade, surfer, stage, and setup keys are dropped. */
 export function saveStoredScanFilters(filters: IdeaFilters, store?: KeyValueStore | null): void {
   const kv = resolveStore(store)
   if (!kv) return
@@ -588,9 +634,10 @@ export function passesMinAdrPct(
 }
 
 /**
- * Earnings chip is active only when the allowed set is a non-empty proper
- * subset of {@link ALL_EARNINGS_STATUSES}. The default (every status) and an
- * empty list both hide nothing — an empty list is what the UI refuses to store.
+ * True when the allowed set is a non-empty proper subset of
+ * {@link ALL_EARNINGS_STATUSES}. All three statuses and an empty list both
+ * hide nothing. Clear+Alert is a proper subset, so this is true for the
+ * default. The active-filter counter compares against the baseline instead.
  */
 export function isEarningsFilterActive(
   statuses: readonly EarningsStatus[] | undefined | null,
@@ -652,6 +699,7 @@ export function passesFilters(
   // Min ADR%: inclusive (>= N) although the UI labels it "> N". Unknown ADR is kept.
   if (!passesMinAdrPct(idea, f.minAdrPct)) return false
   if (!passesEarningsStatuses(idea, f.earningsStatuses)) return false
+  if (!passesMinGrade(idea, f.minGrade)) return false
   if (!passesHasCatalyst(idea, f.hasCatalyst)) return false
   if (!groupView && f.groupId) {
     const groups = options.groups ?? []

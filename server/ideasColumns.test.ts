@@ -62,7 +62,7 @@ test('ideas column floors fit realistic cells and headers, and the table min-wid
   assert.ok(IDEAS_COL_MIN.dolVol! >= headerColumnWidth('dolVol'))
 
   // Numeric defaults are the floor (value or header, whichever is wider).
-  for (const key of ['price', 'dayPct', 'rvol', 'adr', 'ext50', 'hi52', 'trend', 'priorRun', 'tight', 'm1', 'm3', 'dolVol', 'score', 'earn'] as const) {
+  for (const key of ['price', 'dayPct', 'rvol', 'adr', 'ext50', 'hi52', 'trend', 'priorRun', 'tight', 'm1', 'm3', 'dolVol', 'score', 'grade', 'earn'] as const) {
     assert.equal(DEFAULT_IDEAS_COLS[key], IDEAS_COL_MIN[key], key)
   }
   assert.equal(DEFAULT_IDEAS_COLS.name, 96)

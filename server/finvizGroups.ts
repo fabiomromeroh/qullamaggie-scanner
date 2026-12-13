@@ -12,6 +12,7 @@ import { FINVIZ_CACHE_TTL_MS, finvizFetchText, looksLikeFinvizChallenge } from '
 import { getGroupLeaders } from './groupLeaders.ts'
 import { getGroupStocks } from './groupStocks.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
+import { applySetupGrades } from '../src/lib/setupGrade.ts'
 import { isMembershipStale, loadMembershipSnapshot } from './groupMembers.ts'
 
 export { finvizRowsToGroups, parseFinvizGroupsPerformance }
@@ -217,7 +218,7 @@ export function createGroupsMiddleware() {
         scheduleCatalystEnrichment(body.ideas ?? [], { includeAll: true })
         sendJson(res, 200, {
           ...body,
-          ideas: merged.ideas,
+          ideas: applySetupGrades(merged.ideas),
           catalystMeta: merged.meta,
         })
         return

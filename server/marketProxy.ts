@@ -32,6 +32,7 @@ import {
 } from './scanSnapshotStore.ts'
 import { fetchTickerNews } from './tickerNews.ts'
 import { mergeCatalystIntoIdeas, scheduleCatalystEnrichment } from './catalystService.ts'
+import { applySetupGrades } from '../src/lib/setupGrade.ts'
 import { fetchTickerProfile } from './tickerProfile.ts'
 
 export interface DailyBar {
@@ -980,7 +981,7 @@ if (url.pathname === '/api/market/dashboard') {
         res.end(
           JSON.stringify(encodeDashboardWire({
             ...dashboard,
-            ideas: attachThemes(merged.ideas),
+            ideas: applySetupGrades(attachThemes(merged.ideas)),
             catalystMeta: merged.meta,
             stage1Source: meta?.stage1Source,
             leadingGroupsMeta: meta?.leadingGroupsMeta ?? null,
