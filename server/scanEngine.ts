@@ -60,18 +60,24 @@ import {
   activateScanSlot,
   beginBackgroundScanLock,
   beginScanLock,
+  clearSlotScanPending,
   currentScanStartedAt,
   endBackgroundScanLock,
   endScanLock,
   getScanLockKind,
+  getScanLockTarget,
   isCacheStale,
   isScanRunning,
   isSlotFresh,
   loadScanCache,
   loadScanSlot,
+  markSlotScanPending,
   saveScanCache,
   saveScanSlot,
+  scanSlotFreshMs,
+  setScanLockTarget,
   setScanProgress,
+  unmarkSlotScanPending,
   SCAN_CACHE_SCHEMA,
   payloadScanPeriod,
   payloadScanSource,
@@ -663,8 +669,14 @@ export async function runFullScan(
   return payload
 }
 
+/**
+ * Default source and period for param-less dashboard, status, refresh, boot,
+ * and precompute. A request that names `?source=&period=` does not write these,
+ * so two clients on different sources never retarget each other's scan.
+ */
 let desiredScanPeriod: GroupPeriod = LEADING_GROUPS_PERIOD
 let desiredScanSource: ScanSource = 'groups'
+let engineEpoch = 0
 
 type FullScanFn = (period: GroupPeriod, source: ScanSource) => Promise<ScanCachePayload>
 
@@ -676,9 +688,13 @@ export function __setRunFullScanForTest(fn: FullScanFn | null): void {
 }
 
 export function __resetScanEngineForTest(): void {
+  engineEpoch += 1
   runFullScanOverride = null
   desiredScanPeriod = LEADING_GROUPS_PERIOD
   desiredScanSource = 'groups'
+  pendingSlotScans.clear()
+  slotAttemptAt.clear()
+  clearSlotScanPending()
 }
 
 export function getDesiredScan(): { source: ScanSource; period: GroupPeriod } {
@@ -691,7 +707,9 @@ const BACKGROUND_POLL_MS = 250
 
 /**
  * Always store the result in its source slot. Publish to the active dashboard
- * cache only when this run still matches the source and period the user wants.
+ * cache only when this run still matches the source and period a param-less
+ * client is using. Slot requests do not change that pair, so a themes scan
+ * cannot replace what a groups client is served.
  */
 function commitScanResult(source: ScanSource, period: GroupPeriod, payload: ScanCachePayload): void {
   saveScanSlot(source, payload)
@@ -747,12 +765,14 @@ export async function runBackgroundScan(
   period: GroupPeriod,
   reason: string,
 ): Promise<BackgroundScanResult> {
+  const epochAtBackground = engineEpoch
   const t0 = Date.now()
   let error: string | null = null
   let held = false
   try {
     if (!beginBackgroundScanLock()) return { status: 'skipped-running' }
     held = true
+    setScanLockTarget({ source, period })
     console.log(JSON.stringify({ scan: 'bg-start', source, period, reason }))
     try {
       await invokeFullScan(period, source)
@@ -769,7 +789,10 @@ export async function runBackgroundScan(
     error = err instanceof Error ? err.message : String(err)
     return { status: 'error', error, ms: Date.now() - t0 }
   } finally {
-    if (held) endBackgroundScanLock(error)
+    if (held) {
+      endBackgroundScanLock(error)
+      scheduleSlotDrain(epochAtBackground)
+    }
   }
 }
 
@@ -804,6 +827,8 @@ export async function triggerScan(
   if (!beginScanLock()) {
     return { started: false, status: 'already-scanning' }
   }
+  const epochAtScan = engineEpoch
+  setScanLockTarget({ source: desiredScanSource, period: desiredScanPeriod })
   console.log(
     JSON.stringify({ scan: 'start', reason, period: desiredScanPeriod, source: desiredScanSource }),
   )
@@ -812,6 +837,7 @@ export async function triggerScan(
     for (let pass = 0; pass < MAX_SCAN_PASSES; pass++) {
       const periodNow = desiredScanPeriod
       const sourceNow = desiredScanSource
+      setScanLockTarget({ source: sourceNow, period: periodNow })
       result = await invokeFullScan(periodNow, sourceNow)
       const desiredUnchanged = desiredScanPeriod === periodNow && desiredScanSource === sourceNow
       const cache = loadScanCache()
@@ -849,13 +875,199 @@ export async function triggerScan(
       }),
     )
     endScanLock(null)
+    scheduleSlotDrain(epochAtScan)
     return { started: true, status: 'completed' }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error(JSON.stringify({ scan: 'error', reason, error: msg }))
     endScanLock(msg)
+    scheduleSlotDrain(epochAtScan)
     return { started: true, status: 'error', error: msg }
   }
+}
+
+type PendingSlotScan = {
+  reason: string
+  source: ScanSource
+  period: GroupPeriod
+  ifStale: boolean
+  reuseFresh: boolean
+}
+
+const pendingSlotScans = new Map<string, PendingSlotScan>()
+/** When a dashboard-triggered scan for this slot last started. Caps retries. */
+const slotAttemptAt = new Map<string, number>()
+
+type SlotClaim = { kind: 'served-cached' } | { kind: 'already' } | { kind: 'run' }
+
+function slotScanKey(source: ScanSource, period: GroupPeriod): string {
+  return `${source}:${period}`
+}
+
+/**
+ * Per-request slot scan. Does not change `desiredScanSource` / `desiredScanPeriod`
+ * and does not activate the shared dashboard cache (`reuseFresh` only reports
+ * served-cached; it does not copy the slot onto the legacy cache).
+ *
+ * Dashboard budget (`opts.ifStale`): at most one scan per slot per freshness
+ * window. The window is `isSlotFresh` — `SCAN_SLOT_FRESH_MS` (default 20 minutes)
+ * while the market precompute window is open, or the after-close rule when it
+ * is shut, which can keep a post-close slot fresh until the next session.
+ * A failed attempt is not started again until `SCAN_SLOT_FRESH_MS` has passed.
+ * Concurrent hits share the one scan lock. If that lock is busy, one run per
+ * slot is queued and starts when the lock frees, so N waiting clients still
+ * cause one scan for that slot. A manual refresh (no `ifStale`) may scan even
+ * when the slot is fresh. Boot (`kickScanOnBoot`) and the precompute loop do
+ * not call this function, so their rates stay as they are: boot at most one
+ * scan, precompute one pass per interval (default 15 minutes) for the desired
+ * source and then the other.
+ */
+export async function triggerSlotScan(
+  reason: string,
+  source: ScanSource,
+  period: GroupPeriod,
+  opts?: { reuseFresh?: boolean; ifStale?: boolean },
+): Promise<{ started: boolean; status: string; error?: string }> {
+  const epoch = engineEpoch
+  if (!opts?.ifStale && isScanRunning() && getScanLockKind() === 'background') {
+    await waitForBackgroundScan()
+    if (epoch !== engineEpoch) return { started: false, status: 'already-scanning' }
+  }
+  const claim = claimSlotScan(reason, source, period, opts)
+  if (claim.kind === 'served-cached') {
+    console.log(
+      JSON.stringify({
+        scan: 'served-cached',
+        source,
+        period,
+        asOf: loadScanSlot(source)?.asOf ?? null,
+        slot: true,
+      }),
+    )
+    return { started: false, status: 'served-cached' }
+  }
+  if (claim.kind !== 'run') return { started: false, status: 'already-scanning' }
+  return finishSlotScan(reason, source, period, epoch)
+}
+
+function claimSlotScan(
+  reason: string,
+  source: ScanSource,
+  period: GroupPeriod,
+  opts?: { reuseFresh?: boolean; ifStale?: boolean },
+): SlotClaim {
+  const now = Date.now()
+  const key = slotScanKey(source, period)
+  const fresh = isSlotFresh(loadScanSlot(source), period, now, source)
+  if ((opts?.ifStale || opts?.reuseFresh) && fresh) return { kind: 'served-cached' }
+  const running = getScanLockTarget()
+  const sameRunning =
+    isScanRunning() && running?.source === source && running?.period === period
+  if (sameRunning || pendingSlotScans.has(key)) return { kind: 'already' }
+  if (opts?.ifStale) {
+    const attempted = slotAttemptAt.get(key)
+    if (attempted != null && now - attempted < scanSlotFreshMs()) return { kind: 'already' }
+  }
+  if (isScanRunning()) {
+    pendingSlotScans.set(key, {
+      reason,
+      source,
+      period,
+      ifStale: Boolean(opts?.ifStale),
+      reuseFresh: Boolean(opts?.reuseFresh),
+    })
+    markSlotScanPending(source, period)
+    return { kind: 'already' }
+  }
+  if (!beginScanLock()) {
+    pendingSlotScans.set(key, {
+      reason,
+      source,
+      period,
+      ifStale: Boolean(opts?.ifStale),
+      reuseFresh: Boolean(opts?.reuseFresh),
+    })
+    markSlotScanPending(source, period)
+    return { kind: 'already' }
+  }
+  setScanLockTarget({ source, period })
+  pendingSlotScans.delete(key)
+  unmarkSlotScanPending(source, period)
+  slotAttemptAt.set(key, now)
+  return { kind: 'run' }
+}
+
+async function finishSlotScan(
+  reason: string,
+  source: ScanSource,
+  period: GroupPeriod,
+  epoch: number,
+): Promise<{ started: boolean; status: string; error?: string }> {
+  let error: string | null = null
+  try {
+    console.log(JSON.stringify({ scan: 'start', reason, period, source, slot: true }))
+    const result = await invokeFullScan(period, source)
+    if (epoch !== engineEpoch) return { started: true, status: 'completed' }
+    if (!result) throw new Error('scan produced no result')
+    console.log(
+      JSON.stringify({
+        scan: 'done',
+        reason,
+        source,
+        period,
+        slot: true,
+        asOf: result.asOf,
+      }),
+    )
+    return { started: true, status: 'completed' }
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err)
+    if (epoch !== engineEpoch) return { started: true, status: 'error', error }
+    console.error(JSON.stringify({ scan: 'error', reason, source, period, error, slot: true }))
+    return { started: true, status: 'error', error }
+  } finally {
+    if (epoch === engineEpoch) {
+      endScanLock(error)
+      scheduleSlotDrain(epoch)
+    }
+  }
+}
+
+let drainTail: Promise<void> = Promise.resolve()
+
+function scheduleSlotDrain(epoch: number): void {
+  if (epoch !== engineEpoch) return
+  drainTail = drainTail
+    .then(() => drainOneSlotScan(epoch))
+    .catch(() => {
+      /* a queued slot scan must not surface on the request that released the lock */
+    })
+}
+
+async function drainOneSlotScan(epoch: number): Promise<void> {
+  if (epoch !== engineEpoch) return
+  if (isScanRunning() || pendingSlotScans.size === 0) return
+  const next = pendingSlotScans.values().next().value as PendingSlotScan | undefined
+  if (!next) return
+  pendingSlotScans.delete(slotScanKey(next.source, next.period))
+  unmarkSlotScanPending(next.source, next.period)
+  if (epoch !== engineEpoch) return
+  if (
+    next.ifStale &&
+    isSlotFresh(loadScanSlot(next.source), next.period, Date.now(), next.source)
+  ) {
+    scheduleSlotDrain(epoch)
+    return
+  }
+  const claim = claimSlotScan(next.reason, next.source, next.period, {
+    ifStale: next.ifStale,
+    reuseFresh: next.reuseFresh,
+  })
+  if (claim.kind !== 'run') {
+    if (pendingSlotScans.size > 0) scheduleSlotDrain(epoch)
+    return
+  }
+  await finishSlotScan(next.reason, next.source, next.period, epoch)
 }
 
 export function kickScanOnBoot(): void {

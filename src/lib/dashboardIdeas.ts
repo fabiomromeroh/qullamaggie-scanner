@@ -2,6 +2,7 @@
  * Latest GET /api/market/dashboard idea list for this tab.
  * The scanner publishes the payload it already holds. Market Pulse reads
  * that list and only fetches when nothing has been published yet.
+ * The fetch sends the saved source and period, same as the scanner.
  */
 import { fetchDashboardCache } from '../adapters/providers/liveFetch'
 import type { TradingIdea } from '../types'

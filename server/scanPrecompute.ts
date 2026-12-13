@@ -6,6 +6,12 @@
  * On Render free the process sleeps after about 15 minutes without a request,
  * so these timers run only while the instance is awake. The boot warm-up
  * covers the wake.
+ *
+ * This loop is not the per-request dashboard path. It still runs at most one
+ * pass per interval (default 15 minutes) during the session: the desired
+ * source, then the other. Boot adds one onlyMissing pass. Those rates are
+ * unchanged. A dashboard hit for a stale slot is capped separately at one
+ * scan per slot per freshness window inside triggerSlotScan.
  */
 import type { GroupPeriod } from '../src/types/index.ts'
 import type { ScanSource } from '../src/lib/scanSource.ts'

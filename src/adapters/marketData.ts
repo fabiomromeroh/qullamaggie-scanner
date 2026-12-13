@@ -9,14 +9,20 @@
 import type { DashboardData } from '../types'
 import { DEMO_DASHBOARD } from '../data/demoData'
 import { decodeDashboardWire } from '../lib/dashboardWire'
+import type { ScanSource } from '../lib/scanSource'
 import {
   fetchDashboardCache,
   ScanWarmingError,
 } from './providers/liveFetch'
 
+export interface DashboardFetchOptions {
+  source?: ScanSource
+  period?: string
+}
+
 export interface MarketDataAdapter {
   readonly name: string
-  fetch(): Promise<DashboardData>
+  fetch(opts?: DashboardFetchOptions): Promise<DashboardData>
 }
 
 export class DemoMarketAdapter implements MarketDataAdapter {
@@ -44,9 +50,9 @@ export class DemoMarketAdapter implements MarketDataAdapter {
 export class LiveMarketAdapter implements MarketDataAdapter {
   readonly name = 'live'
 
-  async fetch(): Promise<DashboardData> {
+  async fetch(opts?: DashboardFetchOptions): Promise<DashboardData> {
     // Server owns the Yahoo Stage-1 + deep Stage-2 scan; UI only reads the cache.
-    const result = await fetchDashboardCache()
+    const result = await fetchDashboardCache(opts)
     if (result.kind === 'scanning') {
       throw new ScanWarmingError(result.message || 'Scanning US market…')
     }
@@ -101,11 +107,11 @@ export type LoadDashboardResult =
  * Cold-start scanning is reported separately so the UI can poll without a LIVE ERROR.
  * Demo loads only when VITE_MARKET_DATA_MODE=demo.
  */
-export async function loadDashboardData(): Promise<LoadDashboardResult> {
+export async function loadDashboardData(opts?: DashboardFetchOptions): Promise<LoadDashboardResult> {
   const preferred = resolveAdapter()
   const mode = preferred.name === 'demo' ? 'demo' : 'live'
   try {
-    const data = decodeDashboardWire(await preferred.fetch())
+    const data = decodeDashboardWire(await preferred.fetch(opts))
     return { ok: true, data, usedFallback: false, error: null, mode, scanning: false }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown adapter error'
