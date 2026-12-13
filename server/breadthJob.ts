@@ -30,6 +30,14 @@
  *   GET  /api/breadth                    latest rows + job (history is served while a run is in progress)
  *   POST /api/breadth/recompute          refresh today and missing days; reuse frozen sessions
  *   POST /api/breadth/recompute?full=1   recompute every session
+ *
+ * When the watchlist Worker is configured, the runtime cache JSON is also
+ * stored at /scan-snapshot?source=breadth (KV key scan-snapshot:breadth).
+ * No extra environment variables. Boot restores that copy when it is newer
+ * than the temp file and the committed snapshot, then the job computes only
+ * today and any missing day. The restore times out after 8s and does not
+ * block the process from listening. Without the Worker config, behavior is
+ * unchanged.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -48,6 +56,12 @@ import { sendJson, membershipUniverse } from './pulseShared.ts'
 import { fetchBreadthDailySeries, YahooStatusError } from './yahooClient.ts'
 import { getBreadthSummary } from './breadthSummary.ts'
 import { loadBreadthUniverse, type UniverseSource } from './breadthUniverse.ts'
+import {
+  breadthKvConfigured,
+  fetchStoredBreadth,
+  noteBreadthPersisted,
+  __resetBreadthKvStoreForTest,
+} from './breadthSnapshotStore.ts'
 
 /** Own-queue default. The shared Yahoo gate stays at YAHOO_CONCURRENCY (4). */
 const BREADTH_DEFAULT_CONCURRENCY = 8
@@ -206,6 +220,9 @@ export interface BreadthResult {
   universeError?: string
 }
 
+/** Where the in-memory breadth cache was loaded from. Null when nothing was cached. */
+export type BreadthRestoredFrom = 'kv' | 'tmp' | 'committed' | null
+
 export interface BreadthJobState {
   status: 'idle' | 'running' | 'error'
   startedAt?: string
@@ -225,6 +242,8 @@ export interface BreadthJobState {
   reusedDays: number
   /** Dates this run is computing (today and any missing or still-partial sessions). */
   computingDates: string[]
+  /** Boot cache source. Stays set after a later run replaces the rows. */
+  restoredFrom: BreadthRestoredFrom
 }
 
 function idleJob(): BreadthJobState {
@@ -239,6 +258,7 @@ function idleJob(): BreadthJobState {
     updating: false,
     reusedDays: 0,
     computingDates: [],
+    restoredFrom: null,
   }
 }
 
@@ -252,6 +272,12 @@ let job: BreadthJobState = idleJob()
 let running: Promise<void> | null = null
 /** Test-only defaults (fetch, tickers, clock) merged under each startBreadthJob call. */
 let testHooks: StartBreadthJobOptions | null = null
+/** Source of the cache currently in memory. */
+let cacheOrigin: BreadthRestoredFrom = null
+/** One boot restore. Bumped by reset so a late response cannot overwrite a newer run. */
+let kvGeneration = 0
+let kvApplied: Promise<void> | null = null
+let kvRestoreDone = false
 
 export function snapshotPath(): string {
   return process.env.BREADTH_SNAPSHOT_PATH
@@ -280,13 +306,40 @@ export function writeResultAtomic(path: string, value: BreadthResult): void {
   renameSync(tmp, path)
 }
 
+function generatedAtMs(value: BreadthResult | null): number | null {
+  if (!value || typeof value.generatedAt !== 'string') return null
+  const ms = Date.parse(value.generatedAt)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** True when `candidate` has a parseable generatedAt strictly after `baseline`. */
+function newer(candidate: BreadthResult | null, baseline: BreadthResult | null): boolean {
+  const next = generatedAtMs(candidate)
+  if (next == null) return false
+  const prev = generatedAtMs(baseline)
+  if (prev == null) return true
+  return next > prev
+}
+
+/** Newest of the committed snapshot and the runtime cache, and which file won. */
+function loadCachedFromDisk(): { result: BreadthResult | null; from: Exclude<BreadthRestoredFrom, 'kv'> } {
+  const committed = readResult(snapshotPath())
+  const tmp = readResult(runtimeCachePath())
+  const candidates: { result: BreadthResult; from: 'tmp' | 'committed' }[] = []
+  if (committed) candidates.push({ result: committed, from: 'committed' })
+  if (tmp) candidates.push({ result: tmp, from: 'tmp' })
+  candidates.sort((a, b) => b.result.generatedAt.localeCompare(a.result.generatedAt))
+  return candidates[0] ?? { result: null, from: null }
+}
+
 /** Newest of the committed snapshot and the runtime cache. */
 export function loadBestCached(): BreadthResult | null {
-  const candidates = [readResult(snapshotPath()), readResult(runtimeCachePath())].filter(
-    (r): r is BreadthResult => r != null,
-  )
-  candidates.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
-  return candidates[0] ?? null
+  return loadCachedFromDisk().result
+}
+
+function rememberOrigin(from: BreadthRestoredFrom): void {
+  cacheOrigin = from
+  if (job.restoredFrom !== from) job = { ...job, restoredFrom: from }
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -425,7 +478,13 @@ function assignBreadthResult(next: BreadthResult | null): void {
 
 /** Load the on-disk result once. A repeat call does not bump the quote epoch. */
 function ensureBreadthResult(): void {
-  if (!result) assignBreadthResult(loadBestCached())
+  if (!result) {
+    const loaded = loadCachedFromDisk()
+    assignBreadthResult(loaded.result)
+    rememberOrigin(loaded.from)
+    return
+  }
+  if (job.restoredFrom !== cacheOrigin) rememberOrigin(cacheOrigin)
 }
 
 /** Monotonic version of the data returned by getBreadthQuotes(). */
@@ -438,7 +497,19 @@ export function getBreadthQuotesVersion(): number {
 export function resetBreadthMemory(): void {
   assignBreadthResult(null)
   running = null
+  cacheOrigin = null
   job = idleJob()
+  kvGeneration += 1
+  kvApplied = null
+  kvRestoreDone = false
+}
+
+/** Test seam. Drops KV fetch mocks, throttle state, and the in-flight restore. */
+export function __resetBreadthKvForTest(): void {
+  kvGeneration += 1
+  kvApplied = null
+  kvRestoreDone = false
+  __resetBreadthKvStoreForTest()
 }
 
 /** Test seam. Production leaves this null. Explicit startBreadthJob options win. */
@@ -456,9 +527,90 @@ async function resolveUniverse(opts: StartBreadthJobOptions): Promise<{
   return { tickers: loaded.tickers, source: loaded.source, ...(loaded.error ? { error: loaded.error } : {}) }
 }
 
-export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJobState {
-  if (running) return job
-  const opts: StartBreadthJobOptions = { ...(testHooks ?? {}), ...explicit }
+function breadthKvNeedsRestore(): boolean {
+  return breadthKvConfigured() && !kvRestoreDone
+}
+
+function ownRunning(work: Promise<void>): void {
+  const mine = work.finally(() => {
+    if (running === mine) running = null
+  })
+  running = mine
+}
+
+function failJob(err: unknown): void {
+  job = {
+    ...job,
+    status: 'error',
+    error: err instanceof Error ? err.message : 'breadth job failed',
+    calculatingToday: false,
+    updating: false,
+    restoredFrom: cacheOrigin,
+  }
+}
+
+/**
+ * Install the Worker snapshot when it is strictly newer than the on-disk
+ * cache and anything already in memory. Disk wins ties. Failures leave disk
+ * in place. A bumped generation drops a late response.
+ */
+async function applyBreadthKvRestore(gen: number): Promise<void> {
+  const disk = loadCachedFromDisk()
+  const kv = await fetchStoredBreadth()
+  if (gen !== kvGeneration) return
+  const kvWins = kv != null && newer(kv, disk.result)
+  const winner = kvWins && kv ? kv : disk.result
+  const from: BreadthRestoredFrom = kvWins ? 'kv' : disk.from
+  if (result && !newer(winner, result)) {
+    if (job.restoredFrom !== cacheOrigin) rememberOrigin(cacheOrigin)
+    return
+  }
+  if (winner !== result) assignBreadthResult(winner)
+  rememberOrigin(from)
+  if (from === 'kv' && winner) {
+    console.log(
+      JSON.stringify({
+        breadth: 'restored-kv',
+        rows: winner.rows.length,
+        generatedAt: winner.generatedAt,
+      }),
+    )
+  }
+}
+
+/** Start the boot restore. Repeated calls share one in-flight attempt. Unconfigured resolves immediately. */
+export function restoreBreadthFromWorker(): Promise<void> {
+  if (!breadthKvConfigured()) return Promise.resolve()
+  if (kvApplied) return kvApplied
+  const gen = kvGeneration
+  kvRestoreDone = false
+  kvApplied = applyBreadthKvRestore(gen)
+    .catch((err: unknown) => {
+      console.error(JSON.stringify({ breadth: 'error', error: err instanceof Error ? err.message : String(err) }))
+    })
+    .finally(() => {
+      if (gen === kvGeneration) kvRestoreDone = true
+    })
+  return kvApplied
+}
+
+/** Fire-and-forget boot restore. Does not block the caller. */
+export function kickBreadthKvRestore(): void {
+  if (!breadthKvConfigured()) return
+  void restoreBreadthFromWorker()
+}
+
+/** Write the runtime cache and queue the Worker upload. Disk errors are logged; the upload still runs. */
+function publishBreadthCache(value: BreadthResult): void {
+  try {
+    writeResultAtomic(runtimeCachePath(), value)
+  } catch (err) {
+    console.warn(`breadth cache write failed: ${err instanceof Error ? err.message : err}`)
+  }
+  noteBreadthPersisted(value)
+}
+
+function executeBreadth(opts: StartBreadthJobOptions): Promise<void> {
   ensureBreadthResult()
   const clock = opts.clock ?? (() => Date.now())
   const plannedAt = clock()
@@ -476,8 +628,9 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
     updating: true,
     reusedDays: plan.reusedDays,
     computingDates: [...plan.computingDates],
+    restoredFrom: cacheOrigin,
   }
-  running = resolveUniverse(opts)
+  return resolveUniverse(opts)
     .then((universe) => {
       job = { ...job, total: universe.tickers.length }
       return computeBreadth(universe.tickers, {
@@ -503,11 +656,7 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
         ...(universe.error ? { universeError: universe.error } : {}),
       }
       assignBreadthResult(r)
-      try {
-        writeResultAtomic(runtimeCachePath(), r)
-      } catch (err) {
-        console.warn(`breadth cache write failed: ${err instanceof Error ? err.message : err}`)
-      }
+      publishBreadthCache(r)
       const rate = tickersPerSecond(r.tickers, Math.max(1, r.runtimeMs))
       job = {
         status: 'idle',
@@ -520,23 +669,50 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
         updating: false,
         reusedDays: plan.reusedDays,
         computingDates: [],
+        restoredFrom: cacheOrigin,
       }
       console.log(
         `breadth: ${r.rows.length} rows, universe ${r.tickers} (${r.universeSource}), ${r.requests} requests, ${r.failed} failed, ${job.http429} http429, ${rate}/s, ${r.runtimeMs}ms`,
       )
     })
     .catch((err: unknown) => {
-      job = {
-        ...job,
-        status: 'error',
-        error: err instanceof Error ? err.message : 'breadth job failed',
-        calculatingToday: false,
-        updating: false,
-      }
+      failJob(err)
     })
-    .finally(() => {
-      running = null
-    })
+}
+
+export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJobState {
+  if (running) return job
+  const opts: StartBreadthJobOptions = { ...(testHooks ?? {}), ...explicit }
+  if (breadthKvNeedsRestore()) {
+    const gen = kvGeneration
+    job = {
+      status: 'running',
+      startedAt: new Date().toISOString(),
+      done: 0,
+      total: 0,
+      failed: 0,
+      rate: 0,
+      http429: 0,
+      calculatingToday: false,
+      updating: true,
+      reusedDays: 0,
+      computingDates: [],
+      restoredFrom: cacheOrigin,
+    }
+    ownRunning(
+      restoreBreadthFromWorker()
+        .then(() => {
+          if (gen !== kvGeneration) return
+          return executeBreadth(opts)
+        })
+        .catch((err: unknown) => {
+          if (gen !== kvGeneration) return
+          failJob(err)
+        }),
+    )
+    return job
+  }
+  ownRunning(executeBreadth(opts))
   return job
 }
 
@@ -547,13 +723,31 @@ export function breadthJobStatus(): BreadthJobState['status'] {
 
 export function getBreadth(): { result: BreadthResult | null; job: BreadthJobState } {
   ensureBreadthResult()
-  if (!result && !running && process.env.BREADTH_AUTO !== '0') startBreadthJob()
+  if (!result && !running && process.env.BREADTH_AUTO !== '0') {
+    if (breadthKvNeedsRestore()) {
+      // A stored snapshot may already cover today. Decide after the restore, not from an empty disk.
+      void restoreBreadthFromWorker().then(() => {
+        if (result || running || process.env.BREADTH_AUTO === '0') return
+        startBreadthJob()
+      })
+    } else {
+      startBreadthJob()
+    }
+  }
   return { result, job }
 }
 
 /** Start a background refresh when the cached result is stale (see breadthNeedsRefresh). */
 export function maybeRefreshBreadth(now = Date.now()): void {
   if (running || process.env.BREADTH_AUTO === '0') return
+  if (breadthKvNeedsRestore()) {
+    void restoreBreadthFromWorker().then(() => {
+      if (running || process.env.BREADTH_AUTO === '0') return
+      ensureBreadthResult()
+      if (breadthNeedsRefresh(result?.generatedAt, now)) startBreadthJob()
+    })
+    return
+  }
   ensureBreadthResult()
   if (breadthNeedsRefresh(result?.generatedAt, now)) startBreadthJob()
 }
@@ -607,6 +801,7 @@ function toPublicResult(value: BreadthResult | null, state: BreadthJobState): Om
 }
 
 export function createBreadthMiddleware() {
+  kickBreadthKvRestore()
   return async function breadthMiddleware(req: MiniReq, res: Parameters<typeof sendJson>[0], next: () => void) {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const pathname = url.pathname.replace(/\/+$/, '')
