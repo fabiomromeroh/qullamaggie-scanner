@@ -20,7 +20,7 @@ const MAS = [
 ]
 
 /** Yahoo intraday candles (regular session) with 9/20/50-bar SMAs and volume. Times shown in ET. */
-export function IntradayChart({ symbol, interval }: { symbol: string; interval: IntradayInterval }) {
+export default function IntradayChart({ symbol, interval }: { symbol: string; interval: IntradayInterval }) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [bars, setBars] = useState<OhlcvBar[] | null>(null)
   const [error, setError] = useState<string | null>(null)

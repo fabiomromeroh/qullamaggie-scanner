@@ -27,6 +27,7 @@ import {
   orderPendingThemeTickers,
   seedThemeMember,
   setThemeMemberFetcher,
+  themesAssembleCount,
 } from './themePerformance.ts'
 import type { ThemeSnapshot } from './themeMembers.ts'
 
@@ -355,6 +356,98 @@ describe('theme member stale-while-revalidate', { concurrency: false }, () => {
     assert.equal(getThemeFillStats().membersLoaded, 0)
     assert.equal(getThemeFillStats().membersTotal, 3)
     assert.equal(getThemeFillStats().themesReady, 0)
+  })
+
+  test('assembleThemes reuses the cached response until period or an epoch changes', () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    for (const ticker of ['AAA', 'BBB', 'CCC']) seedThemeMember(ticker, MEMBER_PERF, NOW)
+    const scanTickers = new Set(['AAA'])
+    const input = {
+      period: '1m' as const,
+      snapshot,
+      now: NOW,
+      breadth: null,
+      breadthEpoch: 1,
+      scanTickers,
+      scanEpoch: 1,
+      snapshotMtime: 1_000,
+      schedule: false as const,
+    }
+    const before = themesAssembleCount()
+    const first = assembleThemes(input)
+    assert.equal(first.computing, false)
+    const second = assembleThemes({ ...input, now: NOW + 5 })
+    assert.equal(second, first)
+    assert.equal(themesAssembleCount(), before + 1)
+
+    const periodChanged = assembleThemes({ ...input, period: '6m' })
+    assert.notEqual(periodChanged, first)
+    const breadthChanged = assembleThemes({ ...input, breadthEpoch: 2 })
+    assert.notEqual(breadthChanged, first)
+    const scanChanged = assembleThemes({ ...input, scanEpoch: 2 })
+    assert.notEqual(scanChanged, first)
+    const mtimeChanged = assembleThemes({ ...input, snapshotMtime: 2_000 })
+    assert.notEqual(mtimeChanged, first)
+    assert.equal(themesAssembleCount(), before + 5)
+  })
+
+  test('a partial theme fill stays cached until fill stats change', () => {
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers: ['AAA', 'BBB', 'CCC'] } })
+    seedThemeMember('AAA', MEMBER_PERF, NOW)
+    const input = {
+      period: '1m' as const,
+      snapshot,
+      now: NOW,
+      breadth: null,
+      schedule: false as const,
+      breadthEpoch: 4,
+      scanEpoch: 4,
+      snapshotMtime: 4,
+    }
+    const before = themesAssembleCount()
+    const first = assembleThemes(input)
+    assert.equal(first.computing, true)
+    assert.equal(getThemeFillStats().membersLoaded, 1)
+    assert.equal(getThemeFillStats().membersTotal, 3)
+    assert.equal(assembleThemes(input), first)
+    assert.equal(themesAssembleCount(), before + 1)
+
+    seedThemeMember('BBB', MEMBER_PERF, NOW)
+    seedThemeMember('CCC', MEMBER_PERF, NOW)
+    const filled = assembleThemes(input)
+    assert.notEqual(filled, first)
+    assert.equal(filled.computing, false)
+    assert.equal(getThemeFillStats().membersLoaded, 3)
+    assert.equal(getThemeFillStats().themesReady, 1)
+    assert.equal(themesAssembleCount(), before + 2)
+  })
+
+  test('a cache hit still schedules stale member refreshes', async () => {
+    const tickers = ['ZZQA', 'ZZQB', 'ZZQC']
+    const snapshot = miniSnapshot({ solar: { name: 'Solar', tickers } })
+    let calls = 0
+    setThemeMemberFetcher(async () => {
+      calls += 1
+      return MEMBER_PERF
+    })
+    for (const ticker of tickers) seedThemeMember(ticker, MEMBER_PERF, NOW - MEMBER_QUOTE_TTL_MS - 1)
+    const base = {
+      period: '1m' as const,
+      snapshot,
+      now: NOW,
+      breadth: null,
+      breadthEpoch: 7,
+      scanEpoch: 7,
+      snapshotMtime: 7,
+    }
+    const first = assembleThemes({ ...base, schedule: false })
+    assert.equal(first.computing, false)
+    const seen = themesAssembleCount()
+    const second = assembleThemes({ ...base, schedule: true })
+    assert.equal(second, first)
+    assert.equal(themesAssembleCount(), seen)
+    await flushThemeFetches()
+    assert.equal(calls, 3)
   })
 
   test('pending tickers of the best-ranked partial theme are fetched first', () => {

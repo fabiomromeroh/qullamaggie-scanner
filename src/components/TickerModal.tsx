@@ -10,11 +10,12 @@ import {
   tickerListPosition,
 } from '../lib/tickerListNav'
 import { TickerModalContext, useTickerModal, type TickerModalTarget } from '../lib/tickerModalContext'
-import { IntradayChart, type IntradayInterval } from './IntradayChart'
+import type { IntradayInterval } from './IntradayChart'
 import { TickerNews } from './TickerNews'
 import { TickerThemeBadges } from './ThemeBadges'
 
 const DailyChartPanel = lazy(() => import('./DailyChartPanel'))
+const IntradayChart = lazy(() => import('./IntradayChart'))
 
 const EMPTY_TICKER_LIST: string[] = []
 
@@ -293,7 +294,9 @@ function ChartTab({ target, summary }: { target: TickerModalTarget; summary: Sum
             />
           </Suspense>
         ) : (
-          <IntradayChart key={`${target.ticker}-${tf}`} symbol={target.ticker} interval={tf} />
+          <Suspense fallback={<div className="p-4 text-xs text-terminal-muted">Loading chart…</div>}>
+            <IntradayChart key={`${target.ticker}-${tf}`} symbol={target.ticker} interval={tf} />
+          </Suspense>
         )}
       </div>
     </div>

@@ -243,6 +243,11 @@ function idleJob(): BreadthJobState {
 }
 
 let result: BreadthResult | null = null
+/**
+ * Epoch of the in-memory breadth result behind getBreadthQuotes().
+ * Bumps only when that result object is replaced, not when the quote map is reread.
+ */
+let breadthQuotesVersion = 0
 let job: BreadthJobState = idleJob()
 let running: Promise<void> | null = null
 /** Test-only defaults (fetch, tickers, clock) merged under each startBreadthJob call. */
@@ -412,9 +417,26 @@ export function isBreadthRunning(): boolean {
   return running != null
 }
 
+function assignBreadthResult(next: BreadthResult | null): void {
+  if (next === result) return
+  result = next
+  breadthQuotesVersion += 1
+}
+
+/** Load the on-disk result once. A repeat call does not bump the quote epoch. */
+function ensureBreadthResult(): void {
+  if (!result) assignBreadthResult(loadBestCached())
+}
+
+/** Monotonic version of the data returned by getBreadthQuotes(). */
+export function getBreadthQuotesVersion(): number {
+  ensureBreadthResult()
+  return breadthQuotesVersion
+}
+
 /** Test seam. Clears the in-memory result so the next read reloads the cache. */
 export function resetBreadthMemory(): void {
-  result = null
+  assignBreadthResult(null)
   running = null
   job = idleJob()
 }
@@ -437,7 +459,7 @@ async function resolveUniverse(opts: StartBreadthJobOptions): Promise<{
 export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJobState {
   if (running) return job
   const opts: StartBreadthJobOptions = { ...(testHooks ?? {}), ...explicit }
-  if (!result) result = loadBestCached()
+  ensureBreadthResult()
   const clock = opts.clock ?? (() => Date.now())
   const plannedAt = clock()
   const plan = planBreadthReuse(result?.rows, plannedAt, result?.generatedAt, opts.full === true)
@@ -480,7 +502,7 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
         ...(universe.source ? { universeSource: universe.source } : {}),
         ...(universe.error ? { universeError: universe.error } : {}),
       }
-      result = r
+      assignBreadthResult(r)
       try {
         writeResultAtomic(runtimeCachePath(), r)
       } catch (err) {
@@ -519,7 +541,7 @@ export function startBreadthJob(explicit: StartBreadthJobOptions = {}): BreadthJ
 }
 
 export function getBreadth(): { result: BreadthResult | null; job: BreadthJobState } {
-  if (!result) result = loadBestCached()
+  ensureBreadthResult()
   if (!result && !running && process.env.BREADTH_AUTO !== '0') startBreadthJob()
   return { result, job }
 }
@@ -527,7 +549,7 @@ export function getBreadth(): { result: BreadthResult | null; job: BreadthJobSta
 /** Start a background refresh when the cached result is stale (see breadthNeedsRefresh). */
 export function maybeRefreshBreadth(now = Date.now()): void {
   if (running || process.env.BREADTH_AUTO === '0') return
-  if (!result) result = loadBestCached()
+  ensureBreadthResult()
   if (breadthNeedsRefresh(result?.generatedAt, now)) startBreadthJob()
 }
 
@@ -553,7 +575,7 @@ export function breadthQuotesFrom(
 
 /** Chart-derived quotes from the latest breadth run, or null when none exist. */
 export function getBreadthQuotes(): { generatedAt: string; quotes: Map<string, ChartQuote> } | null {
-  if (!result) result = loadBestCached()
+  ensureBreadthResult()
   return breadthQuotesFrom(result)
 }
 
@@ -604,7 +626,7 @@ export function createBreadthMiddleware() {
         sendJson(res, 405, { error: 'POST required' })
         return
       }
-      if (!result) result = loadBestCached()
+      ensureBreadthResult()
       const full = url.searchParams.get('full') === '1'
       const started = startBreadthJob({ full })
       sendJson(res, 202, { result: toPublicResult(result, started), job: started })
