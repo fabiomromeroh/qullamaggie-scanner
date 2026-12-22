@@ -91,7 +91,7 @@ export default function App() {
     <MetricTipRoot>
       <TickerModalProvider>
         <div className="flex min-h-dvh flex-col lg:h-dvh lg:min-h-0 lg:overflow-hidden">
-          {/* Fixed top-edge stand-in so iOS 26 Home Screen skips its scroll-edge blur. Paints nothing. */}
+          {/* Opaque top band for installed iOS Home Screen apps. Height is 0 when the top inset is 0. */}
           <div className="qm-ios-edge-strip" aria-hidden="true" />
           <nav className="qm-app-nav flex shrink-0 items-center gap-2 border-b border-terminal-border bg-terminal-panel px-2 py-0.5">
             <ModuleSwitcher active={active} onChange={change} />
