@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 const root = process.cwd()
@@ -12,6 +12,111 @@ function ruleBody(source: string, selector: string): string {
   const match = source.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`))
   assert.ok(match, `missing ${selector} rule`)
   return match[1]!
+}
+
+function braceEnd(source: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return source.length - 1
+}
+
+/** z-index values on position:fixed rules, excluding the edge strip itself. */
+function cssFixedOverlayZs(css: string): number[] {
+  const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const zs: number[] = []
+  let i = 0
+  while (i < cleaned.length) {
+    const open = cleaned.indexOf('{', i)
+    if (open < 0) break
+    const selector = cleaned.slice(i, open)
+    const close = braceEnd(cleaned, open)
+    const body = cleaned.slice(open + 1, close)
+    const nestedAt = body.indexOf('{')
+    const decls = nestedAt === -1 ? body : body.slice(0, nestedAt)
+    const isStrip = selector.includes('.qm-ios-edge-strip')
+    if (!isStrip && /position\s*:\s*fixed/.test(decls)) {
+      for (const match of decls.matchAll(/z-index\s*:\s*(\d+)/g)) {
+        zs.push(Number(match[1]))
+      }
+    }
+    if (nestedAt !== -1) zs.push(...cssFixedOverlayZs(body))
+    i = close + 1
+  }
+  return zs
+}
+
+function walkSources(dir: string, acc: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) walkSources(path, acc)
+    else if (name.endsWith('.tsx') || name.endsWith('.css')) acc.push(path)
+  }
+  return acc
+}
+
+function classNameBlocks(source: string): string[] {
+  const blocks: string[] = []
+  const re = /className=(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\}|\{'([^']*)'\}|\{"([^"]*)"\})/g
+  for (const match of source.matchAll(re)) {
+    blocks.push(match[1] || match[2] || match[3] || match[4] || match[5] || '')
+  }
+  return blocks
+}
+
+function styleBlocks(source: string): string[] {
+  const blocks: string[] = []
+  const marker = 'style={{'
+  let from = 0
+  while (from < source.length) {
+    const at = source.indexOf(marker, from)
+    if (at < 0) break
+    const open = at + marker.length - 1
+    const end = braceEnd(source, open)
+    blocks.push(source.slice(open + 1, end))
+    from = end + 1
+  }
+  return blocks
+}
+
+function zFromClassToken(token: string): number | null {
+  const arbitrary = /^z-\[(\d+)\]$/.exec(token)
+  if (arbitrary) return Number(arbitrary[1])
+  const plain = /^z-(\d+)$/.exec(token)
+  if (plain) return Number(plain[1])
+  return null
+}
+
+/** Highest z-index on a fixed overlay in src (CSS rules and TSX class/style). */
+function maxFixedOverlayZ(srcDir: string): { max: number; found: number[] } {
+  const found: number[] = []
+  for (const path of walkSources(srcDir)) {
+    const text = readFileSync(path, 'utf8')
+    if (path.endsWith('.css')) {
+      found.push(...cssFixedOverlayZs(text))
+      continue
+    }
+    for (const block of classNameBlocks(text)) {
+      const tokens = block.split(/\s+/)
+      if (!tokens.includes('fixed')) continue
+      for (const token of tokens) {
+        const z = zFromClassToken(token)
+        if (z != null) found.push(z)
+      }
+    }
+    for (const block of styleBlocks(text)) {
+      if (!/position\s*:\s*['"]fixed['"]/.test(block)) continue
+      const z = /zIndex\s*:\s*(\d+)/.exec(block)
+      if (z) found.push(Number(z[1]))
+    }
+  }
+  return { max: found.length ? Math.max(...found) : 0, found }
 }
 
 test('viewport-fit and the translucent apple status bar are set', () => {
@@ -58,6 +163,48 @@ test('iOS standalone top-edge strip is fixed, painted, and scoped to installed W
   const zIndex = shown.match(/z-index:\s*(\d+)/)
   assert.ok(zIndex, 'strip needs a z-index so WebKit finds it above the in-flow nav')
   const z = Number(zIndex[1])
-  assert.ok(z > 20, 'strip should sit above sticky table headers (z-20)')
-  assert.ok(z < 40, 'strip should stay under sheets and dialogs (z-40 and up)')
+  assert.ok(z > 80, 'strip should sit above the phone chart overlay (z-index 80)')
+  const overlays = maxFixedOverlayZ(resolve(root, 'src'))
+  assert.ok(
+    overlays.max >= 80,
+    `fixed-overlay scan should see the chart overlay; found ${overlays.found.join(', ') || 'none'}`,
+  )
+  assert.ok(
+    z > overlays.max,
+    `strip z-index ${z} should sit above every fixed overlay (max ${overlays.max}: ${overlays.found.join(', ')})`,
+  )
+
+  // JSX comments are `{/* ... */}`, so the closer is `*/}` not `*/`.
+  const shell = app.match(
+    /<div className="(flex min-h-dvh flex-col[^"]*)">\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)?<div className="qm-ios-edge-strip"/,
+  )
+  assert.ok(shell, 'edge strip stays the first child of the app shell')
+  assert.doesNotMatch(
+    shell[1]!,
+    /\b(?:transform|isolate|filter|backdrop-blur|z-\d+|z-\[)/,
+    'app shell must not create a stacking context that traps the strip under overlays',
+  )
+  assert.doesNotMatch(app, /createPortal\([\s\S]*qm-ios-edge-strip/)
+})
+
+test('split sheet header keeps top safe-area padding and a solid background', () => {
+  const headerAt = css.indexOf('\n.qm-split-header {')
+  assert.ok(headerAt > 0, '.qm-split-header should be an unnested rule')
+  const header = ruleBody(css.slice(headerAt), '\\.qm-split-header')
+  assert.match(header, /padding-top:\s*max\(0\.375rem,\s*env\(safe-area-inset-top\)\)/)
+  assert.match(header, /padding-left:\s*max\(0\.75rem,\s*env\(safe-area-inset-left\)\)/)
+  assert.match(header, /padding-right:\s*max\(0\.75rem,\s*env\(safe-area-inset-right\)\)/)
+
+  const sheet = readFileSync(resolve(root, 'src/components/SplitDetailSheet.tsx'), 'utf8')
+  assert.match(sheet, /className="qm-split-header[^"]*\sbg-terminal-panel\s/)
+
+  const dialog = ruleBody(css, '\\.qm-safe-dialog')
+  assert.match(dialog, /padding-top:\s*max\(0\.5rem,\s*env\(safe-area-inset-top,\s*0px\)\)/)
+  const safeSheet = ruleBody(css, '\\.qm-safe-sheet')
+  assert.match(safeSheet, /padding-top:\s*max\(0\.75rem,\s*env\(safe-area-inset-top,\s*0px\)\)/)
+  const navAt = css.indexOf('\n.qm-app-nav {')
+  const nav = ruleBody(css.slice(navAt), '\\.qm-app-nav')
+  assert.match(nav, /padding-top:\s*calc\(0\.125rem \+ env\(safe-area-inset-top,\s*0px\)\)/)
+  const overlay = ruleBody(css, '\\.qm-chart-overlay')
+  assert.match(overlay, /env\(safe-area-inset-top,\s*0px\)/)
 })
