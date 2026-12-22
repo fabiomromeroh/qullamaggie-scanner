@@ -16,6 +16,7 @@ import {
   type LineData,
   type MouseEventParams,
   type SeriesMarker,
+  type Logical,
   type Time,
   type UTCTimestamp,
 } from 'lightweight-charts'
@@ -51,6 +52,9 @@ import {
 import { applyOverlayBox, clearOverlayBox, lockPageScroll, readOverlayBox } from '../lib/chartOverlay'
 import { useChartTouch } from '../hooks/useChartTouch'
 import { fmtPct, fmtPrice, pctClass } from '../utils/format'
+import type { TickerEarnings } from '../lib/earningsEvents'
+import { chartEarningsEvents, placeEarningsOnBars, resolveBadgeX } from '../lib/earningsChart'
+import { EarningsBadges } from './EarningsBadges'
 import { InfoTip } from './InfoTip'
 import { MetricTip } from './MetricTip'
 
@@ -106,6 +110,39 @@ interface MeasurePoints {
 }
 
 const EMPTY_MEASURE: MeasurePoints = { a: null, b: null }
+const EARNINGS_TOGGLE_KEY = 'qm.chartEarnings'
+
+function loadEarningsOn(): boolean {
+  try {
+    return localStorage.getItem(EARNINGS_TOGGLE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+function storeEarningsOn(on: boolean): void {
+  try {
+    localStorage.setItem(EARNINGS_TOGGLE_KEY, on ? '1' : '0')
+  } catch {
+    /* private mode */
+  }
+}
+
+interface EarningsGeom {
+  key: string
+  x: number
+  bottom: number
+}
+
+function geomEqual(prev: readonly EarningsGeom[], next: readonly EarningsGeom[]): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const left = prev[i]!
+    const right = next[i]!
+    if (left.key !== right.key || left.bottom !== right.bottom || Math.abs(left.x - right.x) > 0.5) return false
+  }
+  return true
+}
 
 function fmtVol(v: number): string {
   if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`
@@ -325,6 +362,9 @@ export default function DailyChartPanel({
   const [retry, setRetry] = useState(0)
   const [crosshair, setCrosshair] = useState<{ token: string; hover: HoverState } | null>(null)
   const [activeSymbol, setActiveSymbol] = useState(symbol)
+  const [earningsOn, setEarningsOn] = useState(loadEarningsOn)
+  const [earnings, setEarnings] = useState<TickerEarnings | null>(null)
+  const [earningsGeom, setEarningsGeom] = useState<EarningsGeom[]>([])
   const barsToken = `${symbol}:${bars.length}:${bars[bars.length - 1]?.t ?? 0}`
   const tokenRef = useRef(barsToken)
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -355,6 +395,10 @@ export default function DailyChartPanel({
   )
   const liveCrosshair = crosshair && crosshair.token === barsToken ? crosshair.hover : null
   const hover = barsMatch && !showError ? (liveCrosshair ?? lastHover) : null
+  const earningsPlacements = useMemo(() => {
+    if (!earningsOn || showError || barsSymbol !== symbol || bars.length === 0 || !earnings) return []
+    return placeEarningsOnBars(chartEarningsEvents(earnings), bars)
+  }, [earningsOn, showError, barsSymbol, symbol, bars, earnings])
   const measurePreview =
     measureMode && measurePoints.a && !measurePoints.b && liveCrosshair && barsMatch && !showError
       ? {
@@ -454,6 +498,26 @@ export default function DailyChartPanel({
       ac.abort()
     }
   }, [symbol, retry])
+
+  useEffect(() => {
+    setEarnings(null)
+    if (!earningsOn) return
+    const ac = new AbortController()
+    void (async () => {
+      try {
+        const res = await fetch(`/api/ticker/${encodeURIComponent(symbol)}/earnings`, {
+          signal: ac.signal,
+        })
+        if (!res.ok || ac.signal.aborted) return
+        const body = (await res.json()) as TickerEarnings
+        if (ac.signal.aborted || !body || !Array.isArray(body.past)) return
+        setEarnings(body)
+      } catch (err) {
+        if (ac.signal.aborted || isAbort(err)) return
+      }
+    })()
+    return () => ac.abort()
+  }, [symbol, earningsOn])
 
   useEffect(() => {
     const el = hostRef.current
@@ -778,6 +842,46 @@ export default function DailyChartPanel({
     plugin.setMarkers(buildMeasureMarkers(measureMode ? measurePoints : EMPTY_MEASURE))
   }, [measureMode, measurePoints, bars])
 
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || earningsPlacements.length === 0) {
+      setEarningsGeom((prev) => (prev.length === 0 ? prev : []))
+      return
+    }
+    const place = () => {
+      const live = chartRef.current
+      if (!live) return
+      const width = live.timeScale().width()
+      const axis = live.timeScale().height()
+      const bottom = (axis > 0 ? axis : 26) + 3
+      const next = earningsPlacements.flatMap((marker) => {
+        const raw =
+          marker.mode === 'bar'
+            ? live.timeScale().timeToCoordinate(marker.time as UTCTimestamp)
+            : live.timeScale().logicalToCoordinate(marker.logicalIndex as Logical)
+        const coordinate = raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw)
+        const resolved = resolveBadgeX(marker.mode, coordinate, width)
+        if (!resolved.visible) return []
+        return [{ key: marker.key, x: resolved.x, bottom }]
+      })
+      setEarningsGeom((prev) => (geomEqual(prev, next) ? prev : next))
+    }
+    place()
+    const frame = requestAnimationFrame(place)
+    const scale = chart.timeScale()
+    scale.subscribeVisibleLogicalRangeChange(place)
+    scale.subscribeSizeChange(place)
+    const node = plotRef.current
+    const observer = node ? new ResizeObserver(place) : null
+    if (node && observer) observer.observe(node)
+    return () => {
+      cancelAnimationFrame(frame)
+      scale.unsubscribeVisibleLogicalRangeChange(place)
+      scale.unsubscribeSizeChange(place)
+      observer?.disconnect()
+    }
+  }, [earningsPlacements])
+
   function toggleSma(n: SmaN) {
     setEnabled((prev) => ({ ...prev, [n]: !prev[n] }))
   }
@@ -819,6 +923,14 @@ export default function DailyChartPanel({
     saveChartSmaPrefs(next)
     for (const meta of SMA_META) paintColor(meta.key, next.colors[meta.key])
     paintColor('vol20', next.colors.vol20)
+  }
+
+  function toggleEarnings() {
+    setEarningsOn((on) => {
+      const next = !on
+      storeEarningsOn(next)
+      return next
+    })
   }
 
   function toggleMeasure() {
@@ -956,6 +1068,16 @@ export default function DailyChartPanel({
           </button>
           <button
             type="button"
+            onClick={toggleEarnings}
+            aria-pressed={earningsOn}
+            aria-label="Earnings"
+            className={chipClass(earningsOn)}
+          >
+            <span className="sm:hidden">E</span>
+            <span className="hidden sm:inline">Earnings</span>
+          </button>
+          <button
+            type="button"
             onClick={saveAsDefault}
             {...metricTipAttrs('chartSmaColors')}
             className="min-h-10 cursor-help rounded-full border border-terminal-border px-3 text-[11px] font-mono text-terminal-dim"
@@ -1026,6 +1148,17 @@ export default function DailyChartPanel({
         />
         {chartInteractive && measureMode ? (
           <MeasureReadout points={measurePoints} preview={measurePreview} onClear={clearMeasure} />
+        ) : null}
+        {chartInteractive ? (
+          <EarningsBadges
+            symbol={symbol}
+            plotRef={plotRef}
+            boxes={earningsGeom.flatMap((geom) => {
+              const marker = earningsPlacements.find((row) => row.key === geom.key)
+              if (!marker) return []
+              return [{ ...geom, event: marker.event }]
+            })}
+          />
         ) : null}
         {showSkeleton ? (
           <div
