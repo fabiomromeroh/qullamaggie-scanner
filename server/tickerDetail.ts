@@ -4,12 +4,22 @@
  *   GET /api/ticker/:sym/intraday?interval=1m|30m|1h
  *   GET /api/ticker/:sym/fundamentals            Yahoo quoteSummary fields
  *   GET /api/ticker/:sym/filings                 SEC EDGAR recent filings
+ *   GET /api/ticker/:sym/earnings                SEC 8-K item 2.02 dates + Finnhub EPS
  * News stays on the scanner's /api/market/news/:symbol.
  */
 import { adrPct, avgDollarVolume, buildTickerCikMap, parseRecentFilings, type FilingRow } from '../src/lib/tickerStats.ts'
 import { resolveSummaryMarketCap } from '../src/lib/marketCapTag.ts'
 import { finnhubToFundamentals } from '../src/lib/finnhubFundamentals.ts'
-import { getFinnhubKey } from './marketProxy.ts'
+import { etParts } from '../src/lib/etTime.ts'
+import {
+  addIsoDays,
+  buildTickerEarnings,
+  emptyTickerEarnings,
+  parseSecEarningsReleases,
+  type EarningsRelease,
+  type TickerEarnings,
+} from '../src/lib/earningsEvents.ts'
+import { fetchEarningsForSymbol, getFinnhubKey } from './marketProxy.ts'
 import { fetchFinnhubMarketCap } from './tickerProfile.ts'
 import { sendJson } from './pulseShared.ts'
 import {
@@ -243,10 +253,189 @@ export async function getFilings(symbol: string) {
   }
 }
 
+/**
+ * SEC rejects a User-Agent with no email-shaped contact (the github fallback
+ * 403s). The plain descriptive agent is only for this earnings route.
+ * The Filings tab still requires SEC_EDGAR_USER_AGENT.
+ */
+const SEC_FALLBACK_UA = 'qullamaggie-scanner (github.com/fabiomromeroh/qullamaggie-scanner)'
+const SEC_DESCRIPTIVE_UA = 'qullamaggie-scanner research@example.com'
+const WWW_SEC = 'https://www.sec.gov'
+const DATA_SEC = 'https://data.sec.gov'
+const blockedSecUa = new Set<string>()
+const submissionsMemo = ttlMemo<EarningsRelease[]>(12 * 60 * 60 * 1000)
+const earningsMemo = ttlMemo<TickerEarnings>(6 * 60 * 60 * 1000)
+
+function earningsUserAgents(): string[] {
+  const list = [secUserAgent(), SEC_FALLBACK_UA, SEC_DESCRIPTIVE_UA].filter((ua): ua is string => Boolean(ua))
+  return [...new Set(list)]
+}
+
+function secBlockKey(origin: string, ua: string): string {
+  return `${origin}|${ua}`
+}
+
+function rememberSecBlock(origin: string, ua: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : ''
+  if (message.includes('SEC HTTP 403') || message.includes('SEC HTTP 401')) {
+    blockedSecUa.add(secBlockKey(origin, ua))
+  }
+}
+
+function cikMapKey(ua: string): string {
+  return ua === secUserAgent() ? 'map' : `earnings:${ua}`
+}
+
+async function loadEarningsCikMap(): Promise<Map<string, number> | null> {
+  for (const ua of earningsUserAgents()) {
+    if (blockedSecUa.has(secBlockKey(WWW_SEC, ua))) continue
+    try {
+      return await cikMapMemo(cikMapKey(ua), async () =>
+        buildTickerCikMap(await secJson('https://www.sec.gov/files/company_tickers.json', ua)),
+      )
+    } catch (err) {
+      rememberSecBlock(WWW_SEC, ua, err)
+    }
+  }
+  return null
+}
+
+async function cikFromFinnhubFilings(symbol: string, token: string): Promise<number | null> {
+  try {
+    const raw = await finnhubJson(`stock/filings?symbol=${encodeURIComponent(symbol)}&form=8-K`, token)
+    if (!Array.isArray(raw)) return null
+    for (const row of raw) {
+      if (!row || typeof row !== 'object') continue
+      const cik = (row as { cik?: unknown }).cik
+      const parsed = typeof cik === 'number' ? cik : typeof cik === 'string' ? Number(cik) : Number.NaN
+      if (Number.isInteger(parsed) && parsed > 0) return parsed
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+async function loadSecReleases(symbol: string, token: string | undefined): Promise<{ ok: boolean; releases: EarningsRelease[] }> {
+  const map = await loadEarningsCikMap()
+  let cik = map?.get(symbol) ?? map?.get(symbol.replace(/\./g, '-')) ?? null
+  if (!cik && token) cik = await cikFromFinnhubFilings(symbol, token)
+  if (!cik) return { ok: map != null, releases: [] }
+  const padded = String(cik).padStart(10, '0')
+  const url = `https://data.sec.gov/submissions/CIK${padded}.json`
+  try {
+    const releases = await submissionsMemo(padded, async () => {
+      let lastError: unknown = null
+      for (const ua of earningsUserAgents()) {
+        if (blockedSecUa.has(secBlockKey(DATA_SEC, ua))) continue
+        try {
+          return parseSecEarningsReleases(await secJson(url, ua))
+        } catch (err) {
+          lastError = err
+          rememberSecBlock(DATA_SEC, ua, err)
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error('SEC submissions unavailable')
+    })
+    return { ok: true, releases }
+  } catch {
+    return { ok: false, releases: [] }
+  }
+}
+
+async function fetchFinnhubQuarters(symbol: string, token: string): Promise<object[] | null> {
+  try {
+    const raw = await finnhubJson(`stock/earnings?symbol=${encodeURIComponent(symbol)}`, token)
+    if (!Array.isArray(raw)) return null
+    return raw.filter((row): row is object => Boolean(row) && typeof row === 'object')
+  } catch {
+    return null
+  }
+}
+
+async function fetchFinnhubCalendar(symbol: string, token: string, today: string): Promise<object[] | null> {
+  const to = addIsoDays(today, 200) ?? today
+  try {
+    const raw = await finnhubJson(
+      `calendar/earnings?symbol=${encodeURIComponent(symbol)}&from=${today}&to=${to}`,
+      token,
+    )
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const record = raw as { error?: unknown; earningsCalendar?: unknown }
+    if (record.error || !Array.isArray(record.earningsCalendar)) return null
+    return record.earningsCalendar.filter((row): row is object => Boolean(row) && typeof row === 'object')
+  } catch {
+    return null
+  }
+}
+
+async function yahooUpcomingDate(symbol: string, today: string): Promise<string | null> {
+  const summary = await getQuoteSummary(symbol, ['calendarEvents'])
+  const cal = (summary.calendarEvents ?? {}) as { earnings?: { earningsDate?: unknown[] } }
+  const dates = (cal.earnings?.earningsDate ?? [])
+    .map((value) => raw(value))
+    .filter((value): value is number => value != null)
+    .map((seconds) => new Date(seconds * 1000).toISOString().slice(0, 10))
+    .filter((date) => date >= today)
+    .sort()
+  return dates[0] ?? null
+}
+
+async function fallbackUpcoming(
+  symbol: string,
+  today: string,
+): Promise<{ date: string; source: 'finnhub' | 'yahoo' | 'nasdaq' } | null> {
+  try {
+    const info = await fetchEarningsForSymbol(symbol)
+    if (
+      info.earningsDate &&
+      info.earningsDate >= today &&
+      (info.provider === 'finnhub' || info.provider === 'nasdaq')
+    ) {
+      return { date: info.earningsDate, source: info.provider }
+    }
+  } catch {
+    /* Yahoo calendar is the last date source. */
+  }
+  try {
+    const date = await yahooUpcomingDate(symbol, today)
+    if (date) return { date, source: 'yahoo' }
+  } catch {
+    return null
+  }
+  return null
+}
+
+async function loadTickerEarnings(symbol: string): Promise<TickerEarnings> {
+  const today = etParts(Date.now()).date
+  const token = getFinnhubKey()
+  const [quarters, calendar, sec] = await Promise.all([
+    token ? fetchFinnhubQuarters(symbol, token) : Promise.resolve(null),
+    token ? fetchFinnhubCalendar(symbol, token, today) : Promise.resolve(null),
+    loadSecReleases(symbol, token),
+  ])
+  const fallback = calendar == null ? await fallbackUpcoming(symbol, today) : null
+  if (quarters == null && calendar == null && !sec.ok && !fallback) {
+    throw new Error('earnings unavailable')
+  }
+  return buildTickerEarnings({
+    symbol,
+    today,
+    releases: sec.ok ? sec.releases : null,
+    quarters,
+    calendar,
+    upcomingFallback: fallback,
+  })
+}
+
+export function getTickerEarnings(symbol: string): Promise<TickerEarnings> {
+  return earningsMemo(symbol, () => loadTickerEarnings(symbol))
+}
+
 export function createTickerMiddleware() {
   return async function tickerMiddleware(req: MiniReq, res: MiniRes, next: () => void) {
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const m = url.pathname.replace(/\/+$/, '').match(/^\/api\/ticker\/([^/]+)\/(summary|intraday|fundamentals|filings)$/)
+    const m = url.pathname.replace(/\/+$/, '').match(/^\/api\/ticker\/([^/]+)\/(summary|intraday|fundamentals|filings|earnings)$/)
     if (!m) {
       next()
       return
@@ -276,6 +465,13 @@ export function createTickerMiddleware() {
           return
         case 'filings':
           sendJson(res, 200, await getFilings(symbol))
+          return
+        case 'earnings':
+          try {
+            sendJson(res, 200, await getTickerEarnings(symbol))
+          } catch {
+            sendJson(res, 200, emptyTickerEarnings(symbol))
+          }
           return
       }
     } catch (err) {
