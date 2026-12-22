@@ -4,10 +4,15 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import {
   buildTickerEarnings,
+  earningsCacheTtlMs,
   earningsTiming,
+  EARNINGS_CACHE_TTL_MS,
+  EARNINGS_RETRY_TTL_MS,
   isoDaysBetween,
   parseSecEarningsReleases,
+  type EarningsSourceHealth,
 } from '../src/lib/earningsEvents.ts'
+import { createSymbolCache } from './ttlCache.ts'
 import {
   barSessionDate,
   earningsStatusLabel,
@@ -243,6 +248,219 @@ test('window and same-day period ends do not match the wrong quarter', () => {
   assert.equal(payload.past.length, 1)
   assert.equal(payload.past[0]?.period, '2026-09-30')
   assert.equal(payload.past[0]?.beat, 'beat')
+})
+
+test('a delivery 8-K just after quarter end does not take the later earnings release', () => {
+  const payload = buildTickerEarnings({
+    symbol: 'TSLA',
+    today: '2026-12-22',
+    releases: [
+      { date: '2026-01-02', timing: 'bmo' },
+      { date: '2026-01-28', timing: 'amc' },
+      { date: '2026-04-02', timing: 'bmo' },
+      { date: '2026-04-22', timing: 'amc' },
+      { date: '2026-07-02', timing: 'bmo' },
+      { date: '2026-07-22', timing: 'amc' },
+      { date: '2026-10-02', timing: 'bmo' },
+      { date: '2026-10-21', timing: 'amc' },
+    ],
+    quarters: [
+      { period: '2025-12-31', actual: 0.5, estimate: 0.4541, year: 2025, quarter: 4 },
+      { period: '2026-03-31', actual: 0.41, estimate: 0.3773, year: 2026, quarter: 1 },
+      { period: '2026-06-30', actual: 0.33, estimate: 0.5191, year: 2026, quarter: 2 },
+      { period: '2026-09-30', actual: 0.48, estimate: 0.4358, year: 2026, quarter: 3 },
+    ],
+    calendar: [],
+  })
+  const byDate = new Map(payload.past.map((row) => [row.date, row]))
+  assert.equal(payload.past.length, 8)
+  for (const date of ['2026-01-02', '2026-04-02', '2026-07-02', '2026-10-02']) {
+    assert.equal(byDate.get(date)?.period, null)
+    assert.equal(byDate.get(date)?.beat, 'unknown')
+    assert.equal(byDate.get(date)?.epsActual, null)
+  }
+  assert.equal(byDate.get('2026-01-28')?.period, '2025-12-31')
+  assert.equal(byDate.get('2026-01-28')?.fiscalLabel, 'Q4 2025')
+  assert.equal(byDate.get('2026-01-28')?.beat, 'beat')
+  assert.equal(byDate.get('2026-04-22')?.period, '2026-03-31')
+  assert.equal(byDate.get('2026-04-22')?.beat, 'beat')
+  assert.equal(byDate.get('2026-07-22')?.period, '2026-06-30')
+  assert.equal(byDate.get('2026-07-22')?.fiscalLabel, 'Q2 2026')
+  assert.equal(byDate.get('2026-07-22')?.beat, 'miss')
+  assert.equal(byDate.get('2026-07-22')?.epsActual, 0.33)
+  assert.equal(byDate.get('2026-10-21')?.period, '2026-09-30')
+  assert.equal(byDate.get('2026-10-21')?.beat, 'beat')
+  assert.equal(byDate.get('2026-10-21')?.timing, 'amc')
+})
+
+test('an extra 8-K a few weeks after quarter end does not take the later earnings release', () => {
+  const payload = buildTickerEarnings({
+    symbol: 'SMCI',
+    today: '2026-12-22',
+    releases: [
+      { date: '2026-02-03', timing: 'amc' },
+      { date: '2026-05-05', timing: 'amc' },
+      { date: '2026-07-21', timing: 'amc' },
+      { date: '2026-08-11', timing: 'amc' },
+      { date: '2026-10-20', timing: 'amc' },
+      { date: '2026-11-03', timing: 'amc' },
+    ],
+    quarters: [
+      { period: '2025-12-31', actual: 0.69, estimate: 0.4976, year: 2026, quarter: 2 },
+      { period: '2026-03-31', actual: 0.84, estimate: 0.6349, year: 2026, quarter: 3 },
+      { period: '2026-06-30', actual: 1.7, estimate: 0.9767, year: 2026, quarter: 4 },
+      { period: '2026-09-30', actual: 1.81, estimate: 1.2587, year: 2027, quarter: 1 },
+    ],
+    calendar: [],
+  })
+  const byDate = new Map(payload.past.map((row) => [row.date, row]))
+  assert.equal(byDate.get('2026-02-03')?.period, '2025-12-31')
+  assert.equal(byDate.get('2026-02-03')?.beat, 'beat')
+  assert.equal(byDate.get('2026-05-05')?.period, '2026-03-31')
+  assert.equal(byDate.get('2026-05-05')?.beat, 'beat')
+  assert.equal(byDate.get('2026-07-21')?.period, null)
+  assert.equal(byDate.get('2026-07-21')?.beat, 'unknown')
+  assert.equal(byDate.get('2026-08-11')?.period, '2026-06-30')
+  assert.equal(byDate.get('2026-08-11')?.fiscalLabel, 'Q4 2026')
+  assert.equal(byDate.get('2026-08-11')?.beat, 'beat')
+  assert.equal(byDate.get('2026-10-20')?.period, null)
+  assert.equal(byDate.get('2026-10-20')?.beat, 'unknown')
+  assert.equal(byDate.get('2026-11-03')?.period, '2026-09-30')
+  assert.equal(byDate.get('2026-11-03')?.beat, 'beat')
+  assert.equal(byDate.get('2026-11-03')?.epsActual, 1.81)
+})
+
+test('Finnhub period on or after the 8-K still attaches EPS to that release', () => {
+  const nvda = buildTickerEarnings({
+    symbol: 'NVDA',
+    today: '2026-12-22',
+    releases: [
+      { date: '2026-02-25', timing: 'amc' },
+      { date: '2026-05-20', timing: 'amc' },
+      { date: '2026-08-26', timing: 'amc' },
+      { date: '2026-11-17', timing: 'amc' },
+    ],
+    quarters: [
+      { period: '2026-03-31', actual: 1.62, estimate: 1.5634, year: 2026, quarter: 4 },
+      { period: '2026-06-30', actual: 1.87, estimate: 1.7922, year: 2027, quarter: 1 },
+      { period: '2026-09-30', actual: 2.22, estimate: 2.1384, year: 2027, quarter: 2 },
+      { period: '2026-12-31', actual: 2.68, estimate: 2.5252, year: 2027, quarter: 3 },
+    ],
+    calendar: [],
+  })
+  assert.deepEqual(
+    nvda.past.map((row) => [row.date, row.period, row.beat]),
+    [
+      ['2026-02-25', '2026-03-31', 'beat'],
+      ['2026-05-20', '2026-06-30', 'beat'],
+      ['2026-08-26', '2026-09-30', 'beat'],
+      ['2026-11-17', '2026-12-31', 'beat'],
+    ],
+  )
+
+  const mu = buildTickerEarnings({
+    symbol: 'MU',
+    today: '2026-12-22',
+    releases: [
+      { date: '2026-03-18', timing: 'amc' },
+      { date: '2026-06-24', timing: 'amc' },
+      { date: '2026-09-30', timing: 'amc' },
+      { date: '2026-12-17', timing: 'amc' },
+    ],
+    quarters: [
+      { period: '2026-03-31', actual: 12.2, estimate: 9.5849, year: 2026, quarter: 2 },
+      { period: '2026-06-30', actual: 25.11, estimate: 21.4019, year: 2026, quarter: 3 },
+      { period: '2026-09-30', actual: 33.42, estimate: 32.5625, year: 2026, quarter: 4 },
+      { period: '2026-12-31', actual: 39.93, estimate: 39.4917, year: 2027, quarter: 1 },
+    ],
+    calendar: [],
+  })
+  assert.deepEqual(
+    mu.past.map((row) => [row.date, row.period, row.beat]),
+    [
+      ['2026-03-18', '2026-03-31', 'beat'],
+      ['2026-06-24', '2026-06-30', 'beat'],
+      ['2026-09-30', '2026-09-30', 'beat'],
+      ['2026-12-17', '2026-12-31', 'beat'],
+    ],
+  )
+})
+
+test('a lone early 8-K still matches, and day 100 matches while day 101 does not', () => {
+  const early = buildTickerEarnings({
+    symbol: 'TSLA',
+    today: '2026-12-22',
+    releases: [{ date: '2026-10-02', timing: 'bmo' }],
+    quarters: [{ period: '2026-09-30', actual: 0.48, estimate: 0.44, year: 2026, quarter: 3 }],
+    calendar: [],
+  })
+  assert.equal(early.past[0]?.period, '2026-09-30')
+  assert.equal(early.past[0]?.beat, 'beat')
+
+  const day100 = buildTickerEarnings({
+    symbol: 'ANET',
+    today: '2026-12-22',
+    releases: [{ date: '2026-11-03', timing: 'amc' }],
+    quarters: [{ period: '2026-07-26', actual: 1, estimate: 1, year: 2026, quarter: 3 }],
+    calendar: [],
+  })
+  assert.equal(day100.past[0]?.period, '2026-07-26')
+  assert.equal(day100.past[0]?.beat, 'meet')
+
+  const day101 = buildTickerEarnings({
+    symbol: 'ANET',
+    today: '2026-12-22',
+    releases: [{ date: '2026-11-03', timing: 'amc' }],
+    quarters: [{ period: '2026-07-25', actual: 1, estimate: 1, year: 2026, quarter: 3 }],
+    calendar: [],
+  })
+  assert.equal(day101.past[0]?.period, null)
+  assert.equal(day101.past[0]?.beat, 'unknown')
+  assert.equal(day101.past[0]?.epsActual, null)
+})
+
+test('transient source failures use a short earnings cache TTL', async () => {
+  const ok: EarningsSourceHealth = { secFailed: false, epsFailed: false, calendarFailed: false }
+  assert.equal(earningsCacheTtlMs(ok), EARNINGS_CACHE_TTL_MS)
+  assert.equal(EARNINGS_CACHE_TTL_MS, 6 * 60 * 60 * 1000)
+  assert.equal(earningsCacheTtlMs({ ...ok, secFailed: true }), EARNINGS_RETRY_TTL_MS)
+  assert.equal(earningsCacheTtlMs({ ...ok, epsFailed: true }), EARNINGS_RETRY_TTL_MS)
+  assert.equal(earningsCacheTtlMs({ ...ok, calendarFailed: true }), EARNINGS_RETRY_TTL_MS)
+  assert.equal(EARNINGS_RETRY_TTL_MS, 3 * 60 * 1000)
+  assert.ok(EARNINGS_RETRY_TTL_MS >= 2 * 60 * 1000)
+  assert.ok(EARNINGS_RETRY_TTL_MS <= 5 * 60 * 1000)
+
+  let now = 1_000
+  let calls = 0
+  const cache = createSymbolCache<{ health: EarningsSourceHealth; n: number }>({
+    ttlMs: EARNINGS_CACHE_TTL_MS,
+    negativeTtlMs: EARNINGS_RETRY_TTL_MS,
+    isNegative: (row) => earningsCacheTtlMs(row.health) !== EARNINGS_CACHE_TTL_MS,
+  })
+  const clock = () => now
+  await cache.get('MSFT', async () => {
+    calls += 1
+    return { health: { ...ok, epsFailed: true }, n: 1 }
+  }, clock)
+  now += 60_000
+  await cache.get('MSFT', async () => {
+    calls += 1
+    return { health: ok, n: 2 }
+  }, clock)
+  assert.equal(calls, 1)
+  now += EARNINGS_RETRY_TTL_MS
+  const refreshed = await cache.get('MSFT', async () => {
+    calls += 1
+    return { health: ok, n: 2 }
+  }, clock)
+  assert.equal(calls, 2)
+  assert.equal(refreshed.n, 2)
+  now += 60_000
+  await cache.get('MSFT', async () => {
+    calls += 1
+    return { health: ok, n: 3 }
+  }, clock)
+  assert.equal(calls, 2)
 })
 
 test('date-to-bar snapping: exact, weekend, before the first bar, and a future upcoming date', () => {

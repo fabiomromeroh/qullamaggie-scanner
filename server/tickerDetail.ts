@@ -14,14 +14,19 @@ import { etParts } from '../src/lib/etTime.ts'
 import {
   addIsoDays,
   buildTickerEarnings,
+  earningsCacheTtlMs,
+  EARNINGS_CACHE_TTL_MS,
+  EARNINGS_RETRY_TTL_MS,
   emptyTickerEarnings,
   parseSecEarningsReleases,
   type EarningsRelease,
+  type EarningsSourceHealth,
   type TickerEarnings,
 } from '../src/lib/earningsEvents.ts'
 import { fetchEarningsForSymbol, getFinnhubKey } from './marketProxy.ts'
 import { fetchFinnhubMarketCap } from './tickerProfile.ts'
 import { sendJson } from './pulseShared.ts'
+import { createSymbolCache } from './ttlCache.ts'
 import {
   getBatchQuotes,
   getDailySeries,
@@ -87,6 +92,20 @@ async function finnhubJson(path: string, token: string): Promise<unknown> {
   })
   if (!res.ok) throw new Error(`Finnhub HTTP ${res.status}`)
   return res.json()
+}
+
+const FINNHUB_429_RETRY_MS = 500
+
+/** One short retry when Finnhub rate-limits an earnings call. Other errors are not retried. */
+async function finnhubEarningsJson(path: string, token: string): Promise<unknown> {
+  try {
+    return await finnhubJson(path, token)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : ''
+    if (!message.includes('HTTP 429')) throw err
+    await new Promise((resolve) => setTimeout(resolve, FINNHUB_429_RETRY_MS))
+    return finnhubJson(path, token)
+  }
 }
 
 /** Finnhub free tier: profile2 + metric + earnings + earnings calendar (4 requests, cached 6h). */
@@ -264,7 +283,18 @@ const WWW_SEC = 'https://www.sec.gov'
 const DATA_SEC = 'https://data.sec.gov'
 const blockedSecUa = new Set<string>()
 const submissionsMemo = ttlMemo<EarningsRelease[]>(12 * 60 * 60 * 1000)
-const earningsMemo = ttlMemo<TickerEarnings>(6 * 60 * 60 * 1000)
+
+interface CachedTickerEarnings {
+  earnings: TickerEarnings
+  health: EarningsSourceHealth
+}
+
+/** Complete results stay for 6h. A transient SEC or Finnhub miss is retried after a few minutes. */
+const earningsCache = createSymbolCache<CachedTickerEarnings>({
+  ttlMs: EARNINGS_CACHE_TTL_MS,
+  negativeTtlMs: EARNINGS_RETRY_TTL_MS,
+  isNegative: (row) => earningsCacheTtlMs(row.health) !== EARNINGS_CACHE_TTL_MS,
+})
 
 function earningsUserAgents(): string[] {
   const list = [secUserAgent(), SEC_FALLBACK_UA, SEC_DESCRIPTIVE_UA].filter((ua): ua is string => Boolean(ua))
@@ -302,7 +332,7 @@ async function loadEarningsCikMap(): Promise<Map<string, number> | null> {
 
 async function cikFromFinnhubFilings(symbol: string, token: string): Promise<number | null> {
   try {
-    const raw = await finnhubJson(`stock/filings?symbol=${encodeURIComponent(symbol)}&form=8-K`, token)
+    const raw = await finnhubEarningsJson(`stock/filings?symbol=${encodeURIComponent(symbol)}&form=8-K`, token)
     if (!Array.isArray(raw)) return null
     for (const row of raw) {
       if (!row || typeof row !== 'object') continue
@@ -343,29 +373,43 @@ async function loadSecReleases(symbol: string, token: string | undefined): Promi
   }
 }
 
-async function fetchFinnhubQuarters(symbol: string, token: string): Promise<object[] | null> {
+interface FinnhubRows {
+  /** True only when the call failed. An empty list is a real answer. */
+  failed: boolean
+  rows: object[] | null
+}
+
+const FINNHUB_SKIPPED: FinnhubRows = { failed: false, rows: null }
+
+async function fetchFinnhubQuarters(symbol: string, token: string): Promise<FinnhubRows> {
   try {
-    const raw = await finnhubJson(`stock/earnings?symbol=${encodeURIComponent(symbol)}`, token)
-    if (!Array.isArray(raw)) return null
-    return raw.filter((row): row is object => Boolean(row) && typeof row === 'object')
+    const raw = await finnhubEarningsJson(`stock/earnings?symbol=${encodeURIComponent(symbol)}`, token)
+    if (!Array.isArray(raw)) return { failed: true, rows: null }
+    return {
+      failed: false,
+      rows: raw.filter((row): row is object => Boolean(row) && typeof row === 'object'),
+    }
   } catch {
-    return null
+    return { failed: true, rows: null }
   }
 }
 
-async function fetchFinnhubCalendar(symbol: string, token: string, today: string): Promise<object[] | null> {
+async function fetchFinnhubCalendar(symbol: string, token: string, today: string): Promise<FinnhubRows> {
   const to = addIsoDays(today, 200) ?? today
   try {
-    const raw = await finnhubJson(
+    const raw = await finnhubEarningsJson(
       `calendar/earnings?symbol=${encodeURIComponent(symbol)}&from=${today}&to=${to}`,
       token,
     )
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { failed: true, rows: null }
     const record = raw as { error?: unknown; earningsCalendar?: unknown }
-    if (record.error || !Array.isArray(record.earningsCalendar)) return null
-    return record.earningsCalendar.filter((row): row is object => Boolean(row) && typeof row === 'object')
+    if (record.error || !Array.isArray(record.earningsCalendar)) return { failed: true, rows: null }
+    return {
+      failed: false,
+      rows: record.earningsCalendar.filter((row): row is object => Boolean(row) && typeof row === 'object'),
+    }
   } catch {
-    return null
+    return { failed: true, rows: null }
   }
 }
 
@@ -406,30 +450,35 @@ async function fallbackUpcoming(
   return null
 }
 
-async function loadTickerEarnings(symbol: string): Promise<TickerEarnings> {
+async function loadTickerEarnings(symbol: string): Promise<CachedTickerEarnings> {
   const today = etParts(Date.now()).date
   const token = getFinnhubKey()
-  const [quarters, calendar, sec] = await Promise.all([
-    token ? fetchFinnhubQuarters(symbol, token) : Promise.resolve(null),
-    token ? fetchFinnhubCalendar(symbol, token, today) : Promise.resolve(null),
+  const [eps, calendar, sec] = await Promise.all([
+    token ? fetchFinnhubQuarters(symbol, token) : Promise.resolve(FINNHUB_SKIPPED),
+    token ? fetchFinnhubCalendar(symbol, token, today) : Promise.resolve(FINNHUB_SKIPPED),
     loadSecReleases(symbol, token),
   ])
-  const fallback = calendar == null ? await fallbackUpcoming(symbol, today) : null
-  if (quarters == null && calendar == null && !sec.ok && !fallback) {
-    throw new Error('earnings unavailable')
+  const fallback = calendar.rows == null ? await fallbackUpcoming(symbol, today) : null
+  const health: EarningsSourceHealth = {
+    secFailed: !sec.ok,
+    epsFailed: eps.failed,
+    calendarFailed: calendar.failed,
   }
-  return buildTickerEarnings({
-    symbol,
-    today,
-    releases: sec.ok ? sec.releases : null,
-    quarters,
-    calendar,
-    upcomingFallback: fallback,
-  })
+  return {
+    health,
+    earnings: buildTickerEarnings({
+      symbol,
+      today,
+      releases: sec.ok ? sec.releases : null,
+      quarters: eps.rows,
+      calendar: calendar.rows,
+      upcomingFallback: fallback,
+    }),
+  }
 }
 
 export function getTickerEarnings(symbol: string): Promise<TickerEarnings> {
-  return earningsMemo(symbol, () => loadTickerEarnings(symbol))
+  return earningsCache.get(symbol, () => loadTickerEarnings(symbol)).then((row) => row.earnings)
 }
 
 export function createTickerMiddleware() {

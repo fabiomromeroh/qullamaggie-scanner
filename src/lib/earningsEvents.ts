@@ -9,10 +9,32 @@ import { etParts } from './etTime.ts'
 const ISO_PREFIX = /^(\d{4}-\d{2}-\d{2})/
 const OPEN_MINUTES = 9 * 60 + 30
 const CLOSE_MINUTES = 16 * 60
-/** Fiscal period end must fall in this many days before the report date. */
+/** A fiscal period joins a report at most this many days after the period. */
 const QUARTER_MATCH_DAYS = 100
+/**
+ * An 8-K in the first days after period end is usually not the earnings
+ * release (TSLA production/delivery reports land here). Ignored only when
+ * a later candidate exists.
+ */
+const EARLY_RELEASE_DAYS = 10
+/**
+ * Usual earnings lag. When a later 8-K is also in the 100-day window, it is
+ * the next cycle (a delivery report ~90 days out, before that quarter is in
+ * the feed) and does not take this quarter. A lone later filing still matches.
+ */
+const PREFERRED_LAG_DAYS = 75
+/**
+ * Some Finnhub periods are the calendar quarter-end, on or after the 8-K
+ * (NVDA, MU, AVGO, ORCL, CRM). The release sits at most this many days before
+ * that label. Observed max in the checked names is 44 days (NVDA).
+ */
+const BEFORE_PERIOD_DAYS = 50
 /** An 8-K/A this soon after an 8-K is the same release, not a new quarter. */
 const AMENDMENT_WINDOW_DAYS = 21
+/** Full earnings payload. Transient source failures use the short TTL. */
+export const EARNINGS_CACHE_TTL_MS = 6 * 60 * 60 * 1000
+/** Retry window when SEC or Finnhub failed. Long enough to avoid a boot stampede. */
+export const EARNINGS_RETRY_TTL_MS = 3 * 60 * 1000
 
 export type EarningsBeat = 'beat' | 'miss' | 'meet' | 'unknown'
 export type EarningsTiming = 'bmo' | 'amc' | 'dmh' | null
@@ -61,6 +83,18 @@ export interface TickerEarnings {
 export interface UpcomingFallback {
   date: string
   source: 'finnhub' | 'yahoo' | 'nasdaq'
+}
+
+/** Which upstream calls failed. A legitimate empty answer is not a failure. */
+export interface EarningsSourceHealth {
+  secFailed: boolean
+  epsFailed: boolean
+  calendarFailed: boolean
+}
+
+export function earningsCacheTtlMs(health: EarningsSourceHealth): number {
+  if (health.secFailed || health.epsFailed || health.calendarFailed) return EARNINGS_RETRY_TTL_MS
+  return EARNINGS_CACHE_TTL_MS
 }
 
 export function emptyTickerEarnings(symbol: string): TickerEarnings {
@@ -233,16 +267,109 @@ function surprisePct(actual: number | null, estimate: number | null, reported: n
   return ((actual - estimate) / Math.abs(estimate)) * 100
 }
 
-function pickQuarter(reportDate: string, quarters: readonly NormalizedQuarter[], used: Set<string>): NormalizedQuarter | null {
-  let best: NormalizedQuarter | null = null
-  for (const quarter of quarters) {
-    if (used.has(quarter.period) || !(quarter.period < reportDate)) continue
-    const days = isoDaysBetween(quarter.period, reportDate)
-    if (days == null || days <= 0 || days > QUARTER_MATCH_DAYS) continue
-    if (!best || quarter.period > best.period) best = quarter
+function nearerGap(gap: number, best: number): boolean {
+  const diff = Math.abs(gap) - Math.abs(best)
+  if (diff !== 0) return diff < 0
+  return gap > best
+}
+
+/** Signed days from period end to the closest 8-K in the match window. */
+function nearestGap(period: string, releases: readonly EarningsRelease[]): number | null {
+  let best: number | null = null
+  for (const release of releases) {
+    const gap = isoDaysBetween(period, release.date)
+    if (gap == null || gap < -BEFORE_PERIOD_DAYS || gap > QUARTER_MATCH_DAYS) continue
+    if (best == null || nearerGap(gap, best)) best = gap
   }
-  if (best) used.add(best.period)
   return best
+}
+
+/**
+ * True when Finnhub's period label falls on or after the earnings 8-K.
+ * Calendar-fiscal names report after the period, so the nearest gap is positive.
+ */
+function releasesBeforePeriod(releases: readonly EarningsRelease[], quarters: readonly NormalizedQuarter[]): boolean {
+  const gaps: number[] = []
+  for (const quarter of quarters) {
+    const gap = nearestGap(quarter.period, releases)
+    if (gap != null) gaps.push(gap)
+  }
+  if (gaps.length === 0) return false
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  const median = gaps.length % 2 === 1 ? gaps[mid]! : (gaps[mid - 1]! + gaps[mid]!) / 2
+  return median <= 0
+}
+
+function assignAfter(
+  releases: readonly EarningsRelease[],
+  quarters: readonly NormalizedQuarter[],
+): Map<string, NormalizedQuarter> {
+  const assigned = new Map<string, NormalizedQuarter>()
+  const used = new Set<string>()
+  for (let i = 0; i < quarters.length; i++) {
+    const quarter = quarters[i]!
+    const next = i + 1 < quarters.length ? quarters[i + 1]!.period : null
+    const candidates: { release: EarningsRelease; gap: number }[] = []
+    for (const release of releases) {
+      if (used.has(release.date)) continue
+      const gap = isoDaysBetween(quarter.period, release.date)
+      if (gap == null || gap <= 0 || gap > QUARTER_MATCH_DAYS) continue
+      if (next && release.date > next) continue
+      candidates.push({ release, gap })
+    }
+    let pool = candidates
+    if (pool.some((row) => row.gap > EARLY_RELEASE_DAYS)) {
+      pool = pool.filter((row) => row.gap > EARLY_RELEASE_DAYS)
+    }
+    if (pool.some((row) => row.gap <= PREFERRED_LAG_DAYS) && pool.some((row) => row.gap > PREFERRED_LAG_DAYS)) {
+      pool = pool.filter((row) => row.gap <= PREFERRED_LAG_DAYS)
+    }
+    if (pool.length === 0) continue
+    pool.sort((a, b) => a.release.date.localeCompare(b.release.date))
+    const pick = pool[pool.length - 1]!
+    used.add(pick.release.date)
+    assigned.set(pick.release.date, quarter)
+  }
+  return assigned
+}
+
+function assignBefore(
+  releases: readonly EarningsRelease[],
+  quarters: readonly NormalizedQuarter[],
+): Map<string, NormalizedQuarter> {
+  const assigned = new Map<string, NormalizedQuarter>()
+  const used = new Set<string>()
+  for (let i = 0; i < quarters.length; i++) {
+    const quarter = quarters[i]!
+    const prev = i > 0 ? quarters[i - 1]!.period : null
+    let best: EarningsRelease | null = null
+    for (const release of releases) {
+      if (used.has(release.date)) continue
+      const gap = isoDaysBetween(quarter.period, release.date)
+      if (gap == null || gap < -BEFORE_PERIOD_DAYS || gap > 0) continue
+      if (prev && !(release.date > prev)) continue
+      if (!best || release.date > best.date) best = release
+    }
+    if (!best) continue
+    used.add(best.date)
+    assigned.set(best.date, quarter)
+  }
+  return assigned
+}
+
+/**
+ * One quarter, one release. Calendar names take the earnings 8-K after the
+ * period (not an earlier non-earnings 2.02). Names whose Finnhub period is
+ * on or after the 8-K take the latest release on or before that period.
+ */
+function matchQuarters(
+  releases: readonly EarningsRelease[],
+  quarters: readonly NormalizedQuarter[],
+): Map<string, NormalizedQuarter> {
+  const byPeriod = [...quarters].sort((a, b) => a.period.localeCompare(b.period))
+  const byDate = [...releases].sort((a, b) => a.date.localeCompare(b.date))
+  return releasesBeforePeriod(byDate, byPeriod) ? assignBefore(byDate, byPeriod) : assignAfter(byDate, byPeriod)
 }
 
 function asTiming(value: unknown): EarningsTiming {
@@ -317,11 +444,11 @@ export function buildTickerEarnings(input: {
   const releases = (input.releases ?? [])
     .filter((row) => asIsoDate(row.date) === row.date)
     .slice()
-    .sort((a, b) => b.date.localeCompare(a.date))
-  const used = new Set<string>()
+    .sort((a, b) => a.date.localeCompare(b.date))
+  const matched = matchQuarters(releases, quarters)
   const past: PastEarningsEvent[] = []
   for (const release of releases) {
-    const quarter = pickQuarter(release.date, quarters, used)
+    const quarter = matched.get(release.date) ?? null
     const actual = quarter?.actual ?? null
     const estimate = quarter?.estimate ?? null
     past.push({
