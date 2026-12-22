@@ -965,13 +965,16 @@ th.qm-th-resizable.sticky {
 
 /* iOS 26 Home Screen draws a progressive blur over the top of an installed app (about 40pt
    past the status bar) even at rest. Safe-area padding puts the label under the clock, but
-   the nav is an in-flow flex child, so WebKit still blurs it. WebKit skips the blur when the
-   box ~4px under the middle of the top edge is position:fixed or sticky, nearly full width,
-   and has a background. This strip is that box. It stays display:none everywhere except
-   installed WebKit apps (standalone/fullscreen), so desktop and Android are unchanged.
-   background-clip:text with no text paints nothing: the nav's own background still fills the
-   status-bar area. pointer-events:none so it never takes taps. z-index is above sticky table
-   headers (z-20) and below sheets and dialogs (z-40 and up). */
+   an in-flow bar is still blurred. WebKit skips the blur when the box ~4px under the middle
+   of the top edge is position:fixed or sticky, nearly full width, and has a background.
+   This strip is that box. It stays display:none everywhere except installed WebKit apps
+   (standalone/fullscreen), so desktop and Android are unchanged.
+   background-clip:text with no text paints nothing, so the nav or an open sheet still shows
+   through. pointer-events:none so it never takes taps.
+   z-index is above every fixed overlay (split sheet 40, export sheet 50, metric tip 60,
+   ticker dialog 70, phone chart 80). A sheet at z-40 used to cover the strip, and iOS then
+   blurred that sheet's top row. The strip stays a child of the app shell, which does not
+   create a stacking context, so this z-index competes with those overlays. */
 .qm-ios-edge-strip {
   display: none;
 }
@@ -981,7 +984,7 @@ th.qm-th-resizable.sticky {
       display: block;
       position: fixed;
       inset: 0 0 auto;
-      z-index: 30;
+      z-index: 90;
       height: max(env(safe-area-inset-top, 0px), 11px);
       background: var(--color-terminal-panel);
       -webkit-background-clip: text;
