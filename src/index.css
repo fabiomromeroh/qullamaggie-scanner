@@ -28,6 +28,8 @@
   html {
     font-family: var(--font-sans);
     height: 100%;
+    /* Same dark paint as body, so the system status-bar area is not white. */
+    background: var(--color-terminal-bg);
   }
   body {
     margin: 0;
@@ -951,11 +953,12 @@ th.qm-th-resizable.sticky {
   }
 }
 
-/* iOS Home Screen (standalone) with apple-mobile-web-app-status-bar-style=black-translucent draws the
-   status bar / Dynamic Island over the page, so the top Scanner nav needs to start below it.
-   Padding (not margin) keeps the nav's solid background painted behind the status bar.
-   Left/right use the same padding so landscape (notch on the side, inset-top often 0) keeps
-   the switcher off the rounded corners. env() is 0px on desktop and in normal mobile Safari. */
+/* Top Scanner nav starts below the status bar. Padding (not margin) keeps the nav's solid
+   background painted through that band. Left/right use the same padding so landscape
+   (notch on the side, inset-top often 0) keeps the switcher off the rounded corners.
+   env() is 0px on desktop and in normal mobile Safari. Installed iOS WebKit adds
+   --qm-ios-top-extra in the guard at the end of this file, and only when the top inset
+   is non-zero. */
 .qm-app-nav {
   background: var(--color-terminal-panel);
   padding-top: calc(0.125rem + env(safe-area-inset-top, 0px));
@@ -963,35 +966,12 @@ th.qm-th-resizable.sticky {
   padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
 }
 
-/* iOS 26 Home Screen draws a progressive blur over the top of an installed app (about 40pt
-   past the status bar) even at rest. Safe-area padding puts the label under the clock, but
-   an in-flow bar is still blurred. WebKit skips the blur when the box ~4px under the middle
-   of the top edge is position:fixed or sticky, nearly full width, and has a background.
-   This strip is that box. It stays display:none everywhere except installed WebKit apps
-   (standalone/fullscreen), so desktop and Android are unchanged.
-   background-clip:text with no text paints nothing, so the nav or an open sheet still shows
-   through. pointer-events:none so it never takes taps.
-   z-index is above every fixed overlay (split sheet 40, export sheet 50, metric tip 60,
-   ticker dialog 70, phone chart 80). A sheet at z-40 used to cover the strip, and iOS then
-   blurred that sheet's top row. The strip stays a child of the app shell, which does not
-   create a stacking context, so this z-index competes with those overlays. */
+/* Opaque top band for installed iOS Home Screen apps. Hidden everywhere else; the guard
+   at the end of this file shows it. pointer-events stay none so it never takes taps.
+   It stays a child of the app shell, which does not create a stacking context, so its
+   z-index competes with fixed overlays. */
 .qm-ios-edge-strip {
   display: none;
-}
-@supports (-webkit-touch-callout: none) {
-  @media (display-mode: standalone), (display-mode: fullscreen) {
-    .qm-ios-edge-strip {
-      display: block;
-      position: fixed;
-      inset: 0 0 auto;
-      z-index: 90;
-      height: max(env(safe-area-inset-top, 0px), 11px);
-      background: var(--color-terminal-panel);
-      -webkit-background-clip: text;
-      background-clip: text;
-      pointer-events: none;
-    }
-  }
 }
 
 /* Full-screen fixed dialogs: keep clear of the status bar and the home indicator. */
@@ -1076,5 +1056,65 @@ th.qm-th-resizable.sticky {
   .qm-chart-host canvas,
   .qm-chart-plot canvas {
     touch-action: manipulation;
+  }
+}
+
+/* Installed iOS WebKit only (Home Screen standalone / fullscreen). This block stays
+   after the base padding rules so it can override them. Desktop, Android, and normal
+   Safari tabs do not match, and their rules above are unchanged.
+   Already-installed icons can keep black-translucent. On iOS 27 that soft-blurs from
+   the top of the screen to about 40px below the safe area, and an opaque toolbar does
+   not remove the blur. New icons use the default status bar, which is sharp and reports
+   a 0 top inset. --qm-ios-top-extra is 0 when that inset is 0 and 40px otherwise, so
+   the extra clearance (and the strip height) add nothing in the new case.
+   Headers pad by inset + extra, and the strip is only that tall, so it covers the
+   padded band and not the labels. Backgrounds paint their padding boxes. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone), (display-mode: fullscreen) {
+    :root {
+      --qm-ios-top-extra: min(40px, env(safe-area-inset-top, 0px) * 100);
+    }
+
+    .qm-app-nav {
+      padding-top: calc(0.125rem + env(safe-area-inset-top, 0px) + var(--qm-ios-top-extra));
+    }
+
+    .qm-split-header {
+      padding-top: calc(max(0.375rem, env(safe-area-inset-top, 0px)) + var(--qm-ios-top-extra));
+    }
+
+    .qm-safe-dialog {
+      padding-top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + var(--qm-ios-top-extra));
+    }
+
+    .qm-safe-sheet {
+      padding-top: calc(max(0.75rem, env(safe-area-inset-top, 0px)) + var(--qm-ios-top-extra));
+    }
+
+    .qm-chart-overlay {
+      padding-top: calc(env(safe-area-inset-top, 0px) + var(--qm-ios-top-extra));
+    }
+
+    .qm-chart-overlay .qm-chart-close {
+      top: calc(6px + env(safe-area-inset-top, 0px) + var(--qm-ios-top-extra));
+    }
+
+    .qm-ios-edge-strip {
+      display: block;
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 90;
+      height: calc(env(safe-area-inset-top, 0px) + var(--qm-ios-top-extra));
+      background: var(--color-terminal-panel);
+      pointer-events: none;
+    }
+
+    /* The unguarded min-width 640px rule sets the padding shorthand, which would
+       replace a top-only extra. Repeat the extra on top of that shorthand. */
+    @media (min-width: 640px) {
+      .qm-safe-dialog {
+        padding-top: calc(max(1.5rem, env(safe-area-inset-top, 0px)) + var(--qm-ios-top-extra));
+      }
+    }
   }
 }

@@ -27,6 +27,12 @@ function braceEnd(source: string, open: number): number {
   return source.length - 1
 }
 
+function blockBodyAt(source: string, at: number): string {
+  const open = source.indexOf('{', at)
+  assert.ok(open >= at, 'missing block')
+  return source.slice(open + 1, braceEnd(source, open))
+}
+
 /** z-index values on position:fixed rules, excluding the edge strip itself. */
 function cssFixedOverlayZs(css: string): number[] {
   const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -119,12 +125,21 @@ function maxFixedOverlayZ(srcDir: string): { max: number; found: number[] } {
   return { max: found.length ? Math.max(...found) : 0, found }
 }
 
-test('viewport-fit and the translucent apple status bar are set', () => {
+test('viewport-fit and the default apple status bar are set', () => {
   assert.match(html, /name="viewport"[^>]*viewport-fit=cover/)
+  assert.match(html, /name="theme-color"\s+content="#0b1117"/)
   assert.match(
     html,
-    /name="apple-mobile-web-app-status-bar-style"\s+content="black-translucent"/,
+    /name="apple-mobile-web-app-status-bar-style"\s+content="default"/,
   )
+  assert.doesNotMatch(html, /black-translucent/)
+})
+
+test('html paints the dark terminal background behind the status bar', () => {
+  const htmlRule = ruleBody(css, 'html')
+  assert.match(htmlRule, /background:\s*var\(--color-terminal-bg\)/)
+  const bodyRule = ruleBody(css, 'body')
+  assert.match(bodyRule, /background:\s*var\(--color-terminal-bg\)/)
 })
 
 test('top nav keeps a solid background and top, left, and right safe-area insets', () => {
@@ -138,27 +153,31 @@ test('top nav keeps a solid background and top, left, and right safe-area insets
   assert.match(app, /className="qm-app-nav[^"]*bg-terminal-panel/)
 })
 
-test('iOS standalone top-edge strip is fixed, painted, and scoped to installed WebKit', () => {
+test('iOS standalone top-edge strip is opaque, fixed, and scoped to installed WebKit', () => {
   assert.match(app, /className="qm-ios-edge-strip"/)
   assert.match(app, /aria-hidden="true"/)
+  assert.doesNotMatch(css, /background-clip/)
 
   const hidden = ruleBody(css, '\\.qm-ios-edge-strip')
   assert.match(hidden, /display:\s*none/)
 
   const guardAt = css.indexOf('@supports (-webkit-touch-callout: none)')
   assert.ok(guardAt > css.indexOf('.qm-ios-edge-strip'), 'strip starts hidden outside the WebKit guard')
-  const guarded = css.slice(guardAt, css.indexOf('.qm-safe-dialog'))
+  const guarded = blockBodyAt(css, guardAt)
   assert.match(guarded, /@media \(display-mode:\s*standalone\),\s*\(display-mode:\s*fullscreen\)/)
   assert.equal(guarded.includes('.qm-ios-edge-strip'), true)
+  assert.match(
+    guarded,
+    /:root\s*\{[^}]*--qm-ios-top-extra:\s*min\(40px,\s*env\(safe-area-inset-top,\s*0px\)\s*\*\s*100\)/,
+  )
 
   const shown = ruleBody(guarded, '\\.qm-ios-edge-strip')
   assert.match(shown, /display:\s*block/)
   assert.match(shown, /position:\s*fixed/)
   assert.match(shown, /inset:\s*0 0 auto/)
-  assert.match(shown, /height:\s*max\(env\(safe-area-inset-top,\s*0px\),\s*11px\)/)
+  assert.match(shown, /height:\s*calc\(env\(safe-area-inset-top,\s*0px\) \+ var\(--qm-ios-top-extra\)\)/)
   assert.match(shown, /background:\s*var\(--color-terminal-panel\)/)
-  assert.match(shown, /-webkit-background-clip:\s*text/)
-  assert.match(shown, /background-clip:\s*text/)
+  assert.doesNotMatch(shown, /background-clip/)
   assert.match(shown, /pointer-events:\s*none/)
   const zIndex = shown.match(/z-index:\s*(\d+)/)
   assert.ok(zIndex, 'strip needs a z-index so WebKit finds it above the in-flow nav')
@@ -185,6 +204,53 @@ test('iOS standalone top-edge strip is fixed, painted, and scoped to installed W
     'app shell must not create a stacking context that traps the strip under overlays',
   )
   assert.doesNotMatch(app, /createPortal\([\s\S]*qm-ios-edge-strip/)
+})
+
+test('installed WebKit adds top clearance only when the top inset is non-zero', () => {
+  const guardAt = css.indexOf('@supports (-webkit-touch-callout: none)')
+  const guarded = blockBodyAt(css, guardAt)
+  const standaloneAt = guarded.indexOf('@media (display-mode: standalone), (display-mode: fullscreen)')
+  assert.ok(standaloneAt >= 0)
+  const standalone = blockBodyAt(guarded, standaloneAt)
+
+  const nav = ruleBody(standalone, '\\.qm-app-nav')
+  assert.match(
+    nav,
+    /padding-top:\s*calc\(0\.125rem \+ env\(safe-area-inset-top,\s*0px\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+  const header = ruleBody(standalone, '\\.qm-split-header')
+  assert.match(
+    header,
+    /padding-top:\s*calc\(max\(0\.375rem,\s*env\(safe-area-inset-top,\s*0px\)\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+  const dialog = ruleBody(standalone, '\\.qm-safe-dialog')
+  assert.match(
+    dialog,
+    /padding-top:\s*calc\(max\(0\.5rem,\s*env\(safe-area-inset-top,\s*0px\)\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+  const safeSheet = ruleBody(standalone, '\\.qm-safe-sheet')
+  assert.match(
+    safeSheet,
+    /padding-top:\s*calc\(max\(0\.75rem,\s*env\(safe-area-inset-top,\s*0px\)\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+  const overlay = ruleBody(standalone, '\\.qm-chart-overlay')
+  assert.match(
+    overlay,
+    /padding-top:\s*calc\(env\(safe-area-inset-top,\s*0px\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+  const close = ruleBody(standalone, '\\.qm-chart-overlay \\.qm-chart-close')
+  assert.match(
+    close,
+    /top:\s*calc\(6px \+ env\(safe-area-inset-top,\s*0px\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
+
+  const wideAt = standalone.indexOf('@media (min-width: 640px)')
+  assert.ok(wideAt > 0, 'the 640px dialog shorthand must keep the extra')
+  const wideDialog = ruleBody(blockBodyAt(standalone, wideAt), '\\.qm-safe-dialog')
+  assert.match(
+    wideDialog,
+    /padding-top:\s*calc\(max\(1\.5rem,\s*env\(safe-area-inset-top,\s*0px\)\) \+ var\(--qm-ios-top-extra\)\)/,
+  )
 })
 
 test('split sheet header keeps top safe-area padding and a solid background', () => {
